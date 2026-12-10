@@ -43,6 +43,25 @@ set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
 target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 ${SODIUM_LIBRARY})
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_PREFIX})
 
+# Optional unit tests. Keep them out of production app builds unless requested.
+option(STRONGHOLD_BUILD_TESTS "Build Stronghold cryptographic unit tests" OFF)
+if(STRONGHOLD_BUILD_TESTS)
+    enable_testing()
+    find_package(Qt5Test REQUIRED)
+
+    add_executable(tst_CryptoManager
+        tests/tst_CryptoManager.cpp
+        backend/CryptoManager.cpp
+    )
+    target_include_directories(tst_CryptoManager PRIVATE ${SODIUM_INCLUDE_DIR})
+    target_link_libraries(tst_CryptoManager
+        Qt5::Core
+        Qt5::Test
+        ${SODIUM_LIBRARY}
+    )
+    add_test(NAME CryptoManagerTests COMMAND tst_CryptoManager)
+endif()
+
 # Translations
 file(GLOB_RECURSE I18N_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/po qml/*.qml qml/*.js)
 list(APPEND I18N_SRC_FILES ${DESKTOP_FILE_NAME}.in.h)
