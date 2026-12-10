@@ -28,6 +28,7 @@ private slots:
     void recoveryKeyCanBeClearedAndVaultLocked();
     void removesVaultOnlyAfterPinConfirmation();
     void importsFileAndPreservesOriginal();
+    void deletesImportedFileOnlyAfterExplicitRequest();
 };
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
@@ -185,6 +186,45 @@ void VaultManagerTests::recoveryKeyCanBeClearedAndVaultLocked()
     QVERIFY(!manager.isUnlocked());
     QVERIFY(manager.activeVaultId().isEmpty());
     QVERIFY(manager.activeVaultName().isEmpty());
+}
+
+
+void VaultManagerTests::deletesImportedFileOnlyAfterExplicitRequest()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Delete Test"),
+                                 QStringLiteral("delete test password"),
+                                 QStringLiteral("delete test password")),
+             qPrintable(manager.lastError()));
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("delete-me.txt"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    const QByteArray contents("encrypted file deletion test");
+    QCOMPARE(source.write(contents), qint64(contents.size()));
+    source.close();
+
+    QVERIFY2(manager.importFile(sourcePath, QStringLiteral("delete-me.txt"),
+                                QStringLiteral("text/plain"),
+                                QStringLiteral("Documents")),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.files().size(), 1);
+    const QString fileId = manager.files().first().toMap()
+                               .value(QStringLiteral("id")).toString();
+    QVERIFY(!fileId.isEmpty());
+
+    // The manager does not remove anything until the UI explicitly invokes
+    // the confirmed deletion action; the original source is never touched.
+    QVERIFY(QFileInfo::exists(sourcePath));
+    QVERIFY2(manager.removeImportedFile(fileId), qPrintable(manager.lastError()));
+    QVERIFY(manager.files().isEmpty());
+    QVERIFY(QFileInfo::exists(sourcePath));
+    QFile preserved(sourcePath);
+    QVERIFY(preserved.open(QIODevice::ReadOnly));
+    QCOMPARE(preserved.readAll(), contents);
 }
 
 
