@@ -521,6 +521,16 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
         !validateIndexedFiles(entries, error))
         return false;
 
+    if (!folderId.isEmpty()) {
+        bool folderFound = false;
+        for (const VaultFolderEntry &folder : m_folders)
+            folderFound = folderFound || folder.id == folderId;
+        if (!folderFound) {
+            setError(error, QStringLiteral("The destination folder does not exist."));
+            return false;
+        }
+    }
+
     // Open the source without following symbolic links. The earlier QFileInfo
     // check alone was vulnerable to a path swap between validation and open.
     // Validate the object reached by this descriptor, then stream from that
