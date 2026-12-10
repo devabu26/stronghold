@@ -10,9 +10,9 @@ The project is under active development. The current backend includes:
 - Independent password and recovery-key wrapping of each vault master key.
 - Authenticated one-shot record encryption.
 - Authenticated, bounded-memory file streaming using libsodium secretstream.
-- An initial file-backed storage engine with opaque file identifiers, encrypted metadata index, atomic file publication, and verified temporary exports.
+- A file-backed storage engine with opaque file identifiers, an authenticated encrypted metadata index, atomic file publication, verified temporary exports, process-level operation locking, private directory/file permissions, and startup cleanup of unreferenced encrypted files.
 
-The storage engine is an early implementation, not a completed or independently audited vault. It does not yet provide folder management, backup/restore, crash-recovery reconciliation, concurrency control, or UI integration. Do not store irreplaceable data in this development version.
+The storage engine is an early implementation, not a completed or independently audited vault. Startup recovery currently handles orphaned encrypted payloads left by interrupted import/deletion ordering; it does not provide a general transaction journal, folder management, backup/restore, or UI integration. Integrity checks currently validate the encrypted index and presence of referenced payloads; full payload authentication occurs during export. Do not store irreplaceable data in this development version.
 
 ## Build and test
 
