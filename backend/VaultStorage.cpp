@@ -237,6 +237,7 @@ bool VaultStorage::createNew(const SecureKey &masterKey, const QString &vaultNam
     }
 
     m_vaultName = vaultName.trimmed();
+    m_folders.clear();
     if (!saveIndex(masterKey, QList<VaultFileEntry>(), error)) {
         m_vaultName.clear();
         return false;
