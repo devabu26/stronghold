@@ -64,7 +64,8 @@ public:
     static bool createVault(const QString &password,
                             QJsonObject *envelope,
                             QString *recoveryKeyHex,
-                            QString *error = nullptr);
+                            QString *error = nullptr,
+                            SecureKey *masterKeyOut = nullptr);
 
     /** Derives the password wrapping key and authenticates/opens the master key. */
     static bool unlockWithPassword(const QString &password,
