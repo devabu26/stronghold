@@ -389,8 +389,10 @@ bool VaultManager::createVault(const QString &name,
         setError(QStringLiteral("Choose a vault name between 1 and 80 characters."));
         return false;
     }
-    if (password.isEmpty() || password.size() > 1024) {
-        setError(QStringLiteral("Enter a valid vault password."));
+    // This policy applies only to new passwords. Existing vaults remain
+    // unlockable with their original credentials.
+    if (password.size() < 12 || password.size() > 1024) {
+        setError(QStringLiteral("Choose a vault password with at least 12 characters."));
         return false;
     }
     if (password != passwordConfirmation) {
