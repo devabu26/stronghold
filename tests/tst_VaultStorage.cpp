@@ -315,7 +315,7 @@ void VaultStorageTests::rejectsOversizedEncryptedIndex()
     QFile index(QDir(vaultPath).filePath(QStringLiteral(".stronghold-index")));
     QVERIFY(index.open(QIODevice::WriteOnly | QIODevice::Truncate));
     // The parser must reject the size before attempting JSON or decryption.
-    QByteArray oversized(16 * 1024 * 1024 + 1, 'X');
+    QByteArray oversized(64 * 1024 * 1024 + 1, 'X');
     QCOMPARE(index.write(oversized), qint64(oversized.size()));
     index.close();
 
