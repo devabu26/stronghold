@@ -446,11 +446,13 @@ bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
     if (!readEnvelope(envelope, &vaultId, &salt, error))
         return false;
 
-    const QByteArray encoded = recoveryKeyHex.toLatin1();
+    QByteArray encoded = recoveryKeyHex.toLatin1();
     QByteArray recoveryKey = QByteArray::fromHex(encoded);
     if (encoded.size() != RecoveryKeyBytes * 2 ||
         recoveryKey.size() != RecoveryKeyBytes ||
         recoveryKey.toHex() != encoded.toLower()) {
+        sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+        sodium_memzero(recoveryKey.data(), static_cast<size_t>(recoveryKey.size()));
         if (error) *error = QStringLiteral("Recovery key must be 64 hexadecimal characters.");
         return false;
     }
@@ -461,6 +463,7 @@ bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
                                   reinterpret_cast<const unsigned char *>(recoveryKey.constData()),
                                   wrapAssociatedData(vaultId, "recovery"), masterKey->m_bytes);
     sodium_memzero(recoveryKey.data(), static_cast<size_t>(recoveryKey.size()));
+    sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
     if (ok)
         masterKey->m_valid = true;
     else if (error)
