@@ -163,16 +163,15 @@ MainView {
                 top: pageHeader.bottom
                 left: parent.left
                 right: parent.right
-                bottom: root.libraryNavigation.top
+                bottom: libraryNavigation.top
             }
             contentWidth: width
-            contentHeight: contentColumn.height + units.gu(4)
+            contentHeight: contentColumn.implicitHeight + contentColumn.y + units.gu(2)
             clip: true
 
             ColumnLayout {
                 id: contentColumn
                 width: parent.width - units.gu(4)
-                height: implicitHeight
                 x: units.gu(2)
                 y: units.gu(2)
                 spacing: units.gu(2)
@@ -494,9 +493,9 @@ MainView {
 
                 Repeater {
                     model: [
-                        { page: "photos", label: i18n.tr("Photos"), icon: "image" },
-                        { page: "videos", label: i18n.tr("Videos"), icon: "video" },
-                        { page: "files", label: i18n.tr("Files"), icon: "document" }
+                        { page: "photos", label: i18n.tr("Photos"), symbol: "▧" },
+                        { page: "videos", label: i18n.tr("Videos"), symbol: "▶" },
+                        { page: "files", label: i18n.tr("Files"), symbol: "▤" }
                     ]
                     delegate: AbstractButton {
                         width: parent.width / 3
@@ -505,11 +504,10 @@ MainView {
                         Column {
                             anchors.centerIn: parent
                             spacing: units.gu(0.3)
-                            Icon {
+                            Label {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                name: modelData.icon
-                                width: units.gu(2.5)
-                                height: units.gu(2.5)
+                                text: modelData.symbol
+                                font.pixelSize: units.gu(2.5)
                                 color: root.screen === modelData.page
                                        ? theme.palette.normal.focus
                                        : theme.palette.normal.baseText
