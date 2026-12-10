@@ -36,6 +36,8 @@ public:
 
     /** Returns true only while this container holds a usable master key. */
     bool isValid() const;
+    /** Reports whether the operating system successfully locked this allocation. */
+    bool isMemoryLocked() const;
 
     /** Securely overwrites the stored key bytes and marks the key invalid. */
     void clear();
@@ -44,6 +46,7 @@ private:
     friend class CryptoManager;
     unsigned char *m_bytes;
     bool m_valid;
+    bool m_memoryLocked;
 };
 
 /**
