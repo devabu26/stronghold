@@ -8,6 +8,8 @@
 #include "VaultStorage.h"
 
 #include <QDir>
+#include <QBuffer>
+#include <QImage>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -536,7 +538,388 @@ bool VaultManager::createVault(const QString &name,
  * Refresh the QML-facing list of decrypted file metadata. The storage layer
  * authenticates the encrypted index before returning any names or metadata.
  */
+QString VaultManager::previewImage(const QString &fileId)
+{
+    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty())
+        return QString();
+
+    // Only photo entries are decoded as images. Video data is never passed to
+    // an image decoder and remains encrypted until a dedicated video-frame
+    // preview path is available.
+    bool isPhoto = false;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() == fileId) {
+            isPhoto = item.value(QStringLiteral("category")).toString()
+                .compare(QStringLiteral("Photos"), Qt::CaseInsensitive) == 0;
+            break;
+        }
+    }
+    if (!isPhoto)
+        return QString();
+
+    QByteArray plaintext;
+    QString error;
+    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId, &plaintext, &error)) {
+        setError(error);
+        return QString();
+    }
+
+    QImage image = QImage::fromData(plaintext);
+    if (!plaintext.isEmpty())
+        sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+    plaintext.clear();
+
+    if (image.isNull())
+        return QString();
+
+    // Bound memory use and avoid retaining a full-resolution decoded source.
+    const QImage thumbnail = image.scaled(320, 320, Qt::KeepAspectRatio,
+                                          Qt::SmoothTransformation);
+    image = QImage();
+    QByteArray encoded;
+    QBuffer buffer(&encoded);
+    if (!buffer.open(QIODevice::WriteOnly) ||
+        !thumbnail.save(&buffer, "JPG", 78))
+        return QString();
+
+    const QString dataUrl = QStringLiteral("data:image/jpeg;base64,")
+        + QString::fromLatin1(encoded.toBase64());
+    if (!encoded.isEmpty())
+        sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+    encoded.clear();
+    return dataUrl;
+}
+
 bool VaultManager::refreshFiles()
+{
+    if (!isUnlocked() || !m_activeStorage) {
+        if (!m_files.isEmpty()) {
+            m_files.clear();
+            emit filesChanged();
+        }
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    QString error;
+    if (!m_activeStorage->listFiles(m_masterKey, &entries, &error)) {
+        setError(error);
+        return false;
+    }
+
+    QVariantList updated;
+    updated.reserve(entries.size());
+    for (const VaultFileEntry &entry : entries) {
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), entry.id);
+        item.insert(QStringLiteral("name"), entry.name);
+        item.insert(QStringLiteral("mimeType"), entry.mimeType);
+        item.insert(QStringLiteral("category"), entry.category);
+        item.insert(QStringLiteral("folderId"), entry.folderId);
+        item.insert(QStringLiteral("size"), entry.size);
+        item.insert(QStringLiteral("createdUtc"), entry.createdUtc);
+        updated.append(item);
+    }
+
+    if (m_files != updated) {
+        m_files = updated;
+        emit filesChanged();
+    }
+    return true;
+}
+
+/**
+ * Import one regular local file. The encrypted payload and authenticated
+ * metadata are committed by VaultStorage; then the complete vault is verified
+ * before this method reports success. The source is deliberately preserved.
+ */
+bool VaultManager::importFile(const QString &sourcePath,
+                              const QString &displayName,
+                              const QString &mimeType,
+                              const QString &category,
+                              const QString &folderId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before importing files."));
+        return false;
+    }
+
+    // Content Hub supplies file URLs, while tests and internal callers may
+    // supply ordinary paths. Normalize both forms before checking the source.
+    const QUrl sourceUrl = QUrl::fromUserInput(sourcePath);
+    const QString localSourcePath = sourceUrl.isLocalFile()
+        ? sourceUrl.toLocalFile() : sourcePath;
+    const QFileInfo sourceInfo(localSourcePath);
+    if (localSourcePath.isEmpty() || sourceInfo.isSymLink() ||
+        !sourceInfo.isFile() || !sourceInfo.isReadable() ||
+        sourceInfo.canonicalFilePath().isEmpty()) {
+        setError(QStringLiteral("Choose a readable, regular file. Symbolic links are not accepted."));
+        return false;
+    }
+    if (displayName.trimmed().isEmpty() || displayName.size() > 255 ||
+        mimeType.size() > 255 || category.size() > 80 || folderId.size() > 128) {
+        setError(QStringLiteral("The file name or metadata is invalid."));
+        return false;
+    }
+
+    const QString canonicalSource = sourceInfo.canonicalFilePath();
+    QString fileId;
+    QString error;
+    if (!m_activeStorage->importFile(m_masterKey, canonicalSource,
+                                     displayName.trimmed(), mimeType,
+                                     category, folderId, &fileId, &error)) {
+        setError(error);
+        return false;
+    }
+
+    // Do not tell the UI that an import is complete until every encrypted
+    // payload authenticates and the decrypted byte counts match the index.
+    qint64 verifiedFiles = 0;
+    qint64 verifiedBytes = 0;
+    if (!m_activeStorage->verifyIntegrity(m_masterKey,
+                                          &verifiedFiles, &verifiedBytes, &error)) {
+        QString rollbackError;
+        if (!m_activeStorage->removeFile(m_masterKey, fileId, &rollbackError)) {
+            setError(QStringLiteral("Import verification failed (%1). The encrypted copy remains stored as an unverified item (%2).")
+                         .arg(error, fileId));
+        } else {
+            setError(QStringLiteral("Import verification failed; the incomplete import was removed. %1")
+                         .arg(error));
+        }
+        return false;
+    }
+
+    if (!refreshFiles()) {
+        // The import itself is verified. Keep it stored if only the UI refresh
+        // failed; a later refresh can recover the visible list.
+        return true;
+    }
+    return true;
+}
+
+/**
+ * Remove a single encrypted item from the active vault. The storage layer
+ * updates the authenticated encrypted index before removing its payload;
+ * refresh the visible metadata only after the operation succeeds.
+ */
+bool VaultManager::removeImportedFile(const QString &fileId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before deleting files."));
+        return false;
+    }
+
+    const QString cleanId = fileId.trimmed();
+    if (cleanId.isEmpty() || cleanId.size() > 128) {
+        setError(QStringLiteral("The selected file identifier is invalid."));
+        return false;
+    }
+
+    QString error;
+    if (!m_activeStorage->removeFile(m_masterKey, cleanId, &error)) {
+        setError(error.isEmpty()
+            ? QStringLiteral("The encrypted file could not be removed.")
+            : error);
+        return false;
+    }
+
+    return refreshFiles();
+}
+
+/**
+ * Begin deletion only from the locked vault picker. The confirmation code is
+ * generated by libsodium's CSPRNG, held only in memory, and never written to disk.
+ */
+bool VaultManager::beginVaultDeletion(const QString &vaultId)
+{
+    clearError();
+    cancelVaultDeletion();
+
+    if (isUnlocked()) {
+        setError(QStringLiteral("Lock the active vault before removing any vault."));
+        return false;
+    }
+    if (!isValidVaultId(vaultId) || !m_availableVaultIds.contains(vaultId)) {
+        setError(QStringLiteral("Select a valid vault to remove."));
+        return false;
+    }
+
+    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
+    const QString vaultPath = QDir(vaultsPath).filePath(vaultId);
+    const QFileInfo rootInfo(vaultsPath);
+    const QFileInfo vaultInfo(vaultPath);
+    if (rootInfo.isSymLink() || !rootInfo.isDir() ||
+        vaultInfo.isSymLink() || !vaultInfo.isDir()) {
+        setError(QStringLiteral("The selected vault storage path is invalid."));
+        return false;
+    }
+    if (sodium_init() < 0) {
+        setError(QStringLiteral("Secure random number generation is unavailable."));
+        return false;
+    }
+
+    // Uniform sampling avoids modulo bias; leading zeroes are retained.
+    const quint32 value = randombytes_uniform(1000000);
+    m_deletionPin = QString::number(value).rightJustified(6, QLatin1Char('0'));
+    m_pendingDeletionVaultId = vaultId;
+    m_deletionPinAttempts = 0;
+    emit deletionPinChanged();
+    return true;
+}
+
+/** Invalidate the one-time PIN whenever the confirmation flow is abandoned. */
+void VaultManager::cancelVaultDeletion()
+{
+    const bool hadConfirmation = !m_deletionPin.isEmpty() ||
+                                 !m_pendingDeletionVaultId.isEmpty();
+    m_deletionPin.fill(QChar(0));
+    m_deletionPin.clear();
+    m_pendingDeletionVaultId.clear();
+    m_deletionPinAttempts = 0;
+    if (hadConfirmation)
+        emit deletionPinChanged();
+}
+
+/**
+ * Confirm and remove a locked vault. The directory is first atomically moved
+ * to a hidden tombstone while holding the same lock used by VaultStorage.
+ * This prevents discovery or new opens during recursive removal.
+ */
+bool VaultManager::confirmVaultDeletion(const QString &vaultId, const QString &pin)
+{
+    clearError();
+    if (isUnlocked()) {
+        cancelVaultDeletion();
+        setError(QStringLiteral("Lock the active vault before removing any vault."));
+        return false;
+    }
+    if (m_pendingDeletionVaultId.isEmpty() ||
+        vaultId != m_pendingDeletionVaultId || m_deletionPin.isEmpty()) {
+        cancelVaultDeletion();
+        setError(QStringLiteral("The deletion confirmation has expired. Start again."));
+        return false;
+    }
+
+    if (pin.size() != 6 || pin != m_deletionPin) {
+        ++m_deletionPinAttempts;
+        if (m_deletionPinAttempts >= 3) {
+            cancelVaultDeletion();
+            setError(QStringLiteral("Too many incorrect PIN attempts. Start the removal process again."));
+        } else {
+            setError(QStringLiteral("The confirmation PIN is incorrect."));
+        }
+        return false;
+    }
+
+    // A correct code is single-use, even if the filesystem operation fails.
+    cancelVaultDeletion();
+
+    if (!isValidVaultId(vaultId)) {
+        setError(QStringLiteral("The selected vault identifier is invalid."));
+        return false;
+    }
+
+    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
+    const QString vaultPath = QDir(vaultsPath).filePath(vaultId);
+    const QFileInfo rootInfo(vaultsPath);
+    const QFileInfo vaultInfo(vaultPath);
+    if (rootInfo.isSymLink() || !rootInfo.isDir() ||
+        vaultInfo.isSymLink() || !vaultInfo.isDir()) {
+        setError(QStringLiteral("The selected vault storage path is invalid."));
+        return false;
+    }
+
+    // Match VaultStorage's lock path so an in-progress import/export cannot
+    // race with deletion. A busy lock leaves the original vault untouched.
+    QLockFile vaultLock(vaultPath + QStringLiteral(".lock"));
+    vaultLock.setStaleLockTime(30000);
+    if (!vaultLock.tryLock(5000)) {
+        setError(QStringLiteral("The vault is busy. Wait for its operation to finish and try again."));
+        return false;
+    }
+
+    const QString tombstoneName = QStringLiteral(".deleting-") +
+        QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString tombstonePath = QDir(vaultsPath).filePath(tombstoneName);
+    if (!QDir(vaultsPath).rename(vaultId, tombstoneName)) {
+        setError(QStringLiteral("Could not safely detach the vault for deletion."));
+        return false;
+    }
+
+    // Unlock removes the sibling lock file before the detached directory is
+    // recursively deleted. If cleanup fails, the hidden tombstone is not
+    // discoverable as a vault and cannot be opened through the normal UI.
+    vaultLock.unlock();
+    if (!QDir(tombstonePath).removeRecursively()) {
+        refreshVaults();
+        setError(QStringLiteral("The vault was detached, but some encrypted files could not be removed. Restart and check device storage."));
+        return false;
+    }
+
+    refreshVaults();
+    return true;
+}
+
+void VaultManager::clearRecoveryKey()
+{
+    if (m_recoveryKey.isEmpty())
+        return;
+    wipeQString(&m_recoveryKey);
+    emit recoveryKeyChanged();
+}
+
+void VaultManager::setExternalTransferActive(bool active)
+{
+    if (m_externalTransferActive == active)
+        return;
+    m_externalTransferActive = active;
+    emit externalTransferActiveChanged();
+}
+
+void VaultManager::lockVault()
+{
+    if (m_externalTransferActive) {
+        m_externalTransferActive = false;
+        emit externalTransferActiveChanged();
+    }
+    const bool wasUnlocked = isUnlocked();
+    m_masterKey.clear();
+    m_activeStorage.reset();
+    wipeQString(&m_activeVaultId);
+    wipeQString(&m_activeVaultName);
+    if (!m_files.isEmpty()) {
+        // Clear the QML-facing metadata values before releasing this list.
+        // Copies already handed to QML cannot be reliably revoked here.
+        for (QVariant &value : m_files) {
+            QVariantMap item = value.toMap();
+            const QStringList sensitiveFields = {
+                QStringLiteral("id"), QStringLiteral("name"),
+                QStringLiteral("mimeType"), QStringLiteral("category"),
+                QStringLiteral("folderId"), QStringLiteral("createdUtc")
+            };
+            for (const QString &field : sensitiveFields) {
+                QString fieldValue = item.value(field).toString();
+                wipeQString(&fieldValue);
+                item.insert(field, fieldValue);
+            }
+            value = item;
+        }
+        m_files.clear();
+        emit filesChanged();
+    }
+    clearRecoveryKey();
+
+    if (wasUnlocked) {
+        emit unlockedChanged();
+        emit activeVaultChanged();
+    }
+}
+
+} // namespace Stronghold
+
 {
     if (!isUnlocked() || !m_activeStorage) {
         if (!m_files.isEmpty()) {
