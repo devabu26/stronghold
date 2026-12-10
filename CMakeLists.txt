@@ -9,6 +9,7 @@ find_package(Qt5Gui REQUIRED)
 find_package(Qt5Qml REQUIRED)
 find_package(Qt5Quick REQUIRED)
 find_package(Qt5QuickControls2 REQUIRED)
+find_package(Qt5Multimedia REQUIRED)
 
 execute_process(
     COMMAND dpkg-architecture -qDEB_HOST_MULTIARCH
@@ -46,7 +47,7 @@ add_executable(${PROJECT_NAME}
 )
 target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR})
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
-target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 ${SODIUM_LIBRARY})
+target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 Qt5::Multimedia ${SODIUM_LIBRARY})
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_PREFIX})
 
 # Optional unit tests. Keep them out of production app builds unless requested.
@@ -84,7 +85,7 @@ if(STRONGHOLD_BUILD_TESTS)
         backend/VaultManager.cpp
     )
     target_include_directories(tst_VaultManager PRIVATE ${SODIUM_INCLUDE_DIR})
-    target_link_libraries(tst_VaultManager Qt5::Core Qt5::Test ${SODIUM_LIBRARY})
+    target_link_libraries(tst_VaultManager Qt5::Core Qt5::Gui Qt5::Multimedia Qt5::Test ${SODIUM_LIBRARY})
     add_test(NAME VaultManagerTests COMMAND tst_VaultManager)
 endif()
 
