@@ -1,0 +1,15 @@
+{
+    "name": "stronghold.madabu",
+    "description": "Offline encrypted personal file vault",
+    "architecture": "$ENV{ARCH}",
+    "title": "Stronghold",
+    "hooks": {
+        "stronghold": {
+            "apparmor": "stronghold.apparmor",
+            "desktop":  "stronghold.desktop"
+        }
+    },
+    "version": "1.0.0",
+    "maintainer": "madabu <devabu@tuta.io>",
+    "framework" : "$ENV{CLICK_FRAMEWORK}"
+}
