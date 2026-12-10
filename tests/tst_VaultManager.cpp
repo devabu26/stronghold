@@ -1,0 +1,119 @@
+/*
+ * Stronghold vault lifecycle tests.
+ * Copyright (C) 2026 madabu
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "../backend/VaultManager.h"
+#include "../backend/VaultStorage.h"
+
+#include <QtTest>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+
+using namespace Stronghold;
+
+class VaultManagerTests final : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void createsPrivateVaultWithEncryptedName();
+    void rejectsInvalidCreationRequests();
+    void recoveryKeyCanBeClearedAndVaultLocked();
+};
+
+void VaultManagerTests::createsPrivateVaultWithEncryptedName()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Personal Documents"),
+                                 QStringLiteral("correct horse battery staple"),
+                                 QStringLiteral("correct horse battery staple")),
+             qPrintable(manager.lastError()));
+
+    QVERIFY(manager.isUnlocked());
+    QCOMPARE(manager.activeVaultName(), QStringLiteral("Personal Documents"));
+    QVERIFY(!manager.activeVaultId().isEmpty());
+    QCOMPARE(manager.recoveryKey().size(), 64);
+
+    const QString vaultPath = QDir(temporary.path()).filePath(
+        QStringLiteral("vaults/") + manager.activeVaultId());
+    QVERIFY(QFileInfo(vaultPath).isDir());
+
+    QFile envelopeFile(QDir(vaultPath).filePath(QStringLiteral("vault.envelope")));
+    QVERIFY(envelopeFile.open(QIODevice::ReadOnly));
+    const QByteArray envelopeBytes = envelopeFile.readAll();
+    const QJsonDocument envelopeDocument = QJsonDocument::fromJson(envelopeBytes);
+    QVERIFY(envelopeDocument.isObject());
+    QVERIFY(!envelopeBytes.contains("correct horse battery staple"));
+    QVERIFY(!envelopeBytes.contains("Personal Documents"));
+
+    QFile indexFile(QDir(vaultPath).filePath(QStringLiteral(".stronghold-index")));
+    QVERIFY(indexFile.open(QIODevice::ReadOnly));
+    const QByteArray encryptedIndex = indexFile.readAll();
+    QVERIFY(!encryptedIndex.contains("Personal Documents"));
+
+    SecureKey unlockedKey;
+    QString error;
+    QVERIFY2(CryptoManager::unlockWithPassword(
+                 QStringLiteral("correct horse battery staple"),
+                 envelopeDocument.object(), &unlockedKey, &error),
+             qPrintable(error));
+
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.openExisting(unlockedKey, &error), qPrintable(error));
+    QString recoveredName;
+    QVERIFY2(storage.readVaultName(unlockedKey, &recoveredName, &error), qPrintable(error));
+    QCOMPARE(recoveredName, QStringLiteral("Personal Documents"));
+}
+
+void VaultManagerTests::rejectsInvalidCreationRequests()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY(!manager.createVault(QString(), QStringLiteral("password"),
+                                 QStringLiteral("password")));
+    QVERIFY(!manager.lastError().isEmpty());
+    QVERIFY(!manager.isUnlocked());
+
+    QVERIFY(!manager.createVault(QStringLiteral("Personal"), QStringLiteral("one"),
+                                 QStringLiteral("two")));
+    QVERIFY(!manager.isUnlocked());
+
+    QVERIFY(!manager.createVault(QStringLiteral("Personal"), QString(), QString()));
+    QVERIFY(!manager.isUnlocked());
+}
+
+void VaultManagerTests::recoveryKeyCanBeClearedAndVaultLocked()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Private"),
+                                 QStringLiteral("another strong password"),
+                                 QStringLiteral("another strong password")),
+             qPrintable(manager.lastError()));
+    QVERIFY(manager.isUnlocked());
+    QCOMPARE(manager.recoveryKey().size(), 64);
+
+    manager.clearRecoveryKey();
+    QVERIFY(manager.recoveryKey().isEmpty());
+    QVERIFY(manager.isUnlocked());
+
+    manager.lockVault();
+    QVERIFY(!manager.isUnlocked());
+    QVERIFY(manager.activeVaultId().isEmpty());
+    QVERIFY(manager.activeVaultName().isEmpty());
+}
+
+QTEST_APPLESS_MAIN(VaultManagerTests)
+
+#include "tst_VaultManager.moc"
