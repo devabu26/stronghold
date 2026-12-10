@@ -68,6 +68,16 @@ public:
                     const QString &fileId,
                     QString *error = nullptr);
 
+    /**
+     * Authenticate every encrypted payload without exporting plaintext.
+     * The optional counters are written only after the entire vault verifies.
+     */
+    bool verifyIntegrity(const SecureKey &masterKey,
+                         qint64 *verifiedFiles = nullptr,
+                         qint64 *verifiedBytes = nullptr,
+                         QString *error = nullptr) const;
+
+
 private:
     bool loadIndex(const SecureKey &masterKey,
                   QList<VaultFileEntry> *entries,
