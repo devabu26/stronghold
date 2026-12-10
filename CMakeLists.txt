@@ -37,7 +37,7 @@ install(FILES assets/logo.svg DESTINATION assets)
 
 qt5_add_resources(QT_RESOURCES qml/qml.qrc)
 qt5_add_resources(QT_RESOURCES assets/assets.qrc)
-add_executable(${PROJECT_NAME} main.cpp backend/CryptoManager.cpp ${QT_RESOURCES})
+add_executable(${PROJECT_NAME} main.cpp backend/CryptoManager.cpp backend/VaultStorage.cpp ${QT_RESOURCES})
 target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR})
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
 target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 ${SODIUM_LIBRARY})
@@ -52,6 +52,7 @@ if(STRONGHOLD_BUILD_TESTS)
     add_executable(tst_CryptoManager
         tests/tst_CryptoManager.cpp
         backend/CryptoManager.cpp
+        backend/VaultStorage.cpp
     )
     target_include_directories(tst_CryptoManager PRIVATE ${SODIUM_INCLUDE_DIR})
     target_link_libraries(tst_CryptoManager
@@ -60,6 +61,15 @@ if(STRONGHOLD_BUILD_TESTS)
         ${SODIUM_LIBRARY}
     )
     add_test(NAME CryptoManagerTests COMMAND tst_CryptoManager)
+
+    add_executable(tst_VaultStorage
+        tests/tst_VaultStorage.cpp
+        backend/CryptoManager.cpp
+        backend/VaultStorage.cpp
+    )
+    target_include_directories(tst_VaultStorage PRIVATE ${SODIUM_INCLUDE_DIR})
+    target_link_libraries(tst_VaultStorage Qt5::Core Qt5::Test ${SODIUM_LIBRARY})
+    add_test(NAME VaultStorageTests COMMAND tst_VaultStorage)
 endif()
 
 # Translations
