@@ -226,12 +226,12 @@ bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
         QJsonObject result;
         result.insert(QStringLiteral("format"), QStringLiteral("stronghold-vault"));
         result.insert(QStringLiteral("version"), EnvelopeVersion);
-        result.insert(QStringLiteral("vault_id"), encode(vaultId, sizeof vaultId));
-        result.insert(QStringLiteral("password_salt"), encode(salt, sizeof salt));
-        result.insert(QStringLiteral("password_nonce"), passwordNonce);
-        result.insert(QStringLiteral("password_wrapped_key"), passwordCipher);
-        result.insert(QStringLiteral("recovery_nonce"), recoveryNonce);
-        result.insert(QStringLiteral("recovery_wrapped_key"), recoveryCipher);
+        result.insert(QStringLiteral("vault_id"), QString::fromLatin1(encode(vaultId, sizeof vaultId)));
+        result.insert(QStringLiteral("password_salt"), QString::fromLatin1(encode(salt, sizeof salt)));
+        result.insert(QStringLiteral("password_nonce"), QString::fromLatin1(passwordNonce));
+        result.insert(QStringLiteral("password_wrapped_key"), QString::fromLatin1(passwordCipher));
+        result.insert(QStringLiteral("recovery_nonce"), QString::fromLatin1(recoveryNonce));
+        result.insert(QStringLiteral("recovery_wrapped_key"), QString::fromLatin1(recoveryCipher));
         result.insert(QStringLiteral("kdf"), QStringLiteral("argon2id13-interactive"));
         *envelope = result;
         *recoveryKeyHex = QString::fromLatin1(
