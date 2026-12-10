@@ -32,6 +32,13 @@ int main(int argc, char *argv[])
     // controller's narrow invokable API and read-only status properties.
     Stronghold::VaultManager vaultManager;
 
+    // Lock immediately when Stronghold leaves the foreground.
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged,
+                     &vaultManager, [&vaultManager](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive)
+            vaultManager.lockVault();
+    });
+
     QQuickView view;
     view.rootContext()->setContextProperty("VaultManager", &vaultManager);
     view.setSource(QUrl("qrc:/Landing.qml"));
