@@ -32,6 +32,7 @@ private slots:
     void integrityRejectsUnindexedPayload();
     void rejectsOversizedEncryptedIndex();
     void refusesSymbolicLinkImport();
+    void createsNestedFoldersAndMovesFiles();
 };
 
 static bool makeKey(SecureKey *key, QString *error)
@@ -358,6 +359,58 @@ void VaultStorageTests::refusesSymbolicLinkImport()
     QVERIFY2(storage.importFile(key, sourcePath, QStringLiteral("real-source.txt"),
                                 QStringLiteral("text/plain"), QStringLiteral("Documents"),
                                 QString(), &id, &error), qPrintable(error));
+}
+
+void VaultStorageTests::createsNestedFoldersAndMovesFiles()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    QString parentId;
+    QVERIFY2(storage.createFolder(key, QStringLiteral("Trips"), QString(),
+                                  &parentId, &error), qPrintable(error));
+    QString childId;
+    QVERIFY2(storage.createFolder(key, QStringLiteral("2026"), parentId,
+                                  &childId, &error), qPrintable(error));
+    QVERIFY(!parentId.isEmpty());
+    QVERIFY(!childId.isEmpty());
+    QVERIFY(parentId != childId);
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("photo.jpg"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write("image-data"), qint64(10));
+    source.close();
+    QString fileId;
+    QVERIFY2(storage.importFile(key, sourcePath, QStringLiteral("photo.jpg"),
+                                QStringLiteral("image/jpeg"), QStringLiteral("Photos"),
+                                QString(), &fileId, &error), qPrintable(error));
+    QVERIFY2(storage.moveFileToFolder(key, fileId, childId, &error), qPrintable(error));
+
+    QList<VaultFolderEntry> folders;
+    QVERIFY2(storage.listFolders(key, &folders, &error), qPrintable(error));
+    QCOMPARE(folders.size(), 2);
+    QCOMPARE(folders.at(0).name, QStringLiteral("Trips"));
+    QCOMPARE(folders.at(1).name, QStringLiteral("2026"));
+    QCOMPARE(folders.at(1).parentId, parentId);
+
+    QList<VaultFileEntry> files;
+    QVERIFY2(storage.listFiles(key, &files, &error), qPrintable(error));
+    QCOMPARE(files.size(), 1);
+    QCOMPARE(files.first().folderId, childId);
+
+    QVERIFY(!storage.removeFolder(key, parentId, &error));
+    QVERIFY2(storage.moveFileToFolder(key, fileId, QString(), &error), qPrintable(error));
+    QVERIFY2(storage.removeFolder(key, childId, &error), qPrintable(error));
+    QVERIFY2(storage.removeFolder(key, parentId, &error), qPrintable(error));
+    QVERIFY2(storage.openExisting(key, &error), qPrintable(error));
 }
 
 QTEST_APPLESS_MAIN(VaultStorageTests)
