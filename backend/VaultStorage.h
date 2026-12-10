@@ -7,6 +7,7 @@
 
 #include "CryptoManager.h"
 
+#include <QByteArray>
 #include <QList>
 #include <QString>
 
@@ -58,6 +59,10 @@ public:
                     const QString &folderId,
                     QString *fileId,
                     QString *error = nullptr);
+
+    /** Decrypt one payload into a caller-owned memory buffer for transient preview decoding. */
+    bool readFileToMemory(const SecureKey &masterKey, const QString &fileId,
+                          QByteArray *plaintext, QString *error = nullptr) const;
 
     bool exportFile(const SecureKey &masterKey,
                     const QString &fileId,
