@@ -30,6 +30,7 @@ private slots:
     void enforcesPrivateDirectoryPermissions();
     void refusesConcurrentMutation();
     void integrityRejectsUnindexedPayload();
+    void rejectsOversizedEncryptedIndex();
 };
 
 static bool makeKey(SecureKey *key, QString *error)
@@ -297,6 +298,30 @@ void VaultStorageTests::integrityRejectsUnindexedPayload()
     QVERIFY(!storage.verifyIntegrity(key, &verifiedFiles, &verifiedBytes, &error));
     QCOMPARE(verifiedFiles, qint64(77));
     QCOMPARE(verifiedBytes, qint64(88));
+}
+
+void VaultStorageTests::rejectsOversizedEncryptedIndex()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    QFile index(QDir(vaultPath).filePath(QStringLiteral(".stronghold-index")));
+    QVERIFY(index.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    // The parser must reject the size before attempting JSON or decryption.
+    QByteArray oversized(16 * 1024 * 1024 + 1, 'X');
+    QCOMPARE(index.write(oversized), qint64(oversized.size()));
+    index.close();
+
+    QVERIFY(!storage.openExisting(key, &error));
+    QVERIFY(error.contains(QStringLiteral("too large")) ||
+            error.contains(QStringLiteral("exceeds")));
 }
 
 QTEST_APPLESS_MAIN(VaultStorageTests)
