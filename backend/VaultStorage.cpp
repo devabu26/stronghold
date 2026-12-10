@@ -41,6 +41,7 @@ const int MaximumFileNameChars = 255;
 const int MaximumMimeTypeChars = 255;
 const int MaximumCategoryChars = 80;
 const int MaximumFolderIdChars = 128;
+const int MaximumFolderNameChars = 255;
 
 void setError(QString *error, const QString &message)
 {
@@ -59,6 +60,38 @@ bool restrictDirectoryPermissions(const QString &path, QString *error)
         setError(error, QStringLiteral("Could not restrict vault directory permissions."));
         return false;
     }
+    return true;
+}
+
+QJsonObject folderToJson(const VaultFolderEntry &folder)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("id"), folder.id);
+    object.insert(QStringLiteral("name"), folder.name);
+    object.insert(QStringLiteral("parent_id"), folder.parentId);
+    object.insert(QStringLiteral("created_utc"), folder.createdUtc);
+    return object;
+}
+
+bool folderFromJson(const QJsonValue &value, VaultFolderEntry *folder)
+{
+    if (!value.isObject() || !folder)
+        return false;
+    const QJsonObject object = value.toObject();
+    const QString id = object.value(QStringLiteral("id")).toString();
+    const QString name = object.value(QStringLiteral("name")).toString();
+    const QString parentId = object.value(QStringLiteral("parent_id")).toString();
+    const QString createdUtc = object.value(QStringLiteral("created_utc")).toString();
+    if (QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id ||
+        name.trimmed().isEmpty() || name.size() > MaximumFolderNameChars ||
+        (!parentId.isEmpty() && (QUuid(parentId).isNull() ||
+         QUuid(parentId).toString(QUuid::WithoutBraces) != parentId)) ||
+        createdUtc.size() > 64)
+        return false;
+    folder->id = id;
+    folder->name = name;
+    folder->parentId = parentId;
+    folder->createdUtc = createdUtc;
     return true;
 }
 
@@ -301,9 +334,11 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
     }
 
     const QJsonObject root = document.object();
+    const int indexVersion = root.value(QStringLiteral("version")).toInt(-1);
     if (root.value(QStringLiteral("format")).toString() != QStringLiteral("stronghold-index") ||
-        root.value(QStringLiteral("version")).toInt(-1) != 1 ||
+        (indexVersion != 1 && indexVersion != 2) ||
         !root.value(QStringLiteral("entries")).isArray() ||
+        (indexVersion == 2 && !root.value(QStringLiteral("folders")).isArray()) ||
         (root.contains(QStringLiteral("vault_name")) &&
          !root.value(QStringLiteral("vault_name")).isString())) {
         setError(error, QStringLiteral("Unsupported or invalid vault index."));
@@ -327,6 +362,49 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
         parsed.append(entry);
     }
 
+    QList<VaultFolderEntry> parsedFolders;
+    QSet<QString> seenFolderIds;
+    const QJsonArray folderArray = indexVersion == 2
+        ? root.value(QStringLiteral("folders")).toArray() : QJsonArray();
+    if (folderArray.size() > MaximumIndexEntries) {
+        setError(error, QStringLiteral("The vault contains too many folders."));
+        return false;
+    }
+    for (const QJsonValue &value : folderArray) {
+        VaultFolderEntry folder;
+        if (!folderFromJson(value, &folder) || seenFolderIds.contains(folder.id)) {
+            setError(error, QStringLiteral("The vault index contains an invalid folder."));
+            return false;
+        }
+        seenFolderIds.insert(folder.id);
+        parsedFolders.append(folder);
+    }
+    for (const VaultFolderEntry &folder : parsedFolders) {
+        if (!folder.parentId.isEmpty() && !seenFolderIds.contains(folder.parentId)) {
+            setError(error, QStringLiteral("A folder references a missing parent."));
+            return false;
+        }
+        QSet<QString> ancestry;
+        QString current = folder.id;
+        while (!current.isEmpty()) {
+            if (ancestry.contains(current)) {
+                setError(error, QStringLiteral("The folder hierarchy contains a cycle."));
+                return false;
+            }
+            ancestry.insert(current);
+            QString parent;
+            for (const VaultFolderEntry &candidate : parsedFolders)
+                if (candidate.id == current) { parent = candidate.parentId; break; }
+            current = parent;
+        }
+    }
+    for (const VaultFileEntry &entry : parsed) {
+        if (!entry.folderId.isEmpty() && !seenFolderIds.contains(entry.folderId)) {
+            setError(error, QStringLiteral("A file references a missing folder."));
+            return false;
+        }
+    }
+    m_folders = parsedFolders;
     m_vaultName = root.value(QStringLiteral("vault_name")).toString();
     *entries = parsed;
     return true;
@@ -340,11 +418,16 @@ bool VaultStorage::saveIndex(const SecureKey &masterKey,
     for (const VaultFileEntry &entry : entries)
         array.append(entryToJson(entry));
 
+    QJsonArray folderArray;
+    for (const VaultFolderEntry &folder : m_folders)
+        folderArray.append(folderToJson(folder));
+
     QJsonObject root;
     root.insert(QStringLiteral("format"), QStringLiteral("stronghold-index"));
-    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("version"), 2);
     root.insert(QStringLiteral("vault_name"), m_vaultName);
     root.insert(QStringLiteral("entries"), array);
+    root.insert(QStringLiteral("folders"), folderArray);
 
     QByteArray plaintext = QJsonDocument(root).toJson(QJsonDocument::Compact);
     QByteArray sealed;
@@ -636,6 +719,163 @@ bool VaultStorage::listFiles(const SecureKey &masterKey,
     if (!loadIndex(masterKey, entries, error))
         return false;
     return validateIndexedFiles(*entries, error);
+}
+
+bool VaultStorage::listFolders(const SecureKey &masterKey,
+                               QList<VaultFolderEntry> *folders,
+                               QString *error) const
+{
+    if (!folders) {
+        setError(error, QStringLiteral("A folder output list is required."));
+        return false;
+    }
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+    *folders = m_folders;
+    return true;
+}
+
+bool VaultStorage::createFolder(const SecureKey &masterKey, const QString &name,
+                                const QString &parentId, QString *folderId,
+                                QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!masterKey.isValid() || !folderId || name.trimmed().isEmpty() ||
+        name.size() > MaximumFolderNameChars) {
+        setError(error, QStringLiteral("Enter a folder name of no more than 255 characters."));
+        return false;
+    }
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+    if (!parentId.isEmpty()) {
+        bool found = false;
+        for (const VaultFolderEntry &folder : m_folders)
+            found = found || folder.id == parentId;
+        if (!found) {
+            setError(error, QStringLiteral("The selected parent folder does not exist."));
+            return false;
+        }
+    }
+    for (const VaultFolderEntry &folder : m_folders) {
+        if (folder.parentId == parentId &&
+            folder.name.compare(name.trimmed(), Qt::CaseInsensitive) == 0) {
+            setError(error, QStringLiteral("A folder with that name already exists here."));
+            return false;
+        }
+    }
+    if (m_folders.size() >= MaximumIndexEntries) {
+        setError(error, QStringLiteral("The vault has reached its folder limit."));
+        return false;
+    }
+    VaultFolderEntry folder;
+    folder.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    folder.name = name.trimmed();
+    folder.parentId = parentId;
+    folder.createdUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    m_folders.append(folder);
+    if (!saveIndex(masterKey, entries, error)) {
+        m_folders.removeLast();
+        return false;
+    }
+    *folderId = folder.id;
+    return true;
+}
+
+bool VaultStorage::moveFileToFolder(const SecureKey &masterKey,
+                                    const QString &fileId,
+                                    const QString &folderId,
+                                    QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!masterKey.isValid() || !validFileId(fileId)) {
+        setError(error, QStringLiteral("The selected file identifier is invalid."));
+        return false;
+    }
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+    if (!folderId.isEmpty()) {
+        bool found = false;
+        for (const VaultFolderEntry &folder : m_folders)
+            found = found || folder.id == folderId;
+        if (!found) {
+            setError(error, QStringLiteral("The destination folder does not exist."));
+            return false;
+        }
+    }
+    for (int i = 0; i < entries.size(); ++i) {
+        if (entries[i].id == fileId) {
+            const QString previous = entries[i].folderId;
+            entries[i].folderId = folderId;
+            if (!saveIndex(masterKey, entries, error)) {
+                entries[i].folderId = previous;
+                return false;
+            }
+            return true;
+        }
+    }
+    setError(error, QStringLiteral("The requested file is not in this vault."));
+    return false;
+}
+
+bool VaultStorage::removeFolder(const SecureKey &masterKey,
+                                const QString &folderId, QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!masterKey.isValid() || !validFileId(folderId)) {
+        setError(error, QStringLiteral("The selected folder identifier is invalid."));
+        return false;
+    }
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+    for (const VaultFileEntry &entry : entries) {
+        if (entry.folderId == folderId) {
+            setError(error, QStringLiteral("Move or remove the files in this folder before deleting it."));
+            return false;
+        }
+    }
+    for (const VaultFolderEntry &folder : m_folders) {
+        if (folder.parentId == folderId) {
+            setError(error, QStringLiteral("Delete or move the subfolders before deleting this folder."));
+            return false;
+        }
+    }
+    for (int i = 0; i < m_folders.size(); ++i) {
+        if (m_folders[i].id == folderId) {
+            const VaultFolderEntry removed = m_folders.takeAt(i);
+            if (!saveIndex(masterKey, entries, error)) {
+                m_folders.insert(i, removed);
+                return false;
+            }
+            return true;
+        }
+    }
+    setError(error, QStringLiteral("The requested folder is not in this vault."));
+    return false;
 }
 
 bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
