@@ -506,7 +506,272 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
     return true;
 }
 
+bool VaultStorage::readFileToMemory(const SecureKey &masterKey,
+                                       const QString &fileId,
+                                       QByteArray *plaintext,
+                                       QString *error) const
+{
+    if (!plaintext || !masterKey.isValid() || !validFileId(fileId)) {
+        setError(error, QStringLiteral("Invalid key, output buffer, or file identifier."));
+        return false;
+    }
+
+    plaintext->clear();
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
+        return false;
+
+    bool found = false;
+    for (const VaultFileEntry &entry : entries) {
+        if (entry.id == fileId) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        setError(error, QStringLiteral("The requested file is not in this vault."));
+        return false;
+    }
+
+    QFile encryptedFile(dataPath(fileId));
+    if (!encryptedFile.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("The encrypted file is missing or unreadable."));
+        return false;
+    }
+
+    QBuffer output(plaintext);
+    if (!output.open(QIODevice::WriteOnly)) {
+        setError(error, QStringLiteral("Could not create the in-memory preview buffer."));
+        return false;
+    }
+
+    if (!CryptoManager::decryptStream(masterKey, QByteArray(FileContext, 8),
+                                      fileId.toUtf8(), &encryptedFile,
+                                      &output, error)) {
+        if (!plaintext->isEmpty())
+            sodium_memzero(plaintext->data(), static_cast<size_t>(plaintext->size()));
+        plaintext->clear();
+        return false;
+    }
+    return true;
+}
+
 bool VaultStorage::exportFile(const SecureKey &masterKey,
+                              const QString &fileId,
+                              const QString &destinationPath,
+                              QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    if (!validFileId(fileId) || !masterKey.isValid()) {
+        setError(error, QStringLiteral("Invalid vault key or file identifier."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
+        return false;
+    bool found = false;
+    for (const VaultFileEntry &entry : entries) {
+        if (entry.id == fileId) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        setError(error, QStringLiteral("The requested file is not in this vault."));
+        return false;
+    }
+
+    QFile encryptedFile(dataPath(fileId));
+    if (!encryptedFile.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("The encrypted file is missing or unreadable."));
+        return false;
+    }
+
+    QSaveFile destination(destinationPath);
+    if (!destination.open(QIODevice::WriteOnly)) {
+        setError(error, QStringLiteral("Could not create the export destination."));
+        return false;
+    }
+
+    if (!CryptoManager::decryptStream(masterKey, QByteArray(FileContext, 8),
+                                      fileId.toUtf8(), &encryptedFile,
+                                      &destination, error)) {
+        destination.cancelWriting();
+        return false;
+    }
+    if (!destination.commit()) {
+        setError(error, QStringLiteral("Could not commit the verified export."));
+        return false;
+    }
+    return true;
+}
+
+bool VaultStorage::listFiles(const SecureKey &masterKey,
+                             QList<VaultFileEntry> *entries,
+                             QString *error) const
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!loadIndex(masterKey, entries, error))
+        return false;
+    return validateIndexedFiles(*entries, error);
+}
+
+bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
+                                  qint64 *verifiedFiles,
+                                  qint64 *verifiedBytes,
+                                  QString *error) const
+{
+    if (!masterKey.isValid()) {
+        setError(error, QStringLiteral("The vault key is not valid."));
+        return false;
+    }
+
+    // Hold the same process-wide lock as imports/deletions so the index and
+    // payload set cannot change while the verification pass is in progress.
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    const QFileInfo indexInfo(indexPath());
+    if (!indexInfo.isFile() || indexInfo.isSymLink()) {
+        setError(error, QStringLiteral("The vault index is missing or invalid."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
+        return false;
+
+    // A complete check also rejects unexpected payload files, rather than
+    // silently overlooking data that is not represented by the authenticated index.
+    QSet<QString> referencedIds;
+    for (const VaultFileEntry &entry : entries)
+        referencedIds.insert(entry.id);
+    const QStringList payloadNames = QDir(m_vaultDirectory).entryList(
+        QStringList() << QStringLiteral("*.shs"), QDir::Files);
+    for (const QString &payloadName : payloadNames) {
+        const QFileInfo payloadInfo(QDir(m_vaultDirectory).filePath(payloadName));
+        const QString id = payloadName.left(payloadName.size() - 4);
+        if (payloadInfo.isSymLink() || !payloadInfo.isFile() ||
+            !validFileId(id) || !referencedIds.contains(id)) {
+            setError(error, QStringLiteral("The vault contains an unexpected encrypted payload."));
+            return false;
+        }
+    }
+
+    qint64 totalBytes = 0;
+    qint64 totalFiles = 0;
+    for (const VaultFileEntry &entry : entries) {
+        QFile encryptedFile(dataPath(entry.id));
+        if (!encryptedFile.open(QIODevice::ReadOnly)) {
+            setError(error, QStringLiteral("Could not read an encrypted vault file."));
+            return false;
+        }
+
+        CountingSink sink;
+        if (!CryptoManager::decryptStream(masterKey, QByteArray(FileContext, 8),
+                                          entry.id.toUtf8(), &encryptedFile,
+                                          &sink, error)) {
+            if (error && !error->isEmpty())
+                *error = QStringLiteral("Integrity verification failed for file %1: %2")
+                             .arg(entry.id, *error);
+            return false;
+        }
+
+        if (sink.bytesWritten() != entry.size) {
+            setError(error, QStringLiteral("Integrity verification found a size mismatch for file %1.")
+                                .arg(entry.id));
+            return false;
+        }
+        if (sink.bytesWritten() > std::numeric_limits<qint64>::max() - totalBytes) {
+            setError(error, QStringLiteral("The verified vault size exceeds the supported limit."));
+            return false;
+        }
+
+        totalBytes += sink.bytesWritten();
+        ++totalFiles;
+    }
+
+    // Do not publish partial counters if any file fails authentication.
+    if (verifiedFiles)
+        *verifiedFiles = totalFiles;
+    if (verifiedBytes)
+        *verifiedBytes = totalBytes;
+    return true;
+}
+
+bool VaultStorage::removeFile(const SecureKey &masterKey,
+                              const QString &fileId,
+                              QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    if (!validFileId(fileId) || !masterKey.isValid()) {
+        setError(error, QStringLiteral("Invalid vault key or file identifier."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
+        return false;
+
+    bool found = false;
+    for (int i = 0; i < entries.size(); ++i) {
+        if (entries.at(i).id == fileId) {
+            entries.removeAt(i);
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        setError(error, QStringLiteral("The requested file is not in this vault."));
+        return false;
+    }
+
+    // Remove the index reference first. A failed data deletion leaves only an
+    // encrypted orphan, rather than a visible entry pointing to missing data.
+    if (!saveIndex(masterKey, entries, error))
+        return false;
+    if (QFile::exists(dataPath(fileId)) && !QFile::remove(dataPath(fileId))) {
+        setError(error, QStringLiteral("The entry was removed, but encrypted data cleanup failed."));
+        return false;
+    }
+    return true;
+}
+
+} // namespace Stronghold
+
                               const QString &fileId,
                               const QString &destinationPath,
                               QString *error)
