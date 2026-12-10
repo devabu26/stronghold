@@ -8,7 +8,7 @@ import QtQuick 2.7
 import Lomiri.Components 1.3
 import Lomiri.Components.Popups 1.3
 import QtQuick.Layouts 1.3
-import Ubuntu.Content 1.3
+import Ubuntu.Content 0.1
 
 MainView {
     id: root
@@ -427,7 +427,7 @@ MainView {
                         text: i18n.tr("Import photos")
                         onClicked: {
                             root.importCategory = "Photos"
-                            photoSource.request()
+                            root.activeTransfer = photoSource.request()
                         }
                     }
                     Button {
@@ -435,7 +435,7 @@ MainView {
                         text: i18n.tr("Import videos")
                         onClicked: {
                             root.importCategory = "Videos"
-                            videoSource.request()
+                            root.activeTransfer = videoSource.request()
                         }
                     }
                     Button {
@@ -443,7 +443,7 @@ MainView {
                         text: i18n.tr("Import documents or other files")
                         onClicked: {
                             root.importCategory = "Documents"
-                            documentSource.request()
+                            root.activeTransfer = documentSource.request()
                         }
                     }
                     Button {
