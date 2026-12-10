@@ -11,12 +11,6 @@ import "../Components" as Components
 Components.StoredFileList {
     id: root
     title: i18n.tr("Your videos")
-    property var folders: []
-    property string currentFolderId: ""
-    property string currentFolderName: ""
     mediaType: "videos"
-    folders: root.folders
-    currentFolderId: root.currentFolderId
-    currentFolderName: root.currentFolderName
     emptyText: i18n.tr("No videos yet. Tap + to choose videos.")
 }
