@@ -15,6 +15,7 @@
 #include <QLockFile>
 #include <QSaveFile>
 #include <QSet>
+#include <limits>
 
 #include <sodium.h>
 #include <QUuid>
@@ -89,6 +90,32 @@ bool entryFromJson(const QJsonValue &value, VaultFileEntry *entry)
     entry->createdUtc = object.value(QStringLiteral("created_utc")).toString();
     return true;
 }
+
+/**
+ * Write-only sink used by integrity verification. Authenticated plaintext is
+ * counted and immediately discarded; it is never buffered or written to disk.
+ */
+class CountingSink final : public QIODevice
+{
+public:
+    CountingSink() { open(QIODevice::WriteOnly); }
+
+    qint64 bytesWritten() const { return m_bytesWritten; }
+
+protected:
+    qint64 readData(char *, qint64) override { return -1; }
+
+    qint64 writeData(const char *, qint64 length) override
+    {
+        if (length < 0 || length > std::numeric_limits<qint64>::max() - m_bytesWritten)
+            return -1;
+        m_bytesWritten += length;
+        return length;
+    }
+
+private:
+    qint64 m_bytesWritten = 0;
+};
 
 } // namespace
 
@@ -454,6 +481,71 @@ bool VaultStorage::listFiles(const SecureKey &masterKey,
     if (!loadIndex(masterKey, entries, error))
         return false;
     return validateIndexedFiles(*entries, error);
+}
+
+bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
+                                  qint64 *verifiedFiles,
+                                  qint64 *verifiedBytes,
+                                  QString *error) const
+{
+    if (!masterKey.isValid()) {
+        setError(error, QStringLiteral("The vault key is not valid."));
+        return false;
+    }
+
+    // Hold the same process-wide lock as imports/deletions so the index and
+    // payload set cannot change while the verification pass is in progress.
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
+        return false;
+
+    qint64 totalBytes = 0;
+    qint64 totalFiles = 0;
+    for (const VaultFileEntry &entry : entries) {
+        QFile encryptedFile(dataPath(entry.id));
+        if (!encryptedFile.open(QIODevice::ReadOnly)) {
+            setError(error, QStringLiteral("Could not read an encrypted vault file."));
+            return false;
+        }
+
+        CountingSink sink;
+        if (!CryptoManager::decryptStream(masterKey, QByteArray(FileContext, 8),
+                                          entry.id.toUtf8(), &encryptedFile,
+                                          &sink, error)) {
+            if (error && !error->isEmpty())
+                *error = QStringLiteral("Integrity verification failed for file %1: %2")
+                             .arg(entry.id, *error);
+            return false;
+        }
+
+        if (sink.bytesWritten() != entry.size) {
+            setError(error, QStringLiteral("Integrity verification found a size mismatch for file %1.")
+                                .arg(entry.id));
+            return false;
+        }
+        if (sink.bytesWritten() > std::numeric_limits<qint64>::max() - totalBytes) {
+            setError(error, QStringLiteral("The verified vault size exceeds the supported limit."));
+            return false;
+        }
+
+        totalBytes += sink.bytesWritten();
+        ++totalFiles;
+    }
+
+    // Do not publish partial counters if any file fails authentication.
+    if (verifiedFiles)
+        *verifiedFiles = totalFiles;
+    if (verifiedBytes)
+        *verifiedBytes = totalBytes;
+    return true;
 }
 
 bool VaultStorage::removeFile(const SecureKey &masterKey,
