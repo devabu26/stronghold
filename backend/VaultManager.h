@@ -43,6 +43,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged)
     Q_PROPERTY(QString deletionPin READ deletionPin NOTIFY deletionPinChanged)
     Q_PROPERTY(QVariantList files READ files NOTIFY filesChanged)
+    Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
 public:
@@ -59,6 +60,7 @@ public:
     QString recoveryKey() const;
     QString deletionPin() const;
     QVariantList files() const;
+    QVariantList folders() const;
     QString lastError() const;
 
     /** Scan vault metadata without opening or decrypting vault contents. */
@@ -79,6 +81,9 @@ public:
 
     /** Refresh decrypted file metadata for the currently unlocked vault. */
     Q_INVOKABLE bool refreshFiles();
+    Q_INVOKABLE bool createFolder(const QString &name, const QString &parentId = QString());
+    Q_INVOKABLE bool moveFileToFolder(const QString &fileId, const QString &folderId);
+    Q_INVOKABLE bool removeFolder(const QString &folderId);
 
     /** Return a small, transient JPEG data URL for a stored photo; never writes plaintext to disk. */
     Q_INVOKABLE QString previewImage(const QString &fileId);
@@ -120,6 +125,7 @@ signals:
     void recoveryKeyChanged();
     void deletionPinChanged();
     void filesChanged();
+    void foldersChanged();
     void lastErrorChanged();
     void vaultCreated();
     void videoPreviewReady(const QString &fileId, const QString &dataUrl);
@@ -144,6 +150,7 @@ private:
     QString m_pendingDeletionVaultId;
     int m_deletionPinAttempts = 0;
     QVariantList m_files;
+    QVariantList m_folders;
     QString m_lastError;
     bool m_externalTransferActive = false;
     SecureKey m_masterKey;
