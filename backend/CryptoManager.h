@@ -8,6 +8,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QJsonObject>
+#include <QIODevice>
 
 namespace Stronghold {
 
@@ -83,7 +84,7 @@ public:
      * 8 bytes (for example "STRHFILE" or "STRHMETA"); `associatedData` is
      * authenticated but remains visible. The sealed format is SHR1 || nonce
      * || ciphertext/tag. This one-shot API is for bounded records, not large
-     * media files; large files need a streaming construction.
+     * media files; large files should use the streaming API below.
      */
     static bool encryptRecord(const SecureKey &masterKey,
                               const QByteArray &context,
@@ -103,6 +104,35 @@ public:
                               const QByteArray &associatedData,
                               const QByteArray &sealed,
                               QByteArray *plaintext,
+                              QString *error = nullptr);
+
+    /**
+     * Encrypts a readable device as a bounded-memory authenticated stream.
+     * The SHS1 format contains a libsodium secretstream header followed by
+     * length-prefixed authenticated chunks and an empty FINAL chunk.
+     * The caller owns both devices and must discard partial output on failure.
+     * `context` must be exactly 8 bytes; associated data is visible
+     * but authenticated for every chunk. Devices are used synchronously.
+     */
+    static bool encryptStream(const SecureKey &masterKey,
+                              const QByteArray &context,
+                              const QByteArray &associatedData,
+                              QIODevice *input,
+                              QIODevice *output,
+                              QString *error = nullptr);
+
+    /**
+     * Authenticates and decrypts an SHS1 stream using bounded memory.
+     * Plaintext chunks are written only after their individual tags verify.
+     * The caller MUST write to a temporary destination and publish it only
+     * after this function succeeds, because a later damaged/truncated chunk
+     * can invalidate a stream after earlier chunks have been written.
+     */
+    static bool decryptStream(const SecureKey &masterKey,
+                              const QByteArray &context,
+                              const QByteArray &associatedData,
+                              QIODevice *input,
+                              QIODevice *output,
                               QString *error = nullptr);
 };
 
