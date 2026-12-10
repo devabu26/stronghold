@@ -143,6 +143,12 @@ bool VaultStorage::validFileId(const QString &fileId)
 
 bool VaultStorage::createNew(const SecureKey &masterKey, QString *error)
 {
+    return createNew(masterKey, QString(), error);
+}
+
+bool VaultStorage::createNew(const SecureKey &masterKey, const QString &vaultName,
+                             QString *error)
+{
     if (!masterKey.isValid()) {
         setError(error, QStringLiteral("The vault key is not valid."));
         return false;
@@ -165,6 +171,10 @@ bool VaultStorage::createNew(const SecureKey &masterKey, QString *error)
     }
     if (!restrictDirectoryPermissions(m_vaultDirectory, error))
         return false;
+    if (vaultName.trimmed().isEmpty() || vaultName.size() > 80) {
+        setError(error, QStringLiteral("The vault name must contain 1 to 80 characters."));
+        return false;
+    }
     if (!directory.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()) {
         setError(error, QStringLiteral("The vault directory is not empty."));
         return false;
@@ -175,7 +185,32 @@ bool VaultStorage::createNew(const SecureKey &masterKey, QString *error)
         return false;
     }
 
-    return saveIndex(masterKey, QList<VaultFileEntry>(), error);
+    m_vaultName = vaultName.trimmed();
+    if (!saveIndex(masterKey, QList<VaultFileEntry>(), error)) {
+        m_vaultName.clear();
+        return false;
+    }
+    return true;
+}
+
+bool VaultStorage::readVaultName(const SecureKey &masterKey, QString *vaultName,
+                                 QString *error) const
+{
+    if (!vaultName) {
+        setError(error, QStringLiteral("A vault-name output value is required."));
+        return false;
+    }
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+    *vaultName = m_vaultName;
+    return true;
 }
 
 bool VaultStorage::openExisting(const SecureKey &masterKey, QString *error)
@@ -239,7 +274,9 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
     const QJsonObject root = document.object();
     if (root.value(QStringLiteral("format")).toString() != QStringLiteral("stronghold-index") ||
         root.value(QStringLiteral("version")).toInt(-1) != 1 ||
-        !root.value(QStringLiteral("entries")).isArray()) {
+        !root.value(QStringLiteral("entries")).isArray() ||
+        (root.contains(QStringLiteral("vault_name")) &&
+         !root.value(QStringLiteral("vault_name")).isString())) {
         setError(error, QStringLiteral("Unsupported or invalid vault index."));
         return false;
     }
@@ -257,6 +294,7 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
         parsed.append(entry);
     }
 
+    m_vaultName = root.value(QStringLiteral("vault_name")).toString();
     *entries = parsed;
     return true;
 }
@@ -272,6 +310,7 @@ bool VaultStorage::saveIndex(const SecureKey &masterKey,
     QJsonObject root;
     root.insert(QStringLiteral("format"), QStringLiteral("stronghold-index"));
     root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("vault_name"), m_vaultName);
     root.insert(QStringLiteral("entries"), array);
 
     QByteArray plaintext = QJsonDocument(root).toJson(QJsonDocument::Compact);
