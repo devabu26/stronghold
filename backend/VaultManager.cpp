@@ -17,6 +17,7 @@
 #include <QStandardPaths>
 #include <QUuid>
 
+#include <algorithm>
 #include <utility>
 
 namespace Stronghold {
@@ -26,6 +27,7 @@ const QFile::Permissions PrivateDirectoryPermissions =
     QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
 const QFile::Permissions PrivateFilePermissions =
     QFile::ReadOwner | QFile::WriteOwner;
+const qint64 MaximumEnvelopeBytes = 64 * 1024;
 
 void assignError(QString *error, const QString &message)
 {
@@ -33,6 +35,17 @@ void assignError(QString *error, const QString &message)
         *error = message;
 }
 
+/** Validate the random 128-bit lowercase hexadecimal directory identifier. */
+bool isValidVaultId(const QString &vaultId)
+{
+    if (vaultId.size() != 32)
+        return false;
+    const QByteArray encoded = vaultId.toLatin1();
+    const QByteArray decoded = QByteArray::fromHex(encoded);
+    return decoded.size() == 16 && decoded.toHex() == encoded;
+}
+
+/** Create or secure a directory so only its owner can access it. */
 bool makePrivateDirectory(const QString &path, QString *error)
 {
     if (QFileInfo(path).isSymLink()) {
@@ -51,6 +64,7 @@ bool makePrivateDirectory(const QString &path, QString *error)
     return true;
 }
 
+/** Atomically save the public key envelope with owner-only file permissions. */
 bool writeEnvelope(const QString &path, const QJsonObject &envelope, QString *error)
 {
     const QByteArray data = QJsonDocument(envelope).toJson(QJsonDocument::Compact);
@@ -65,6 +79,41 @@ bool writeEnvelope(const QString &path, const QJsonObject &envelope, QString *er
         assignError(error, QStringLiteral("Could not securely save the vault key envelope."));
         return false;
     }
+    return true;
+}
+
+/**
+ * Read a bounded, regular envelope file. Symlinks and unexpectedly large
+ * files are rejected before parsing to avoid following paths or loading
+ * unbounded attacker-controlled data into memory.
+ */
+bool readEnvelope(const QString &path, QJsonObject *envelope, QString *error)
+{
+    const QFileInfo info(path);
+    if (!envelope || info.isSymLink() || !info.isFile() ||
+        info.size() <= 0 || info.size() > MaximumEnvelopeBytes) {
+        assignError(error, QStringLiteral("The vault key envelope is missing or invalid."));
+        return false;
+    }
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        assignError(error, QStringLiteral("Could not read the vault key envelope."));
+        return false;
+    }
+    const QByteArray bytes = file.readAll();
+    if (bytes.size() != info.size()) {
+        assignError(error, QStringLiteral("The vault key envelope could not be read completely."));
+        return false;
+    }
+
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        assignError(error, QStringLiteral("The vault key envelope is malformed."));
+        return false;
+    }
+    *envelope = document.object();
     return true;
 }
 
@@ -90,6 +139,7 @@ bool VaultManager::isUnlocked() const
 
 QString VaultManager::activeVaultId() const { return m_activeVaultId; }
 QString VaultManager::activeVaultName() const { return m_activeVaultName; }
+QStringList VaultManager::availableVaultIds() const { return m_availableVaultIds; }
 QString VaultManager::recoveryKey() const { return m_recoveryKey; }
 QString VaultManager::lastError() const { return m_lastError; }
 
@@ -104,6 +154,144 @@ void VaultManager::setError(const QString &message)
 void VaultManager::clearError()
 {
     setError(QString());
+}
+
+bool VaultManager::refreshVaults()
+{
+    clearError();
+    if (m_dataDirectory.isEmpty()) {
+        setError(QStringLiteral("The application data directory is unavailable."));
+        return false;
+    }
+
+    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
+    const QFileInfo rootInfo(vaultsPath);
+    QStringList discovered;
+
+    // A missing vault directory is a normal first-run state, not an error.
+    if (rootInfo.exists()) {
+        if (rootInfo.isSymLink() || !rootInfo.isDir()) {
+            setError(QStringLiteral("The vault storage directory is invalid."));
+            return false;
+        }
+
+        const QDir directory(vaultsPath);
+        const QStringList names = directory.entryList(
+            QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden | QDir::NoSymLinks,
+            QDir::Name);
+        for (const QString &name : names) {
+            if (!isValidVaultId(name))
+                continue;
+
+            const QFileInfo vaultInfo(directory.filePath(name));
+            if (vaultInfo.isSymLink() || !vaultInfo.isDir())
+                continue;
+
+            // Discovery checks only the envelope's presence and file type.
+            // Authentication and index validation happen when the user unlocks.
+            const QFileInfo envelopeInfo(directory.filePath(
+                name + QStringLiteral("/vault.envelope")));
+            if (envelopeInfo.isSymLink() || !envelopeInfo.isFile() ||
+                envelopeInfo.size() <= 0 || envelopeInfo.size() > MaximumEnvelopeBytes)
+                continue;
+
+            discovered.append(name);
+        }
+    }
+
+    std::sort(discovered.begin(), discovered.end());
+    if (m_availableVaultIds != discovered) {
+        m_availableVaultIds = discovered;
+        emit vaultListChanged();
+    }
+    return true;
+}
+
+bool VaultManager::unlockVaultWithPassword(const QString &vaultId,
+                                           const QString &password)
+{
+    return unlockVault(vaultId, password, false);
+}
+
+bool VaultManager::unlockVaultWithRecoveryKey(const QString &vaultId,
+                                              const QString &recoveryKey)
+{
+    return unlockVault(vaultId, recoveryKey, true);
+}
+
+/**
+ * Unlock only after validating the selected ID, envelope, wrapped master key,
+ * and authenticated encrypted index. No partially opened vault is published.
+ */
+bool VaultManager::unlockVault(const QString &vaultId, const QString &credential,
+                               bool useRecoveryKey)
+{
+    clearError();
+    if (isUnlocked()) {
+        setError(QStringLiteral("Lock the current vault before opening another."));
+        return false;
+    }
+    if (!isValidVaultId(vaultId) || credential.isEmpty()) {
+        setError(QStringLiteral("Select a valid vault and enter its credential."));
+        return false;
+    }
+
+    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
+    const QString vaultPath = QDir(vaultsPath).filePath(vaultId);
+    const QFileInfo vaultInfo(vaultPath);
+    if (QFileInfo(vaultsPath).isSymLink() ||
+        vaultInfo.isSymLink() || !vaultInfo.isDir()) {
+        setError(QStringLiteral("The selected vault could not be found."));
+        return false;
+    }
+
+    QJsonObject envelope;
+    QString error;
+    if (!readEnvelope(QDir(vaultPath).filePath(QStringLiteral("vault.envelope")),
+                      &envelope, &error)) {
+        setError(error);
+        return false;
+    }
+
+    // The envelope's authenticated vault ID must match its directory name.
+    const QByteArray envelopeId = QByteArray::fromBase64(
+        envelope.value(QStringLiteral("vault_id")).toString().toLatin1());
+    if (envelopeId.size() != 16 ||
+        QString::fromLatin1(envelopeId.toHex()) != vaultId) {
+        setError(QStringLiteral("The vault identifier does not match its key envelope."));
+        return false;
+    }
+
+    SecureKey unlockedKey;
+    const bool keyOpened = useRecoveryKey
+        ? CryptoManager::unlockWithRecoveryKey(credential, envelope, &unlockedKey, &error)
+        : CryptoManager::unlockWithPassword(credential, envelope, &unlockedKey, &error);
+    if (!keyOpened) {
+        setError(error.isEmpty()
+            ? QStringLiteral("The vault could not be unlocked.")
+            : error);
+        return false;
+    }
+
+    std::unique_ptr<VaultStorage> storage(new VaultStorage(vaultPath));
+    QString vaultName;
+    if (!storage->openExisting(unlockedKey, &error) ||
+        !storage->readVaultName(unlockedKey, &vaultName, &error)) {
+        unlockedKey.clear();
+        setError(error.isEmpty()
+            ? QStringLiteral("The encrypted vault index could not be opened.")
+            : error);
+        return false;
+    }
+
+    // Commit the unlocked state only after the key and encrypted index verify.
+    m_masterKey = std::move(unlockedKey);
+    m_activeStorage = std::move(storage);
+    m_activeVaultId = vaultId;
+    m_activeVaultName = vaultName;
+    emit unlockedChanged();
+    emit activeVaultChanged();
+    return true;
 }
 
 bool VaultManager::createVault(const QString &name,
@@ -213,6 +401,8 @@ bool VaultManager::createVault(const QString &name,
     m_recoveryKey = recovery;
     wipeRecovery();
 
+    // Keep the locked-vault picker synchronized with newly created vaults.
+    refreshVaults();
     emit unlockedChanged();
     emit activeVaultChanged();
     emit recoveryKeyChanged();
