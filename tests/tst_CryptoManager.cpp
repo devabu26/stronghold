@@ -7,6 +7,7 @@
 #include "../backend/CryptoManager.h"
 
 #include <QtTest>
+#include <QBuffer>
 #include <sodium.h>
 
 using namespace Stronghold;
