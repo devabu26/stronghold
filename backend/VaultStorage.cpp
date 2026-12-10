@@ -83,7 +83,11 @@ bool folderFromJson(const QJsonValue &value, VaultFolderEntry *folder)
     const QString name = object.value(QStringLiteral("name")).toString();
     const QString parentId = object.value(QStringLiteral("parent_id")).toString();
     const QString createdUtc = object.value(QStringLiteral("created_utc")).toString();
-    if (QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id ||
+    if (!object.value(QStringLiteral("id")).isString() ||
+        !object.value(QStringLiteral("name")).isString() ||
+        !object.value(QStringLiteral("parent_id")).isString() ||
+        !object.value(QStringLiteral("created_utc")).isString() ||
+        QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id ||
         name.trimmed().isEmpty() || name.size() > MaximumFolderNameChars ||
         (!parentId.isEmpty() && (QUuid(parentId).isNull() ||
          QUuid(parentId).toString(QUuid::WithoutBraces) != parentId)) ||
