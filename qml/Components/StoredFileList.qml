@@ -87,7 +87,7 @@ ColumnLayout {
 
     Label {
         Layout.fillWidth: true
-        visible: root.files.length === 0
+        visible: root.files.length === 0 && root.folders.length === 0
         wrapMode: Text.WordWrap
         opacity: 0.7
         text: root.emptyText
