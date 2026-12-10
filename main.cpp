@@ -19,18 +19,24 @@
 #include <QUrl>
 #include <QString>
 #include <QQuickView>
+#include <QQmlContext>
+
+#include "backend/VaultManager.h"
 
 int main(int argc, char *argv[])
 {
-    QGuiApplication *app = new QGuiApplication(argc, (char**)argv);
-    app->setApplicationName("stronghold.madabu");
+    QGuiApplication app(argc, argv);
+    app.setApplicationName("stronghold.madabu");
 
-    qDebug() << "Starting app from main.cpp";
+    // Keep the vault key owner in the C++ layer. QML receives only the
+    // controller's narrow invokable API and read-only status properties.
+    Stronghold::VaultManager vaultManager;
 
-    QQuickView *view = new QQuickView();
-    view->setSource(QUrl("qrc:/Main.qml"));
-    view->setResizeMode(QQuickView::SizeRootObjectToView);
-    view->show();
+    QQuickView view;
+    view.rootContext()->setContextProperty("VaultManager", &vaultManager);
+    view.setSource(QUrl("qrc:/Main.qml"));
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
+    view.show();
 
-    return app->exec();
+    return app.exec();
 }
