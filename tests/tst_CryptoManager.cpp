@@ -293,9 +293,10 @@ void CryptoManagerTests::rejectTamperedRecord()
                                           &sealed, &error));
     sealed[sealed.size() - 1] = static_cast<char>(sealed.at(sealed.size() - 1) ^ 0x80);
 
-    QByteArray plaintext;
+    QByteArray plaintext("stale plaintext must be cleared");
     QVERIFY(!CryptoManager::decryptRecord(key, QByteArray("STRHFILE", 8),
                                            QByteArray("id"), sealed, &plaintext, &error));
+    QVERIFY(plaintext.isEmpty());
 }
 
 void CryptoManagerTests::rejectRecordFromDifferentVault()
