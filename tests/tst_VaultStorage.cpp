@@ -31,6 +31,7 @@ private slots:
     void refusesConcurrentMutation();
     void integrityRejectsUnindexedPayload();
     void rejectsOversizedEncryptedIndex();
+    void refusesSymbolicLinkImport();
 };
 
 static bool makeKey(SecureKey *key, QString *error)
@@ -322,6 +323,41 @@ void VaultStorageTests::rejectsOversizedEncryptedIndex()
     QVERIFY(!storage.openExisting(key, &error));
     QVERIFY(error.contains(QStringLiteral("too large")) ||
             error.contains(QStringLiteral("exceeds")));
+}
+
+void VaultStorageTests::refusesSymbolicLinkImport()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("real-source.txt"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write("private source"), qint64(14));
+    source.close();
+
+    const QString linkPath = temporary.filePath(QStringLiteral("source-link.txt"));
+    if (!QFile::link(sourcePath, linkPath))
+        QSKIP("The test filesystem does not support symbolic links.");
+
+    QString id;
+    QVERIFY(!storage.importFile(key, linkPath, QStringLiteral("linked.txt"),
+                                QStringLiteral("text/plain"), QStringLiteral("Documents"),
+                                QString(), &id, &error));
+    QVERIFY(!error.isEmpty());
+
+    // The same target remains importable when addressed directly.
+    error.clear();
+    QVERIFY2(storage.importFile(key, sourcePath, QStringLiteral("real-source.txt"),
+                                QStringLiteral("text/plain"), QStringLiteral("Documents"),
+                                QString(), &id, &error), qPrintable(error));
 }
 
 QTEST_APPLESS_MAIN(VaultStorageTests)
