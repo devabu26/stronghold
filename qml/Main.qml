@@ -16,8 +16,6 @@ MainView {
     width: units.gu(45)
     height: units.gu(75)
 
-    // The C++ VaultManager owns all keys and storage operations. This file
-    // controls presentation only and never receives the vault master key.
     property string screen: "vaults"
     property string selectedVaultId: ""
     property bool useRecoveryKey: false
@@ -49,28 +47,22 @@ MainView {
     }
 
     Page {
-        id: page
         anchors.fill: parent
 
         header: PageHeader {
             id: pageHeader
             title: {
-                if (root.screen === "create")
-                    return i18n.tr("Create vault")
-                if (root.screen === "recovery")
-                    return i18n.tr("Save recovery key")
-                if (root.screen === "unlock")
-                    return i18n.tr("Unlock vault")
-                if (root.screen === "home")
-                    return VaultManager.activeVaultName
+                if (root.screen === "create") return i18n.tr("Create vault")
+                if (root.screen === "recovery") return i18n.tr("Save recovery key")
+                if (root.screen === "unlock") return i18n.tr("Unlock vault")
+                if (root.screen === "home") return VaultManager.activeVaultName
                 return i18n.tr("Stronghold")
             }
             leadingActionBar.actions: [
                 Action {
                     iconName: "back"
                     text: i18n.tr("Back")
-                    visible: root.screen === "create" ||
-                             root.screen === "unlock"
+                    visible: root.screen === "create" || root.screen === "unlock"
                     onTriggered: root.showVaults()
                 }
             ]
@@ -88,7 +80,6 @@ MainView {
         }
 
         Flickable {
-            id: content
             anchors {
                 top: pageHeader.bottom
                 left: parent.left
@@ -101,13 +92,11 @@ MainView {
 
             ColumnLayout {
                 id: contentColumn
-                width: content.width - units.gu(4)
+                width: parent.width - units.gu(4)
                 x: units.gu(2)
                 y: units.gu(2)
                 spacing: units.gu(2)
 
-                // Locked vault picker. IDs are deliberately opaque: vault
-                // display names are encrypted and only appear after unlock.
                 ColumnLayout {
                     Layout.fillWidth: true
                     visible: root.screen === "vaults"
@@ -118,13 +107,11 @@ MainView {
                         text: i18n.tr("Your vaults")
                         fontSize: "x-large"
                     }
-
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: i18n.tr("Choose a vault to unlock, or create a new one. Vault names remain private while locked.")
+                        text: i18n.tr("Choose a vault to unlock, or create a new one.")
                     }
-
                     Label {
                         Layout.fillWidth: true
                         visible: VaultManager.availableVaultIds.length === 0
@@ -132,13 +119,13 @@ MainView {
                         text: i18n.tr("No vaults found yet. Create your first vault to get started.")
                         opacity: 0.7
                     }
-
                     Repeater {
                         model: VaultManager.availableVaultIds
-
                         delegate: Button {
                             Layout.fillWidth: true
-                            text: i18n.tr("Vault") + " · " + modelData.substring(24)
+                            text: index < VaultManager.availableVaultNames.length
+                                  ? VaultManager.availableVaultNames[index]
+                                  : i18n.tr("Unnamed vault")
                             onClicked: {
                                 root.selectedVaultId = modelData
                                 root.useRecoveryKey = false
@@ -148,7 +135,6 @@ MainView {
                             }
                         }
                     }
-
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Create a vault")
@@ -160,7 +146,6 @@ MainView {
                             root.screen = "create"
                         }
                     }
-
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Refresh")
@@ -168,39 +153,33 @@ MainView {
                     }
                 }
 
-                // New vault details. The backend validates all values again.
                 ColumnLayout {
                     Layout.fillWidth: true
                     visible: root.screen === "create"
                     spacing: units.gu(2)
-
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: i18n.tr("Choose a name and a strong password. Your password cannot be recovered by Stronghold.")
                     }
-
                     TextField {
                         id: vaultNameField
                         Layout.fillWidth: true
                         placeholderText: i18n.tr("Vault name")
                         inputMethodHints: Qt.ImhNoPredictiveText
                     }
-
                     TextField {
                         id: createPasswordField
                         Layout.fillWidth: true
                         placeholderText: i18n.tr("Password")
                         echoMode: TextInput.Password
                     }
-
                     TextField {
                         id: confirmPasswordField
                         Layout.fillWidth: true
                         placeholderText: i18n.tr("Confirm password")
                         echoMode: TextInput.Password
                     }
-
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Create vault")
@@ -222,32 +201,24 @@ MainView {
                     }
                 }
 
-                // Display the recovery key only immediately after creation.
-                // The user must explicitly acknowledge saving it before the
-                // application clears its C++ copy and enters the vault.
                 ColumnLayout {
                     Layout.fillWidth: true
                     visible: root.screen === "recovery"
                     spacing: units.gu(2)
-
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: i18n.tr("This is your vault recovery key. It is shown only once. Store it somewhere secure and separate from your device.")
                     }
-
                     Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: recoveryText.implicitHeight + units.gu(3)
                         color: theme.palette.normal.base
                         radius: units.gu(1)
-
                         TextEdit {
                             id: recoveryText
-                            anchors {
-                                fill: parent
-                                margins: units.gu(1.5)
-                            }
+                            anchors.fill: parent
+                            anchors.margins: units.gu(1.5)
                             text: VaultManager.recoveryKey
                             readOnly: true
                             selectByMouse: true
@@ -257,14 +228,12 @@ MainView {
                             font.pixelSize: units.gu(2)
                         }
                     }
-
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: i18n.tr("Anyone with this key can unlock your vault. Do not share it or store it inside the vault it protects.")
                         color: UbuntuColors.orange
                     }
-
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("I've saved my recovery key")
@@ -276,13 +245,10 @@ MainView {
                     }
                 }
 
-                // Existing vault unlock. Password and recovery credentials
-                // are passed directly to C++ and cleared after success.
                 ColumnLayout {
                     Layout.fillWidth: true
                     visible: root.screen === "unlock"
                     spacing: units.gu(2)
-
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -290,7 +256,6 @@ MainView {
                               ? i18n.tr("Enter the recovery key for this vault.")
                               : i18n.tr("Enter your vault password.")
                     }
-
                     TextField {
                         id: passwordField
                         Layout.fillWidth: true
@@ -298,7 +263,6 @@ MainView {
                         placeholderText: i18n.tr("Vault password")
                         echoMode: TextInput.Password
                     }
-
                     TextField {
                         id: recoveryField
                         Layout.fillWidth: true
@@ -306,7 +270,6 @@ MainView {
                         placeholderText: i18n.tr("64-character recovery key")
                         inputMethodHints: Qt.ImhNoPredictiveText
                     }
-
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Unlock")
@@ -316,7 +279,6 @@ MainView {
                                  : passwordField.text.length > 0
                         onClicked: root.unlockSelectedVault()
                     }
-
                     Button {
                         Layout.fillWidth: true
                         text: root.useRecoveryKey
@@ -330,32 +292,26 @@ MainView {
                     }
                 }
 
-                // Initial unlocked landing page. Media navigation and import
-                // workflows will be added after the vault UI foundation.
                 ColumnLayout {
                     Layout.fillWidth: true
                     visible: root.screen === "home"
                     spacing: units.gu(2)
-
                     Label {
                         Layout.fillWidth: true
                         text: i18n.tr("Your vault is unlocked")
                         fontSize: "x-large"
                     }
-
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: i18n.tr("Welcome to") + " " + VaultManager.activeVaultName
                     }
-
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         opacity: 0.7
                         text: i18n.tr("Your private space is ready. Photos, videos, folders and secure imports will appear here as those features are implemented.")
                     }
-
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Lock vault")
