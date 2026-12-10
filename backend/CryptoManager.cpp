@@ -24,7 +24,13 @@ const int NonceBytes = crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
 const int SaltBytes = crypto_pwhash_SALTBYTES;
 const int MasterKeyBytes = crypto_kdf_KEYBYTES;
 const int RecoveryKeyBytes = 32;
-const int EnvelopeVersion = 1;
+const int LegacyEnvelopeVersion = 1;
+const int EnvelopeVersion = 2;
+const unsigned long long CurrentKdfOpsLimit = crypto_pwhash_OPSLIMIT_INTERACTIVE;
+const size_t CurrentKdfMemLimit = crypto_pwhash_MEMLIMIT_INTERACTIVE;
+// Bounds prevent a tampered envelope from requesting unreasonable KDF work.
+const unsigned long long MaximumKdfOpsLimit = 10;
+const size_t MaximumKdfMemLimit = static_cast<size_t>(1024) * 1024 * 1024;
 
 /**
  * Best-effort cleanup for a private QString copy. Detaching first ensures
@@ -90,6 +96,7 @@ QByteArray wrapAssociatedData(const QByteArray &vaultId, const char *purpose)
  * caller must also wipe the output key buffer after it has finished using it.
  */
 bool derivePasswordKey(const QString &password, const QByteArray &salt,
+                       unsigned long long opsLimit, size_t memLimit,
                        unsigned char *key, QString *error)
 {
     if (password.isEmpty() || password.size() > 1024 || salt.size() != SaltBytes) {
@@ -103,8 +110,8 @@ bool derivePasswordKey(const QString &password, const QByteArray &salt,
         passwordBytes.constData(),
         static_cast<unsigned long long>(passwordBytes.size()),
         reinterpret_cast<const unsigned char *>(salt.constData()),
-        crypto_pwhash_OPSLIMIT_INTERACTIVE,
-        crypto_pwhash_MEMLIMIT_INTERACTIVE,
+        opsLimit,
+        memLimit,
         crypto_pwhash_ALG_ARGON2ID13);
     sodium_memzero(passwordBytes.data(), static_cast<size_t>(passwordBytes.size()));
 
@@ -187,15 +194,48 @@ bool openMasterKey(const QByteArray &nonceEncoded,
  * This is structural validation only; wrapped-key authentication happens later.
  */
 bool readEnvelope(const QJsonObject &envelope, QByteArray *vaultId,
-                  QByteArray *salt, QString *error)
+                  QByteArray *salt, unsigned long long *opsLimit,
+                  size_t *memLimit, QString *error)
 {
+    const int version = envelope.value(QStringLiteral("version")).toInt(-1);
     if (envelope.value(QStringLiteral("format")).toString() != QStringLiteral("stronghold-vault") ||
-        envelope.value(QStringLiteral("version")).toInt(-1) != EnvelopeVersion ||
+        (version != LegacyEnvelopeVersion && version != EnvelopeVersion) ||
         !decode(envelope, "vault_id", 16, vaultId) ||
         !decode(envelope, "password_salt", SaltBytes, salt)) {
         if (error) *error = QStringLiteral("Unsupported or invalid vault envelope.");
         return false;
     }
+
+    unsigned long long selectedOps = CurrentKdfOpsLimit;
+    size_t selectedMem = CurrentKdfMemLimit;
+    const QString kdf = envelope.value(QStringLiteral("kdf")).toString();
+    if (version == LegacyEnvelopeVersion) {
+        // Version 1 stored only the Argon2id interactive profile name.
+        if (kdf != QStringLiteral("argon2id13-interactive")) {
+            if (error) *error = QStringLiteral("Unsupported legacy key-derivation profile.");
+            return false;
+        }
+    } else {
+        const QJsonValue opsValue = envelope.value(QStringLiteral("kdf_opslimit"));
+        const QJsonValue memValue = envelope.value(QStringLiteral("kdf_memlimit"));
+        const double opsNumber = opsValue.toDouble(-1.0);
+        const double memNumber = memValue.toDouble(-1.0);
+        if (kdf != QStringLiteral("argon2id13") || !opsValue.isDouble() ||
+            !memValue.isDouble() || opsNumber < crypto_pwhash_OPSLIMIT_MIN ||
+            opsNumber > static_cast<double>(MaximumKdfOpsLimit) ||
+            memNumber < static_cast<double>(crypto_pwhash_MEMLIMIT_MIN) ||
+            memNumber > static_cast<double>(MaximumKdfMemLimit) ||
+            opsNumber != static_cast<double>(static_cast<unsigned long long>(opsNumber)) ||
+            memNumber != static_cast<double>(static_cast<size_t>(memNumber))) {
+            if (error) *error = QStringLiteral("Unsupported or unsafe key-derivation parameters.");
+            return false;
+        }
+        selectedOps = static_cast<unsigned long long>(opsNumber);
+        selectedMem = static_cast<size_t>(memNumber);
+    }
+
+    if (opsLimit) *opsLimit = selectedOps;
+    if (memLimit) *memLimit = selectedMem;
     return true;
 }
 
@@ -404,7 +444,8 @@ bool CryptoManager::createVault(QString password, QJsonObject *envelope,
     QByteArray idBytes(reinterpret_cast<const char *>(vaultId), sizeof vaultId);
     QByteArray passwordNonce, passwordCipher, recoveryNonce, recoveryCipher;
 
-    bool ok = derivePasswordKey(password, saltBytes, passwordKey, error);
+    bool ok = derivePasswordKey(password, saltBytes, CurrentKdfOpsLimit,
+                                CurrentKdfMemLimit, passwordKey, error);
     if (ok) {
         ok = sealMasterKey(masterKey, passwordKey,
                            wrapAssociatedData(idBytes, "password"),
@@ -426,7 +467,9 @@ bool CryptoManager::createVault(QString password, QJsonObject *envelope,
         result.insert(QStringLiteral("password_wrapped_key"), QString::fromLatin1(passwordCipher));
         result.insert(QStringLiteral("recovery_nonce"), QString::fromLatin1(recoveryNonce));
         result.insert(QStringLiteral("recovery_wrapped_key"), QString::fromLatin1(recoveryCipher));
-        result.insert(QStringLiteral("kdf"), QStringLiteral("argon2id13-interactive"));
+        result.insert(QStringLiteral("kdf"), QStringLiteral("argon2id13"));
+        result.insert(QStringLiteral("kdf_opslimit"), static_cast<double>(CurrentKdfOpsLimit));
+        result.insert(QStringLiteral("kdf_memlimit"), static_cast<double>(CurrentKdfMemLimit));
         *envelope = result;
         QByteArray recoveryHex = QByteArray(
             reinterpret_cast<const char *>(recoveryKey), sizeof recoveryKey).toHex();
@@ -465,11 +508,14 @@ bool CryptoManager::unlockWithPassword(QString password,
     }
     masterKey->clear();
     QByteArray vaultId, salt;
-    if (!readEnvelope(envelope, &vaultId, &salt, error))
+    unsigned long long opsLimit = 0;
+    size_t memLimit = 0;
+    if (!readEnvelope(envelope, &vaultId, &salt, &opsLimit, &memLimit, error))
         return false;
 
     unsigned char passwordKey[KeyBytes];
-    const bool derived = derivePasswordKey(password, salt, passwordKey, error);
+    const bool derived = derivePasswordKey(password, salt, opsLimit, memLimit,
+                                           passwordKey, error);
     if (!derived) {
         sodium_memzero(passwordKey, sizeof passwordKey);
         return false;
@@ -502,7 +548,7 @@ bool CryptoManager::unlockWithRecoveryKey(QString recoveryKeyHex,
     }
     masterKey->clear();
     QByteArray vaultId, salt;
-    if (!readEnvelope(envelope, &vaultId, &salt, error))
+    if (!readEnvelope(envelope, &vaultId, &salt, nullptr, nullptr, error))
         return false;
 
     QByteArray encoded = recoveryKeyHex.toLatin1();
