@@ -70,6 +70,8 @@ private slots:
     void rejectRecordFromDifferentVault();
     void streamRoundTrip();
     void streamRejectsTampering();
+    /** A later damaged chunk clears plaintext written by earlier chunks. */
+    void streamFailureClearsOutput();
 };
 
 void CryptoManagerTests::secureKeyStartsInvalid()
