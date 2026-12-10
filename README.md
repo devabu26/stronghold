@@ -1,14 +1,36 @@
 # Stronghold
 
-Offline encrypted personal file vault
+Offline encrypted personal file vault.
 
-## Cryptography
+## Current implementation status
 
-The cryptographic backend uses libsodium for Argon2id password derivation,
-XChaCha20-Poly1305 authenticated encryption, secure random generation, and
-key derivation. The initial implementation is a foundation: it does not yet
-provide streaming encryption for large media files, vault storage, password
-rotation, or backup/restore. Do not treat this stage as a complete vault.
+The project is under active development. The current backend includes:
+
+- libsodium-based Argon2id password derivation and XChaCha20-Poly1305 key wrapping.
+- Independent password and recovery-key wrapping of each vault master key.
+- Authenticated one-shot record encryption.
+- Authenticated, bounded-memory file streaming using libsodium secretstream.
+- An initial file-backed storage engine with opaque file identifiers, encrypted metadata index, atomic file publication, and verified temporary exports.
+
+The storage engine is an early implementation, not a completed or independently audited vault. It does not yet provide folder management, backup/restore, crash-recovery reconciliation, concurrency control, or UI integration. Do not store irreplaceable data in this development version.
+
+## Build and test
+
+The optional standalone tests can be enabled with:
+
+```sh
+cmake -S . -B build-tests -DSTRONGHOLD_BUILD_TESTS=ON
+cmake --build build-tests -j2
+ctest --test-dir build-tests --output-on-failure
+```
+
+## Security notes
+
+The vault master key is supplied by the caller after successful unlock. The storage layer does not persist plaintext filenames as disk paths. The encrypted index authenticates file names and metadata; encrypted file contents are authenticated chunk by chunk.
+
+Decryption writes to a temporary destination and publishes it only after the complete stream has authenticated. Applications must still protect the unlocked process, clear sensitive data when locking, and use a private application-data directory.
+
+Encryption at rest does not protect data while the vault is unlocked or against a compromised operating system. This implementation has not undergone an independent security audit or fuzz testing.
 
 ## License
 
