@@ -5,6 +5,7 @@
  */
 #include "VaultStorage.h"
 
+#include <QBuffer>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
