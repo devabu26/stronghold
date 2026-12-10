@@ -55,6 +55,12 @@ void VaultManagerTests::createsPrivateVaultWithEncryptedName()
     QVERIFY(!envelopeBytes.contains("correct horse battery staple"));
     QVERIFY(!envelopeBytes.contains("Personal Documents"));
 
+    // The intentionally public vault.info file contains only the display name.
+    QFile infoFile(QDir(vaultPath).filePath(QStringLiteral("vault.info")));
+    QVERIFY(infoFile.open(QIODevice::ReadOnly));
+    const QByteArray infoBytes = infoFile.readAll();
+    QVERIFY(infoBytes.contains("Personal Documents"));
+
     QFile indexFile(QDir(vaultPath).filePath(QStringLiteral(".stronghold-index")));
     QVERIFY(indexFile.open(QIODevice::ReadOnly));
     const QByteArray encryptedIndex = indexFile.readAll();
@@ -94,6 +100,7 @@ void VaultManagerTests::discoversAndUnlocksExistingVault()
     VaultManager manager(temporary.path());
     QVERIFY2(manager.refreshVaults(), qPrintable(manager.lastError()));
     QCOMPARE(manager.availableVaultIds(), QStringList() << vaultId);
+    QCOMPARE(manager.availableVaultNames(), QStringList() << QStringLiteral("Family Archive"));
     QVERIFY(!manager.isUnlocked());
     QVERIFY(manager.activeVaultName().isEmpty());
 
