@@ -30,7 +30,7 @@ const char IndexAssociatedData[] = "Stronghold/v1/encrypted-index";
 const char IndexFileName[] = ".stronghold-index";
 const int LockTimeoutMs = 5000;
 // Bound attacker-controlled index input before allocating or parsing JSON.
-const qint64 MaximumIndexBytes = 16 * 1024 * 1024;
+const qint64 MaximumIndexBytes = 64 * 1024 * 1024;
 const int MaximumIndexEntries = 100000;
 const int MaximumFileNameChars = 255;
 const int MaximumMimeTypeChars = 255;
