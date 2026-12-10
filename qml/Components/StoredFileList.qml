@@ -15,6 +15,7 @@ ColumnLayout {
     property string emptyText: ""
     property string importMessage: ""
     property var files: []
+    property string mediaType: "files"
 
     signal deleteRequested(string fileId, string fileName)
 
@@ -42,24 +43,73 @@ ColumnLayout {
         text: root.emptyText
     }
 
-    Repeater {
+    GridView {
+        id: mediaGrid
+        Layout.fillWidth: true
+        Layout.preferredHeight: count === 0 ? 0 : contentHeight
+        interactive: false
+        clip: false
+        cellWidth: Math.max(1, width / 2)
+        cellHeight: units.gu(25)
         model: root.files
 
         delegate: Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: fileDetails.implicitHeight + units.gu(3)
+            width: mediaGrid.cellWidth - units.gu(1)
+            height: mediaGrid.cellHeight - units.gu(1)
             radius: units.gu(1)
             color: theme.palette.normal.base
             border.width: 1
             border.color: theme.palette.normal.baseText
 
             Column {
-                id: fileDetails
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.margins: units.gu(1.5)
-                spacing: units.gu(0.4)
+                anchors.fill: parent
+                anchors.margins: units.gu(1)
+                spacing: units.gu(0.7)
+
+                Item {
+                    width: parent.width
+                    height: units.gu(15)
+
+                    Image {
+                        id: photoThumbnail
+                        anchors.fill: parent
+                        visible: root.mediaType === "photos" && source.toString().length > 0
+                        source: ""
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: false
+                        cache: false
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: !photoThumbnail.visible
+                        color: theme.palette.normal.background
+                        radius: units.gu(1)
+
+                        Icon {
+                            anchors.centerIn: parent
+                            width: units.gu(6)
+                            height: units.gu(6)
+                            name: root.mediaType === "videos" ? "media-playback-start" : "document"
+                            color: theme.palette.normal.baseText
+                        }
+                        Label {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: units.gu(1)
+                            text: root.mediaType === "videos"
+                                  ? i18n.tr("Video preview")
+                                  : i18n.tr("Preview unavailable")
+                            opacity: 0.7
+                            fontSize: "small"
+                        }
+                    }
+
+                    Component.onCompleted: {
+                        if (root.mediaType === "photos")
+                            photoThumbnail.source = VaultManager.previewImage(modelData.id)
+                    }
+                }
 
                 Label {
                     width: parent.width
@@ -69,9 +119,7 @@ ColumnLayout {
                 }
                 Label {
                     width: parent.width
-                    text: modelData.mimeType + "  •  "
-                          + Number(modelData.size).toLocaleString()
-                          + " " + i18n.tr("bytes")
+                    text: Number(modelData.size).toLocaleString() + " " + i18n.tr("bytes")
                     opacity: 0.7
                     fontSize: "small"
                     elide: Text.ElideRight
