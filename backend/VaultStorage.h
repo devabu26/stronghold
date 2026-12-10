@@ -1,0 +1,85 @@
+/*
+ * Stronghold encrypted vault storage.
+ * Copyright (C) 2026 madabu
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include "CryptoManager.h"
+
+#include <QList>
+#include <QString>
+
+namespace Stronghold {
+
+/**
+ * Decrypted metadata for one stored file. These values exist in memory only
+ * while the vault is unlocked; the on-disk index is authenticated ciphertext.
+ */
+struct VaultFileEntry
+{
+    QString id;
+    QString name;
+    QString mimeType;
+    QString category;
+    QString folderId;
+    qint64 size = 0;
+    QString createdUtc;
+};
+
+/**
+ * File-backed encrypted vault storage.
+ *
+ * The caller chooses a private application-data directory and supplies the
+ * unlocked vault master key for every operation. File contents use the
+ * CryptoManager streaming format; the complete index is an authenticated
+ * encrypted record. Original filenames are never used as disk paths.
+ *
+ * createNew() and openExisting() are intentionally separate: a missing or
+ * unauthenticatable index must never be interpreted as an empty existing vault.
+ */
+class VaultStorage final
+{
+public:
+    explicit VaultStorage(const QString &vaultDirectory);
+
+    bool createNew(const SecureKey &masterKey, QString *error = nullptr);
+    bool openExisting(const SecureKey &masterKey, QString *error = nullptr);
+
+    bool importFile(const SecureKey &masterKey,
+                    const QString &sourcePath,
+                    const QString &displayName,
+                    const QString &mimeType,
+                    const QString &category,
+                    const QString &folderId,
+                    QString *fileId,
+                    QString *error = nullptr);
+
+    bool exportFile(const SecureKey &masterKey,
+                    const QString &fileId,
+                    const QString &destinationPath,
+                    QString *error = nullptr);
+
+    bool listFiles(const SecureKey &masterKey,
+                   QList<VaultFileEntry> *entries,
+                   QString *error = nullptr) const;
+
+    bool removeFile(const SecureKey &masterKey,
+                    const QString &fileId,
+                    QString *error = nullptr);
+
+private:
+    bool loadIndex(const SecureKey &masterKey,
+                  QList<VaultFileEntry> *entries,
+                  QString *error) const;
+    bool saveIndex(const SecureKey &masterKey,
+                   const QList<VaultFileEntry> &entries,
+                   QString *error) const;
+    QString indexPath() const;
+    QString dataPath(const QString &fileId) const;
+    static bool validFileId(const QString &fileId);
+
+    QString m_vaultDirectory;
+};
+
+} // namespace Stronghold
