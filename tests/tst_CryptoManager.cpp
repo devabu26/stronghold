@@ -36,6 +36,11 @@ private slots:
     /** A wrong password must fail and leave the output key invalid. */
     void rejectIncorrectPassword();
 
+    /** New envelopes record bounded Argon2id parameters and retain v1 compatibility. */
+    void versionedKdfParametersAndLegacyUnlock();
+    /** Invalid KDF identifiers or excessive parameters are rejected before derivation. */
+    void rejectUnsafeKdfParameters();
+
     /** The independently generated recovery key must open the same vault. */
     void unlockWithRecoveryKey();
 
@@ -141,6 +146,12 @@ void CryptoManagerTests::createAndUnlockWithPassword()
              qPrintable(error));
 
     QVERIFY(!envelope.isEmpty());
+    QCOMPARE(envelope.value(QStringLiteral("version")).toInt(), 2);
+    QCOMPARE(envelope.value(QStringLiteral("kdf")).toString(), QStringLiteral("argon2id13"));
+    QCOMPARE(envelope.value(QStringLiteral("kdf_opslimit")).toDouble(),
+             static_cast<double>(crypto_pwhash_OPSLIMIT_INTERACTIVE));
+    QCOMPARE(envelope.value(QStringLiteral("kdf_memlimit")).toDouble(),
+             static_cast<double>(crypto_pwhash_MEMLIMIT_INTERACTIVE));
     QVERIFY(envelope.contains(QStringLiteral("password_wrapped_key")));
     QVERIFY(envelope.contains(QStringLiteral("recovery_wrapped_key")));
     QCOMPARE(recoveryKey.size(), 64);
@@ -429,6 +440,52 @@ void CryptoManagerTests::streamRejectsTampering()
     QVERIFY(!CryptoManager::decryptStream(key, QByteArray("STRHFILE", 8),
                                            QByteArray("file-1"), &damagedInput,
                                            &output, &error));
+}
+
+void CryptoManagerTests::versionedKdfParametersAndLegacyUnlock()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("legacy-compatibility-password"),
+                                         &envelope, &recoveryKey, &error), qPrintable(error));
+
+    // Reconstruct the exact v1 metadata layout: the ciphertext and salt are
+    // unchanged, and v1 implicitly selected libsodium's interactive profile.
+    QJsonObject legacy = envelope;
+    legacy.insert(QStringLiteral("version"), 1);
+    legacy.insert(QStringLiteral("kdf"), QStringLiteral("argon2id13-interactive"));
+    legacy.remove(QStringLiteral("kdf_opslimit"));
+    legacy.remove(QStringLiteral("kdf_memlimit"));
+
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("legacy-compatibility-password"),
+                                                legacy, &key, &error), qPrintable(error));
+    QVERIFY(key.isValid());
+}
+
+void CryptoManagerTests::rejectUnsafeKdfParameters()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("kdf-validation-password"),
+                                         &envelope, &recoveryKey, &error), qPrintable(error));
+
+    QJsonObject excessiveMemory = envelope;
+    excessiveMemory.insert(QStringLiteral("kdf_memlimit"),
+                           static_cast<double>(1024ULL * 1024ULL * 1024ULL + 1ULL));
+    SecureKey firstKey;
+    QVERIFY(!CryptoManager::unlockWithPassword(QStringLiteral("kdf-validation-password"),
+                                                excessiveMemory, &firstKey, &error));
+    QVERIFY(!firstKey.isValid());
+
+    QJsonObject unknownKdf = envelope;
+    unknownKdf.insert(QStringLiteral("kdf"), QStringLiteral("unknown-kdf"));
+    SecureKey secondKey;
+    QVERIFY(!CryptoManager::unlockWithPassword(QStringLiteral("kdf-validation-password"),
+                                                unknownKdf, &secondKey, &error));
+    QVERIFY(!secondKey.isValid());
 }
 
 QTEST_APPLESS_MAIN(CryptoManagerTests)
