@@ -18,6 +18,10 @@
 #include <QSet>
 #include <limits>
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <sodium.h>
 #include <QUuid>
 
@@ -433,15 +437,29 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
         !validateIndexedFiles(entries, error))
         return false;
 
-    const QFileInfo sourceInfo(sourcePath);
-    if (sourceInfo.isSymLink() || !sourceInfo.isFile() || !sourceInfo.isReadable()) {
-        setError(error, QStringLiteral("The source must be a readable regular file, not a symbolic link."));
+    // Open the source without following symbolic links. The earlier QFileInfo
+    // check alone was vulnerable to a path swap between validation and open.
+    // Validate the object reached by this descriptor, then stream from that
+    // same descriptor so a later path replacement cannot redirect the import.
+    const QByteArray encodedSourcePath = QFile::encodeName(sourcePath);
+    const int sourceFd = ::open(encodedSourcePath.constData(),
+                                O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (sourceFd < 0) {
+        setError(error, QStringLiteral("Could not safely open the source file."));
         return false;
     }
 
-    QFile source(sourcePath);
-    if (!source.open(QIODevice::ReadOnly)) {
-        setError(error, QStringLiteral("Could not open the source file."));
+    struct stat sourceStat {};
+    if (::fstat(sourceFd, &sourceStat) != 0 || !S_ISREG(sourceStat.st_mode)) {
+        ::close(sourceFd);
+        setError(error, QStringLiteral("The source must be a regular file, not a symbolic link or special file."));
+        return false;
+    }
+
+    QFile source;
+    if (!source.open(sourceFd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(sourceFd);
+        setError(error, QStringLiteral("Could not read the opened source file."));
         return false;
     }
 
