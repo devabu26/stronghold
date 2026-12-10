@@ -6,6 +6,7 @@
 #include "CryptoManager.h"
 
 #include <QJsonValue>
+#include <QIODevice>
 #include <QtGlobal>
 
 #include <sodium.h>
@@ -171,6 +172,99 @@ bool readEnvelope(const QJsonObject &envelope, QByteArray *vaultId,
         return false;
     }
     return true;
+}
+
+
+const int StreamChunkBytes = 64 * 1024;
+const char StreamMagic[] = "SHS1";
+
+/** Wipes a QByteArray's current storage before it is released or reused. */
+void wipe(QByteArray *bytes)
+{
+    if (bytes && !bytes->isEmpty())
+        sodium_memzero(bytes->data(), static_cast<size_t>(bytes->size()));
+}
+
+/** Wipes secretstream's internal key and nonce state when leaving a scope. */
+struct StreamStateWiper
+{
+    crypto_secretstream_xchacha20poly1305_state state;
+    ~StreamStateWiper() { sodium_memzero(&state, sizeof state); }
+};
+
+/** Writes every byte, handling devices that accept only partial writes. */
+bool writeAll(QIODevice *device, const char *data, qint64 size)
+{
+    qint64 written = 0;
+    while (written < size) {
+        const qint64 count = device->write(data + written, size - written);
+        if (count <= 0)
+            return false;
+        written += count;
+    }
+    return true;
+}
+
+/**
+ * Reads an exact byte count. cleanEof is true only when EOF occurs before
+ * any byte is read; EOF in the middle of a field is always a truncation.
+ */
+bool readExact(QIODevice *device, char *data, qint64 size, bool *cleanEof = nullptr)
+{
+    qint64 received = 0;
+    if (cleanEof)
+        *cleanEof = false;
+
+    while (received < size) {
+        const qint64 count = device->read(data + received, size - received);
+        if (count > 0) {
+            received += count;
+            continue;
+        }
+        if (device->atEnd()) {
+            if (received == 0 && cleanEof)
+                *cleanEof = true;
+            return false;
+        }
+        return false;
+    }
+    return true;
+}
+
+/** Reads up to one plaintext chunk, tolerating ordinary short reads. */
+bool readPlainChunk(QIODevice *device, QByteArray *chunk)
+{
+    chunk->clear();
+    while (chunk->size() < StreamChunkBytes) {
+        const qint64 remaining = StreamChunkBytes - chunk->size();
+        const QByteArray part = device->read(remaining);
+        if (!part.isEmpty()) {
+            chunk->append(part);
+            continue;
+        }
+        if (device->atEnd())
+            return true;
+        return false;
+    }
+    return true;
+}
+
+/** Encodes a chunk length as a four-byte unsigned big-endian integer. */
+void encodeLength(quint32 length, unsigned char output[4])
+{
+    output[0] = static_cast<unsigned char>((length >> 24) & 0xff);
+    output[1] = static_cast<unsigned char>((length >> 16) & 0xff);
+    output[2] = static_cast<unsigned char>((length >> 8) & 0xff);
+    output[3] = static_cast<unsigned char>(length & 0xff);
+}
+
+/** Decodes a four-byte unsigned big-endian chunk length. */
+quint32 decodeLength(const unsigned char input[4])
+{
+    return (static_cast<quint32>(input[0]) << 24) |
+           (static_cast<quint32>(input[1]) << 16) |
+           (static_cast<quint32>(input[2]) << 8) |
+            static_cast<quint32>(input[3]);
 }
 
 } // namespace
@@ -460,5 +554,242 @@ bool CryptoManager::decryptRecord(const SecureKey &masterKey,
     *plaintext = result;
     return true;
 }
+
+
+/**
+ * Encrypt a device in independent authenticated chunks. A separate KDF
+ * subkey identifier keeps stream keys distinct from one-shot record keys.
+ * The final empty chunk makes EOF explicit, including for empty input files.
+ */
+bool CryptoManager::encryptStream(const SecureKey &masterKey,
+                                  const QByteArray &context,
+                                  const QByteArray &associatedData,
+                                  QIODevice *input, QIODevice *output,
+                                  QString *error)
+{
+    if (!masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
+        !input || !output || input == output ||
+        !input->isOpen() || !input->isReadable() ||
+        !output->isOpen() || !output->isWritable() || sodium_init() < 0) {
+        if (error) *error = QStringLiteral("Invalid key, context, or stream device.");
+        return false;
+    }
+
+    unsigned char subkey[crypto_secretstream_xchacha20poly1305_KEYBYTES];
+    if (crypto_kdf_derive_from_key(subkey, sizeof subkey, 2,
+            context.constData(), masterKey.m_bytes) != 0) {
+        if (error) *error = QStringLiteral("Could not derive the stream key.");
+        return false;
+    }
+
+    StreamStateWiper stream;
+    unsigned char header[crypto_secretstream_xchacha20poly1305_HEADERBYTES];
+    const bool initialized =
+        crypto_secretstream_xchacha20poly1305_init_push(&stream.state, header, subkey) == 0;
+    sodium_memzero(subkey, sizeof subkey);
+    if (!initialized) {
+        sodium_memzero(header, sizeof header);
+        if (error) *error = QStringLiteral("Could not initialize stream encryption.");
+        return false;
+    }
+
+    const bool wroteHeader =
+        writeAll(output, StreamMagic, 4) &&
+        writeAll(output, reinterpret_cast<const char *>(header), sizeof header);
+    sodium_memzero(header, sizeof header);
+    if (!wroteHeader) {
+        if (error) *error = QStringLiteral("Could not write the encrypted stream header.");
+        return false;
+    }
+
+    QByteArray plaintext;
+    QByteArray ciphertext;
+    while (true) {
+        if (!readPlainChunk(input, &plaintext)) {
+            wipe(&plaintext);
+            if (error) *error = QStringLiteral("Could not read the input stream.");
+            return false;
+        }
+        if (plaintext.isEmpty())
+            break;
+
+        ciphertext.resize(plaintext.size() +
+                          crypto_secretstream_xchacha20poly1305_ABYTES);
+        unsigned long long ciphertextLength = 0;
+        const int status = crypto_secretstream_xchacha20poly1305_push(
+            &stream.state,
+            reinterpret_cast<unsigned char *>(ciphertext.data()), &ciphertextLength,
+            reinterpret_cast<const unsigned char *>(plaintext.constData()),
+            static_cast<unsigned long long>(plaintext.size()),
+            reinterpret_cast<const unsigned char *>(associatedData.constData()),
+            static_cast<unsigned long long>(associatedData.size()),
+            crypto_secretstream_xchacha20poly1305_TAG_MESSAGE);
+        wipe(&plaintext);
+        if (status != 0 || ciphertextLength > static_cast<unsigned long long>(StreamChunkBytes +
+                crypto_secretstream_xchacha20poly1305_ABYTES)) {
+            wipe(&ciphertext);
+            if (error) *error = QStringLiteral("Stream chunk encryption failed.");
+            return false;
+        }
+
+        unsigned char lengthBytes[4];
+        encodeLength(static_cast<quint32>(ciphertextLength), lengthBytes);
+        const bool written = writeAll(output, reinterpret_cast<const char *>(lengthBytes), 4) &&
+            writeAll(output, ciphertext.constData(), static_cast<qint64>(ciphertextLength));
+        wipe(&ciphertext);
+        if (!written) {
+            if (error) *error = QStringLiteral("Could not write an encrypted stream chunk.");
+            return false;
+        }
+    }
+
+    // The terminal frame is always empty and tagged FINAL, even for an empty file.
+    ciphertext.resize(crypto_secretstream_xchacha20poly1305_ABYTES);
+    unsigned long long finalLength = 0;
+    const int finalStatus = crypto_secretstream_xchacha20poly1305_push(
+        &stream.state,
+        reinterpret_cast<unsigned char *>(ciphertext.data()), &finalLength,
+        nullptr, 0,
+        reinterpret_cast<const unsigned char *>(associatedData.constData()),
+        static_cast<unsigned long long>(associatedData.size()),
+        crypto_secretstream_xchacha20poly1305_TAG_FINAL);
+
+    unsigned char lengthBytes[4];
+    encodeLength(static_cast<quint32>(finalLength), lengthBytes);
+    const bool finalWritten = finalStatus == 0 &&
+        finalLength == crypto_secretstream_xchacha20poly1305_ABYTES &&
+        writeAll(output, reinterpret_cast<const char *>(lengthBytes), 4) &&
+        writeAll(output, ciphertext.constData(), static_cast<qint64>(finalLength));
+    wipe(&ciphertext);
+    if (!finalWritten) {
+        if (error) *error = QStringLiteral("Could not finalize the encrypted stream.");
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Decrypt and authenticate each length-prefixed chunk. The mandatory empty
+ * FINAL frame and strict EOF check reject truncation and trailing data.
+ */
+bool CryptoManager::decryptStream(const SecureKey &masterKey,
+                                  const QByteArray &context,
+                                  const QByteArray &associatedData,
+                                  QIODevice *input, QIODevice *output,
+                                  QString *error)
+{
+    if (!masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
+        !input || !output || input == output ||
+        !input->isOpen() || !input->isReadable() ||
+        !output->isOpen() || !output->isWritable() || sodium_init() < 0) {
+        if (error) *error = QStringLiteral("Invalid key, context, or stream device.");
+        return false;
+    }
+
+    unsigned char magic[4];
+    unsigned char header[crypto_secretstream_xchacha20poly1305_HEADERBYTES];
+    if (!readExact(input, reinterpret_cast<char *>(magic), sizeof magic) ||
+        std::memcmp(magic, StreamMagic, sizeof magic) != 0 ||
+        !readExact(input, reinterpret_cast<char *>(header), sizeof header)) {
+        sodium_memzero(header, sizeof header);
+        if (error) *error = QStringLiteral("Invalid or truncated encrypted stream header.");
+        return false;
+    }
+
+    unsigned char subkey[crypto_secretstream_xchacha20poly1305_KEYBYTES];
+    if (crypto_kdf_derive_from_key(subkey, sizeof subkey, 2,
+            context.constData(), masterKey.m_bytes) != 0) {
+        sodium_memzero(header, sizeof header);
+        if (error) *error = QStringLiteral("Could not derive the stream key.");
+        return false;
+    }
+
+    StreamStateWiper stream;
+    const int initialized =
+        crypto_secretstream_xchacha20poly1305_init_pull(&stream.state, header, subkey);
+    sodium_memzero(subkey, sizeof subkey);
+    sodium_memzero(header, sizeof header);
+    if (initialized != 0) {
+        if (error) *error = QStringLiteral("Could not initialize stream decryption.");
+        return false;
+    }
+
+    while (true) {
+        unsigned char lengthBytes[4];
+        bool cleanEof = false;
+        if (!readExact(input, reinterpret_cast<char *>(lengthBytes), 4, &cleanEof)) {
+            if (error) *error = cleanEof
+                ? QStringLiteral("Encrypted stream is missing its final marker.")
+                : QStringLiteral("Encrypted stream has a truncated chunk length.");
+            return false;
+        }
+
+        const quint32 ciphertextLength = decodeLength(lengthBytes);
+        if (ciphertextLength < crypto_secretstream_xchacha20poly1305_ABYTES ||
+            ciphertextLength > StreamChunkBytes +
+                              crypto_secretstream_xchacha20poly1305_ABYTES) {
+            if (error) *error = QStringLiteral("Encrypted stream contains an invalid chunk size.");
+            return false;
+        }
+
+        QByteArray ciphertext(static_cast<int>(ciphertextLength), Qt::Uninitialized);
+        if (!readExact(input, ciphertext.data(), ciphertext.size())) {
+            wipe(&ciphertext);
+            if (error) *error = QStringLiteral("Encrypted stream contains a truncated chunk.");
+            return false;
+        }
+
+        QByteArray plaintext(static_cast<int>(ciphertextLength) -
+                             crypto_secretstream_xchacha20poly1305_ABYTES,
+                             Qt::Uninitialized);
+        unsigned long long plaintextLength = 0;
+        unsigned char tag = 0;
+        const int status = crypto_secretstream_xchacha20poly1305_pull(
+            &stream.state,
+            reinterpret_cast<unsigned char *>(plaintext.data()), &plaintextLength, &tag,
+            reinterpret_cast<const unsigned char *>(ciphertext.constData()),
+            static_cast<unsigned long long>(ciphertext.size()),
+            reinterpret_cast<const unsigned char *>(associatedData.constData()),
+            static_cast<unsigned long long>(associatedData.size()));
+        wipe(&ciphertext);
+        if (status != 0) {
+            wipe(&plaintext);
+            if (error) *error = QStringLiteral("Encrypted stream authentication failed.");
+            return false;
+        }
+
+        if (tag == crypto_secretstream_xchacha20poly1305_TAG_FINAL) {
+            const bool validFinal = plaintextLength == 0;
+            wipe(&plaintext);
+            if (!validFinal) {
+                if (error) *error = QStringLiteral("Encrypted stream has an invalid final chunk.");
+                return false;
+            }
+            // A valid final marker must be the last byte sequence in the file.
+            const QByteArray trailing = input->read(1);
+            if (!trailing.isEmpty() || !input->atEnd()) {
+                if (error) *error = QStringLiteral("Encrypted stream contains trailing data.");
+                return false;
+            }
+            return true;
+        }
+
+        if (tag != crypto_secretstream_xchacha20poly1305_TAG_MESSAGE ||
+            plaintextLength == 0 || plaintextLength > StreamChunkBytes) {
+            wipe(&plaintext);
+            if (error) *error = QStringLiteral("Encrypted stream contains an unexpected chunk tag.");
+            return false;
+        }
+
+        plaintext.resize(static_cast<int>(plaintextLength));
+        const bool written = writeAll(output, plaintext.constData(), plaintext.size());
+        wipe(&plaintext);
+        if (!written) {
+            if (error) *error = QStringLiteral("Could not write decrypted stream data.");
+            return false;
+        }
+    }
+}
+
 
 } // namespace Stronghold
