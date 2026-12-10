@@ -111,6 +111,7 @@ if(STRONGHOLD_BUILD_FUZZERS)
 
     add_stronghold_fuzzer(fuzz_vault_envelope tests/fuzz_vault_envelope.cpp)
     add_stronghold_fuzzer(fuzz_encrypted_record tests/fuzz_encrypted_record.cpp)
+    add_stronghold_fuzzer(fuzz_encrypted_stream tests/fuzz_encrypted_stream.cpp)
 endif()
 
 # Translations
