@@ -28,6 +28,12 @@ const char IndexAssociatedData[] = "Stronghold/v1/encrypted-index";
 const char IndexFileName[] = ".stronghold-index";
 const int LockTimeoutMs = 5000;
 
+void setError(QString *error, const QString &message)
+{
+    if (error)
+        *error = message;
+}
+
 bool restrictDirectoryPermissions(const QString &path, QString *error)
 {
     if (QFileInfo(path).isSymLink()) {
@@ -40,12 +46,6 @@ bool restrictDirectoryPermissions(const QString &path, QString *error)
         return false;
     }
     return true;
-}
-
-void setError(QString *error, const QString &message)
-{
-    if (error)
-        *error = message;
 }
 
 QJsonObject entryToJson(const VaultFileEntry &entry)
@@ -156,7 +156,7 @@ bool VaultStorage::openExisting(const SecureKey &masterKey, QString *error)
         setError(error, QStringLiteral("The vault key is not valid."));
         return false;
     }
-    if (!QFileInfo(indexPath()).isFile()) {
+    if (!QFileInfo(indexPath()).isFile() || QFileInfo(indexPath()).isSymLink()) {
         setError(error, QStringLiteral("The vault index is missing."));
         return false;
     }
@@ -401,7 +401,8 @@ bool VaultStorage::exportFile(const SecureKey &masterKey,
     }
 
     QList<VaultFileEntry> entries;
-    if (!loadIndex(masterKey, &entries, error))
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
         return false;
     bool found = false;
     for (const VaultFileEntry &entry : entries) {
@@ -472,7 +473,8 @@ bool VaultStorage::removeFile(const SecureKey &masterKey,
     }
 
     QList<VaultFileEntry> entries;
-    if (!loadIndex(masterKey, &entries, error))
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
         return false;
 
     bool found = false;
