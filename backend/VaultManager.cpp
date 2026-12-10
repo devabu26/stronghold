@@ -790,7 +790,10 @@ void VaultManager::clearRecoveryKey()
 
 void VaultManager::setExternalTransferActive(bool active)
 {
+    if (m_externalTransferActive == active)
+        return;
     m_externalTransferActive = active;
+    emit externalTransferActiveChanged();
 }
 
 void VaultManager::lockVault()
