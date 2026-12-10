@@ -35,7 +35,7 @@ int main(int argc, char *argv[])
     // Lock immediately when Stronghold leaves the foreground.
     QObject::connect(&app, &QGuiApplication::applicationStateChanged,
                      &vaultManager, [&vaultManager](Qt::ApplicationState state) {
-        if (state != Qt::ApplicationActive)
+        if (state != Qt::ApplicationActive && !vaultManager.externalTransferActive())
             vaultManager.lockVault();
     });
 
