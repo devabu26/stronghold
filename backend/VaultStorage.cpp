@@ -29,6 +29,13 @@ const char FileContext[] = "STRHFILE";
 const char IndexAssociatedData[] = "Stronghold/v1/encrypted-index";
 const char IndexFileName[] = ".stronghold-index";
 const int LockTimeoutMs = 5000;
+// Bound attacker-controlled index input before allocating or parsing JSON.
+const qint64 MaximumIndexBytes = 16 * 1024 * 1024;
+const int MaximumIndexEntries = 100000;
+const int MaximumFileNameChars = 255;
+const int MaximumMimeTypeChars = 255;
+const int MaximumCategoryChars = 80;
+const int MaximumFolderIdChars = 128;
 
 void setError(QString *error, const QString &message)
 {
@@ -75,11 +82,16 @@ bool entryFromJson(const QJsonValue &value, VaultFileEntry *entry)
     const qint64 size = object.value(QStringLiteral("size")).toString().toLongLong(&sizeOk);
 
     if (QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id ||
-        name.isEmpty() || !sizeOk || size < 0 ||
+        name.isEmpty() || name.size() > MaximumFileNameChars ||
+        !sizeOk || size < 0 ||
         !object.value(QStringLiteral("mime_type")).isString() ||
+        object.value(QStringLiteral("mime_type")).toString().size() > MaximumMimeTypeChars ||
         !object.value(QStringLiteral("category")).isString() ||
+        object.value(QStringLiteral("category")).toString().size() > MaximumCategoryChars ||
         !object.value(QStringLiteral("folder_id")).isString() ||
-        !object.value(QStringLiteral("created_utc")).isString())
+        object.value(QStringLiteral("folder_id")).toString().size() > MaximumFolderIdChars ||
+        !object.value(QStringLiteral("created_utc")).isString() ||
+        object.value(QStringLiteral("created_utc")).toString().size() > 64)
         return false;
 
     entry->id = id;
@@ -249,13 +261,25 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
         return false;
     }
 
+    const QFileInfo indexInfo(indexPath());
+    if (indexInfo.isSymLink() || !indexInfo.isFile() ||
+        indexInfo.size() <= 0 || indexInfo.size() > MaximumIndexBytes) {
+        setError(error, QStringLiteral("The vault index is missing, invalid, or too large."));
+        return false;
+    }
+
     QFile file(indexPath());
     if (!file.open(QIODevice::ReadOnly)) {
         setError(error, QStringLiteral("Could not read the vault index."));
         return false;
     }
-    const QByteArray sealed = file.readAll();
+    // Read at most the limit plus one byte in case the file grows after stat.
+    const QByteArray sealed = file.read(MaximumIndexBytes + 1);
     file.close();
+    if (sealed.isEmpty() || sealed.size() > MaximumIndexBytes) {
+        setError(error, QStringLiteral("The vault index exceeds the permitted size."));
+        return false;
+    }
 
     QByteArray plaintext;
     if (!CryptoManager::decryptRecord(masterKey, QByteArray(IndexContext, 8),
@@ -284,6 +308,10 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
     QList<VaultFileEntry> parsed;
     QSet<QString> seenIds;
     const QJsonArray array = root.value(QStringLiteral("entries")).toArray();
+    if (array.size() > MaximumIndexEntries) {
+        setError(error, QStringLiteral("The vault contains too many indexed files."));
+        return false;
+    }
     for (const QJsonValue &value : array) {
         VaultFileEntry entry;
         if (!entryFromJson(value, &entry) || seenIds.contains(entry.id)) {
@@ -391,7 +419,11 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
         return false;
     }
 
-    if (!masterKey.isValid() || !fileId || displayName.isEmpty()) {
+    if (!masterKey.isValid() || !fileId || displayName.isEmpty() ||
+        displayName.size() > MaximumFileNameChars ||
+        mimeType.size() > MaximumMimeTypeChars ||
+        category.size() > MaximumCategoryChars ||
+        folderId.size() > MaximumFolderIdChars) {
         setError(error, QStringLiteral("Invalid key, output identifier, or filename."));
         return false;
     }
@@ -400,6 +432,12 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
     if (!loadIndex(masterKey, &entries, error) ||
         !validateIndexedFiles(entries, error))
         return false;
+
+    const QFileInfo sourceInfo(sourcePath);
+    if (sourceInfo.isSymLink() || !sourceInfo.isFile() || !sourceInfo.isReadable()) {
+        setError(error, QStringLiteral("The source must be a readable regular file, not a symbolic link."));
+        return false;
+    }
 
     QFile source(sourcePath);
     if (!source.open(QIODevice::ReadOnly)) {
