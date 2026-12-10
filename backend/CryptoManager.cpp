@@ -7,6 +7,8 @@
 
 #include <QJsonValue>
 #include <QIODevice>
+#include <QBuffer>
+#include <QFileDevice>
 #include <QtGlobal>
 #include <QDebug>
 
@@ -257,6 +259,30 @@ struct StreamStateWiper
     ~StreamStateWiper() { sodium_memzero(&state, sizeof state); }
 };
 
+/**
+ * Remove plaintext already written by a failed stream decryption. File-backed
+ * and QBuffer devices can be truncated and rewound. Sequential sinks cannot
+ * generally be rolled back; callers must discard those after failure.
+ */
+bool clearDecryptionOutput(QIODevice *output)
+{
+    if (!output)
+        return true;
+
+    if (QBuffer *buffer = qobject_cast<QBuffer *>(output)) {
+        QByteArray &bytes = buffer->buffer();
+        if (!bytes.isEmpty())
+            sodium_memzero(bytes.data(), static_cast<size_t>(bytes.size()));
+        bytes.clear();
+        return buffer->seek(0);
+    }
+
+    if (QFileDevice *file = qobject_cast<QFileDevice *>(output))
+        return file->resize(0) && file->seek(0);
+
+    return output->isSequential();
+}
+
 /** Writes every byte, handling devices that accept only partial writes. */
 bool writeAll(QIODevice *device, const char *data, qint64 size)
 {
@@ -345,9 +371,13 @@ SecureKey::SecureKey() : m_bytes(nullptr), m_valid(false), m_memoryLocked(false)
         m_bytes = static_cast<unsigned char *>(sodium_malloc(MasterKeyBytes));
     if (m_bytes) {
         sodium_memzero(m_bytes, MasterKeyBytes);
+        // sodium_malloc() attempts mlock internally but does not expose its
+        // result. Verify explicitly so callers can distinguish locked memory
+        // from guarded-but-swappable memory. This also requests MADV_DONTDUMP
+        // on platforms where libsodium supports it.
         m_memoryLocked = (sodium_mlock(m_bytes, MasterKeyBytes) == 0);
         if (!m_memoryLocked)
-            qWarning() << "Stronghold: operating system could not lock master-key memory; guarded allocation remains active.";
+            qWarning() << "Stronghold: master-key memory is not confirmed locked; guarded allocation remains active, but swap exposure is possible.";
     }
 }
 
@@ -813,22 +843,35 @@ bool CryptoManager::decryptStream(const SecureKey &masterKey,
         return false;
     }
 
+    // Start only with a fresh destination. Failure cleanup can then remove
+    // every plaintext byte produced here without destroying prior caller data.
+    if (!output->isSequential() && (output->pos() != 0 || output->size() != 0)) {
+        if (error) *error = QStringLiteral("The decrypted output device must be empty and positioned at its beginning.");
+        return false;
+    }
+    const auto fail = [output, error](const QString &message) {
+        const bool cleared = clearDecryptionOutput(output);
+        if (error) {
+            *error = cleared ? message
+                : message + QStringLiteral(" Partial plaintext output could not be cleared; discard the destination.");
+        }
+        return false;
+    };
+
     unsigned char magic[4];
     unsigned char header[crypto_secretstream_xchacha20poly1305_HEADERBYTES];
     if (!readExact(input, reinterpret_cast<char *>(magic), sizeof magic) ||
         std::memcmp(magic, StreamMagic, sizeof magic) != 0 ||
         !readExact(input, reinterpret_cast<char *>(header), sizeof header)) {
         sodium_memzero(header, sizeof header);
-        if (error) *error = QStringLiteral("Invalid or truncated encrypted stream header.");
-        return false;
+        return fail(QStringLiteral("Invalid or truncated encrypted stream header."));
     }
 
     unsigned char subkey[crypto_secretstream_xchacha20poly1305_KEYBYTES];
     if (crypto_kdf_derive_from_key(subkey, sizeof subkey, 2,
             context.constData(), masterKey.m_bytes) != 0) {
         sodium_memzero(header, sizeof header);
-        if (error) *error = QStringLiteral("Could not derive the stream key.");
-        return false;
+        return fail(QStringLiteral("Could not derive the stream key."));
     }
 
     StreamStateWiper stream;
@@ -837,33 +880,29 @@ bool CryptoManager::decryptStream(const SecureKey &masterKey,
     sodium_memzero(subkey, sizeof subkey);
     sodium_memzero(header, sizeof header);
     if (initialized != 0) {
-        if (error) *error = QStringLiteral("Could not initialize stream decryption.");
-        return false;
+        return fail(QStringLiteral("Could not initialize stream decryption."));
     }
 
     while (true) {
         unsigned char lengthBytes[4];
         bool cleanEof = false;
         if (!readExact(input, reinterpret_cast<char *>(lengthBytes), 4, &cleanEof)) {
-            if (error) *error = cleanEof
+            return fail(cleanEof
                 ? QStringLiteral("Encrypted stream is missing its final marker.")
-                : QStringLiteral("Encrypted stream has a truncated chunk length.");
-            return false;
+                : QStringLiteral("Encrypted stream has a truncated chunk length."));
         }
 
         const quint32 ciphertextLength = decodeLength(lengthBytes);
         if (ciphertextLength < crypto_secretstream_xchacha20poly1305_ABYTES ||
             ciphertextLength > StreamChunkBytes +
                               crypto_secretstream_xchacha20poly1305_ABYTES) {
-            if (error) *error = QStringLiteral("Encrypted stream contains an invalid chunk size.");
-            return false;
+            return fail(QStringLiteral("Encrypted stream contains an invalid chunk size."));
         }
 
         QByteArray ciphertext(static_cast<int>(ciphertextLength), Qt::Uninitialized);
         if (!readExact(input, ciphertext.data(), ciphertext.size())) {
             wipe(&ciphertext);
-            if (error) *error = QStringLiteral("Encrypted stream contains a truncated chunk.");
-            return false;
+            return fail(QStringLiteral("Encrypted stream contains a truncated chunk."));
         }
 
         int plaintextCapacity = static_cast<int>(ciphertextLength) -
@@ -884,22 +923,19 @@ bool CryptoManager::decryptStream(const SecureKey &masterKey,
         wipe(&ciphertext);
         if (status != 0) {
             wipe(&plaintext);
-            if (error) *error = QStringLiteral("Encrypted stream authentication failed.");
-            return false;
+            return fail(QStringLiteral("Encrypted stream authentication failed."));
         }
 
         if (tag == crypto_secretstream_xchacha20poly1305_TAG_FINAL) {
             const bool validFinal = plaintextLength == 0;
             wipe(&plaintext);
             if (!validFinal) {
-                if (error) *error = QStringLiteral("Encrypted stream has an invalid final chunk.");
-                return false;
+                return fail(QStringLiteral("Encrypted stream has an invalid final chunk."));
             }
             // A valid final marker must be the last byte sequence in the file.
             const QByteArray trailing = input->read(1);
             if (!trailing.isEmpty() || !input->atEnd()) {
-                if (error) *error = QStringLiteral("Encrypted stream contains trailing data.");
-                return false;
+                return fail(QStringLiteral("Encrypted stream contains trailing data."));
             }
             return true;
         }
@@ -907,16 +943,14 @@ bool CryptoManager::decryptStream(const SecureKey &masterKey,
         if (tag != crypto_secretstream_xchacha20poly1305_TAG_MESSAGE ||
             plaintextLength == 0 || plaintextLength > StreamChunkBytes) {
             wipe(&plaintext);
-            if (error) *error = QStringLiteral("Encrypted stream contains an unexpected chunk tag.");
-            return false;
+            return fail(QStringLiteral("Encrypted stream contains an unexpected chunk tag."));
         }
 
         plaintext.resize(static_cast<int>(plaintextLength));
         const bool written = writeAll(output, plaintext.constData(), plaintext.size());
         wipe(&plaintext);
         if (!written) {
-            if (error) *error = QStringLiteral("Could not write decrypted stream data.");
-            return false;
+            return fail(QStringLiteral("Could not write decrypted stream data."));
         }
     }
 }
