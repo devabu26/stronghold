@@ -36,6 +36,27 @@ const qint64 MaximumEnvelopeBytes = 64 * 1024;
 const qint64 MaximumVaultInfoBytes = 4096;
 const QString VaultInfoFileName = QStringLiteral("vault.info");
 
+/** Best-effort wipe of this object's private QString storage. */
+void wipeQString(QString *value)
+{
+    if (!value || value->isEmpty())
+        return;
+    value->detach();
+    value->fill(QChar(0));
+    value->clear();
+}
+
+class ScopedQStringWiper final
+{
+public:
+    explicit ScopedQStringWiper(QString *value) : m_value(value) {}
+    ~ScopedQStringWiper() { wipeQString(m_value); }
+    ScopedQStringWiper(const ScopedQStringWiper &) = delete;
+    ScopedQStringWiper &operator=(const ScopedQStringWiper &) = delete;
+private:
+    QString *m_value;
+};
+
 void assignError(QString *error, const QString &message)
 {
     if (error)
@@ -298,9 +319,10 @@ bool VaultManager::unlockVaultWithRecoveryKey(const QString &vaultId,
  * Unlock only after validating the selected ID, envelope, wrapped master key,
  * and authenticated encrypted index. No partially opened vault is published.
  */
-bool VaultManager::unlockVault(const QString &vaultId, const QString &credential,
+bool VaultManager::unlockVault(const QString &vaultId, QString credential,
                                bool useRecoveryKey)
 {
+    const ScopedQStringWiper wipeCredential(&credential);
     clearError();
     if (isUnlocked()) {
         setError(QStringLiteral("Lock the current vault before opening another."));
@@ -386,6 +408,13 @@ bool VaultManager::createVault(const QString &name,
 {
     clearError();
 
+    // Keep private working copies so they can be overwritten on every return
+    // path. The original QML-owned values may still have independent copies.
+    QString passwordCopy = password;
+    QString confirmationCopy = passwordConfirmation;
+    const ScopedQStringWiper wipePassword(&passwordCopy);
+    const ScopedQStringWiper wipeConfirmation(&confirmationCopy);
+
     const QString cleanName = name.trimmed();
     if (cleanName.isEmpty() || cleanName.size() > 80) {
         setError(QStringLiteral("Choose a vault name between 1 and 80 characters."));
@@ -393,11 +422,11 @@ bool VaultManager::createVault(const QString &name,
     }
     // This policy applies only to new passwords. Existing vaults remain
     // unlockable with their original credentials.
-    if (password.size() < 12 || password.size() > 1024) {
+    if (passwordCopy.size() < 12 || passwordCopy.size() > 1024) {
         setError(QStringLiteral("Choose a vault password with at least 12 characters."));
         return false;
     }
-    if (password != passwordConfirmation) {
+    if (passwordCopy != confirmationCopy) {
         setError(QStringLiteral("The password confirmation does not match."));
         return false;
     }
@@ -420,7 +449,7 @@ bool VaultManager::createVault(const QString &name,
     QJsonObject envelope;
     QString recovery;
     SecureKey newMasterKey;
-    if (!CryptoManager::createVault(password, &envelope, &recovery,
+    if (!CryptoManager::createVault(passwordCopy, &envelope, &recovery,
                                      &error, &newMasterKey)) {
         setError(error);
         return false;
@@ -783,8 +812,7 @@ void VaultManager::clearRecoveryKey()
 {
     if (m_recoveryKey.isEmpty())
         return;
-    m_recoveryKey.fill(QChar(0));
-    m_recoveryKey.clear();
+    wipeQString(&m_recoveryKey);
     emit recoveryKeyChanged();
 }
 
@@ -805,9 +833,25 @@ void VaultManager::lockVault()
     const bool wasUnlocked = isUnlocked();
     m_masterKey.clear();
     m_activeStorage.reset();
-    m_activeVaultId.clear();
-    m_activeVaultName.clear();
+    wipeQString(&m_activeVaultId);
+    wipeQString(&m_activeVaultName);
     if (!m_files.isEmpty()) {
+        // Clear the QML-facing metadata values before releasing this list.
+        // Copies already handed to QML cannot be reliably revoked here.
+        for (QVariant &value : m_files) {
+            QVariantMap item = value.toMap();
+            const QStringList sensitiveFields = {
+                QStringLiteral("id"), QStringLiteral("name"),
+                QStringLiteral("mimeType"), QStringLiteral("category"),
+                QStringLiteral("folderId"), QStringLiteral("createdUtc")
+            };
+            for (const QString &field : sensitiveFields) {
+                QString fieldValue = item.value(field).toString();
+                wipeQString(&fieldValue);
+                item.insert(field, fieldValue);
+            }
+            value = item;
+        }
         m_files.clear();
         emit filesChanged();
     }
