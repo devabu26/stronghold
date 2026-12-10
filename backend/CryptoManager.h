@@ -67,20 +67,20 @@ public:
      * When masterKeyOut is supplied, ownership of the freshly generated key
      * is transferred directly into that SecureKey without another KDF pass.
      */
-    static bool createVault(const QString &password,
+    static bool createVault(QString password,
                             QJsonObject *envelope,
                             QString *recoveryKeyHex,
                             QString *error = nullptr,
                             SecureKey *masterKeyOut = nullptr);
 
     /** Derives the password wrapping key and authenticates/opens the master key. */
-    static bool unlockWithPassword(const QString &password,
+    static bool unlockWithPassword(QString password,
                                    const QJsonObject &envelope,
                                    SecureKey *masterKey,
                                    QString *error = nullptr);
 
     /** Uses the supplied 256-bit recovery key to authenticate/open the master key. */
-    static bool unlockWithRecoveryKey(const QString &recoveryKeyHex,
+    static bool unlockWithRecoveryKey(QString recoveryKeyHex,
                                       const QJsonObject &envelope,
                                       SecureKey *masterKey,
                                       QString *error = nullptr);
