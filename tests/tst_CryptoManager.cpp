@@ -84,10 +84,13 @@ void CryptoManagerTests::secureKeyMoveClearsSource()
                                                 envelope, &source, &error),
              qPrintable(error));
     QVERIFY(source.isValid());
+    const bool sourceMemoryLocked = source.isMemoryLocked();
 
     SecureKey destination(std::move(source));
     QVERIFY(destination.isValid());
+    QCOMPARE(destination.isMemoryLocked(), sourceMemoryLocked);
     QVERIFY(!source.isValid());
+    QVERIFY(!source.isMemoryLocked());
 
     // A moved-from object no longer owns protected storage and must fail
     // safely rather than attempting to write a key through a null pointer.
