@@ -11,5 +11,6 @@ import "../Components" as Components
 Components.StoredFileList {
     id: root
     title: i18n.tr("Your photos")
+    mediaType: "photos"
     emptyText: i18n.tr("No photos yet. Tap + to choose photos from your gallery.")
 }
