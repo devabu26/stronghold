@@ -11,6 +11,8 @@
 #include <QTemporaryDir>
 #include <QBuffer>
 #include <QFileInfo>
+#include <QLockFile>
+#include <QUuid>
 #include <sodium.h>
 
 using namespace Stronghold;
@@ -23,6 +25,10 @@ private slots:
     void createImportListExportAndRemove();
     void refusesMissingOrUnauthenticatedIndex();
     void tamperedFileDoesNotPublishPlaintext();
+    void recoversOrphanedEncryptedFiles();
+    void refusesMissingIndexedFile();
+    void enforcesPrivateDirectoryPermissions();
+    void refusesConcurrentMutation();
 };
 
 static bool makeKey(SecureKey *key, QString *error)
@@ -139,6 +145,109 @@ void VaultStorageTests::tamperedFileDoesNotPublishPlaintext()
     const QString outputPath = temporary.filePath(QStringLiteral("must-not-exist.txt"));
     QVERIFY(!storage.exportFile(key, id, outputPath, &error));
     QVERIFY(!QFileInfo::exists(outputPath));
+}
+
+
+void VaultStorageTests::recoversOrphanedEncryptedFiles()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    const QString orphanId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString orphanPath = QDir(vaultPath).filePath(orphanId + QStringLiteral(".shs"));
+    QFile orphan(orphanPath);
+    QVERIFY(orphan.open(QIODevice::WriteOnly));
+    QCOMPARE(orphan.write("orphan"), qint64(6));
+    orphan.close();
+
+    QVERIFY2(storage.openExisting(key, &error), qPrintable(error));
+    QVERIFY(!QFileInfo::exists(orphanPath));
+}
+
+void VaultStorageTests::refusesMissingIndexedFile()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("source.txt"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    source.write("indexed data");
+    source.close();
+
+    QString id;
+    QVERIFY2(storage.importFile(key, sourcePath, QStringLiteral("source.txt"),
+                                QStringLiteral("text/plain"), QString(), QString(),
+                                &id, &error), qPrintable(error));
+    QVERIFY(QFile::remove(QDir(vaultPath).filePath(id + QStringLiteral(".shs"))));
+    QVERIFY(!storage.openExisting(key, &error));
+}
+
+void VaultStorageTests::enforcesPrivateDirectoryPermissions()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    const QFile::Permissions permissions = QFileInfo(vaultPath).permissions();
+    QVERIFY(permissions.testFlag(QFile::ReadOwner));
+    QVERIFY(permissions.testFlag(QFile::WriteOwner));
+    QVERIFY(permissions.testFlag(QFile::ExeOwner));
+    QVERIFY(!permissions.testFlag(QFile::ReadGroup));
+    QVERIFY(!permissions.testFlag(QFile::WriteGroup));
+    QVERIFY(!permissions.testFlag(QFile::ExeGroup));
+    QVERIFY(!permissions.testFlag(QFile::ReadOther));
+    QVERIFY(!permissions.testFlag(QFile::WriteOther));
+    QVERIFY(!permissions.testFlag(QFile::ExeOther));
+}
+
+void VaultStorageTests::refusesConcurrentMutation()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    QLockFile externalLock(vaultPath + QStringLiteral(".lock"));
+    externalLock.setStaleLockTime(0);
+    QVERIFY(externalLock.tryLock());
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("source.txt"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    source.write("locked");
+    source.close();
+
+    QString id;
+    QVERIFY(!storage.importFile(key, sourcePath, QStringLiteral("locked.txt"),
+                                QStringLiteral("text/plain"), QString(), QString(),
+                                &id, &error));
+    externalLock.unlock();
 }
 
 QTEST_APPLESS_MAIN(VaultStorageTests)
