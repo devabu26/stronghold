@@ -23,11 +23,16 @@ const int MasterKeyBytes = crypto_kdf_KEYBYTES;
 const int RecoveryKeyBytes = 32;
 const int EnvelopeVersion = 1;
 
+/** Base64-encodes binary envelope data for JSON-safe storage. */
 QByteArray encode(const unsigned char *data, int size)
 {
     return QByteArray(reinterpret_cast<const char *>(data), size).toBase64();
 }
 
+/**
+ * Reads a base64 field from the envelope and enforces both its decoded size
+ * and canonical encoding. Strict validation avoids accepting ambiguous forms.
+ */
 bool decode(const QJsonObject &object, const char *field, int expectedSize,
             QByteArray *out)
 {
@@ -44,11 +49,20 @@ bool decode(const QJsonObject &object, const char *field, int expectedSize,
     return true;
 }
 
+/**
+ * Domain-separates the password and recovery wrapping operations and binds
+ * each wrapped key to its vault identifier. This value is authenticated by AEAD.
+ */
 QByteArray wrapAssociatedData(const QByteArray &vaultId, const char *purpose)
 {
     return QByteArray("Stronghold/v1/") + purpose + '/' + vaultId;
 }
 
+/**
+ * Derives the password wrapping key with libsodium's Argon2id13 profile.
+ * The UTF-8 password buffer is wiped immediately after the KDF call. The
+ * caller must also wipe the output key buffer after it has finished using it.
+ */
 bool derivePasswordKey(const QString &password, const QByteArray &salt,
                        unsigned char *key, QString *error)
 {
@@ -75,6 +89,11 @@ bool derivePasswordKey(const QString &password, const QByteArray &salt,
     return true;
 }
 
+/**
+ * Encrypts the vault master key under a wrapping key using a fresh random
+ * XChaCha20-Poly1305 nonce. Nonce and ciphertext are base64-encoded for the
+ * JSON envelope; temporary binary buffers are wiped before returning.
+ */
 bool sealMasterKey(const unsigned char *masterKey,
                    const unsigned char *wrappingKey,
                    const QByteArray &aad,
@@ -104,6 +123,11 @@ bool sealMasterKey(const unsigned char *masterKey,
     return true;
 }
 
+/**
+ * Validates the encoded nonce/ciphertext lengths, then authenticates and
+ * decrypts the wrapped master key. On any authentication or length failure,
+ * the output key buffer is zeroed so callers cannot use partial output.
+ */
 bool openMasterKey(const QByteArray &nonceEncoded,
                    const QByteArray &cipherEncoded,
                    const unsigned char *wrappingKey,
@@ -132,6 +156,10 @@ bool openMasterKey(const QByteArray &nonceEncoded,
     return true;
 }
 
+/**
+ * Checks the envelope's format/version and extracts the vault ID and KDF salt.
+ * This is structural validation only; wrapped-key authentication happens later.
+ */
 bool readEnvelope(const QJsonObject &envelope, QByteArray *vaultId,
                   QByteArray *salt, QString *error)
 {
@@ -147,22 +175,26 @@ bool readEnvelope(const QJsonObject &envelope, QByteArray *vaultId,
 
 } // namespace
 
+/** Start with no usable key and zero all key storage. */
 SecureKey::SecureKey() : m_valid(false)
 {
     sodium_memzero(m_bytes, sizeof m_bytes);
 }
 
+/** Ensure key material is wiped when its owner leaves scope. */
 SecureKey::~SecureKey()
 {
     clear();
 }
 
+/** Move key bytes into this object, then invalidate and wipe the source. */
 SecureKey::SecureKey(SecureKey &&other) noexcept : m_valid(other.m_valid)
 {
     std::memcpy(m_bytes, other.m_bytes, sizeof m_bytes);
     other.clear();
 }
 
+/** Wipe any existing key before taking ownership from the source object. */
 SecureKey &SecureKey::operator=(SecureKey &&other) noexcept
 {
     if (this != &other) {
@@ -174,17 +206,24 @@ SecureKey &SecureKey::operator=(SecureKey &&other) noexcept
     return *this;
 }
 
+/** Report key availability without exposing the key bytes. */
 bool SecureKey::isValid() const
 {
     return m_valid;
 }
 
+/** Overwrite all key bytes and mark this container unusable. */
 void SecureKey::clear()
 {
     sodium_memzero(m_bytes, sizeof m_bytes);
     m_valid = false;
 }
 
+/**
+ * Build a new vault envelope. A random master key is wrapped twice, using
+ * independent password-derived and recovery keys. Only the recovery-key
+ * string leaves this function; all raw key buffers are wiped on exit.
+ */
 bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
                                 QString *recoveryKeyHex, QString *error)
 {
@@ -249,6 +288,10 @@ bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
     return ok;
 }
 
+/**
+ * Unlock through the password route: validate public envelope fields, derive
+ * the password key, then authenticate/decrypt the master key into SecureKey.
+ */
 bool CryptoManager::unlockWithPassword(const QString &password,
                                        const QJsonObject &envelope,
                                        SecureKey *masterKey, QString *error)
@@ -281,6 +324,10 @@ bool CryptoManager::unlockWithPassword(const QString &password,
     return ok;
 }
 
+/**
+ * Unlock through the independent recovery route. The supplied hex key is
+ * validated, used only for authenticated decryption, and wiped afterwards.
+ */
 bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
                                           const QJsonObject &envelope,
                                           SecureKey *masterKey, QString *error)
@@ -316,6 +363,11 @@ bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
     return ok;
 }
 
+/**
+ * Encrypt one bounded record. A context-derived subkey separates record
+ * classes, while a fresh nonce prevents nonce reuse under that subkey. The
+ * caller-provided associated data is authenticated but is not encrypted.
+ */
 bool CryptoManager::encryptRecord(const SecureKey &masterKey,
                                   const QByteArray &context,
                                   const QByteArray &associatedData,
@@ -363,6 +415,10 @@ bool CryptoManager::encryptRecord(const SecureKey &masterKey,
     return true;
 }
 
+/**
+ * Parse the SHR1 record header and authenticate/decrypt its payload. No
+ * plaintext is returned unless the AEAD tag verifies successfully.
+ */
 bool CryptoManager::decryptRecord(const SecureKey &masterKey,
                                   const QByteArray &context,
                                   const QByteArray &associatedData,
