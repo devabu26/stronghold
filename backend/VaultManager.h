@@ -9,6 +9,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <memory>
 
 namespace Stronghold {
@@ -16,11 +17,11 @@ namespace Stronghold {
 class VaultStorage;
 
 /**
- * Creates a new independent vault and retains its master key only while the
- * vault is unlocked. Passwords are used transiently and never persisted.
+ * Manages discovery, creation, unlocking, and locking of independent vaults.
+ * Passwords and recovery keys are used transiently and are never persisted.
  *
- * The public envelope contains only wrapped key material and KDF metadata.
- * The vault display name is stored inside the encrypted storage index.
+ * Vault names remain inside the authenticated encrypted index. The locked
+ * vault list therefore exposes only random, opaque vault identifiers.
  */
 class VaultManager final : public QObject
 {
@@ -28,6 +29,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(bool unlocked READ isUnlocked NOTIFY unlockedChanged)
     Q_PROPERTY(QString activeVaultId READ activeVaultId NOTIFY activeVaultChanged)
     Q_PROPERTY(QString activeVaultName READ activeVaultName NOTIFY activeVaultChanged)
+    Q_PROPERTY(QStringList availableVaultIds READ availableVaultIds NOTIFY vaultListChanged)
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
@@ -39,8 +41,20 @@ public:
     bool isUnlocked() const;
     QString activeVaultId() const;
     QString activeVaultName() const;
+    QStringList availableVaultIds() const;
     QString recoveryKey() const;
     QString lastError() const;
+
+    /** Scan the private vault directory without decrypting or exposing names. */
+    Q_INVOKABLE bool refreshVaults();
+
+    /** Unlock an existing vault with its password. */
+    Q_INVOKABLE bool unlockVaultWithPassword(const QString &vaultId,
+                                             const QString &password);
+
+    /** Unlock an existing vault with its independent recovery key. */
+    Q_INVOKABLE bool unlockVaultWithRecoveryKey(const QString &vaultId,
+                                                const QString &recoveryKey);
 
     /** Create a vault, initialize encrypted storage, and unlock it immediately. */
     Q_INVOKABLE bool createVault(const QString &name,
@@ -56,15 +70,19 @@ public:
 signals:
     void unlockedChanged();
     void activeVaultChanged();
+    void vaultListChanged();
     void recoveryKeyChanged();
     void lastErrorChanged();
     void vaultCreated();
 
 private:
+    bool unlockVault(const QString &vaultId, const QString &credential,
+                     bool useRecoveryKey);
     void setError(const QString &message);
     void clearError();
 
     QString m_dataDirectory;
+    QStringList m_availableVaultIds;
     QString m_activeVaultId;
     QString m_activeVaultName;
     QString m_recoveryKey;
