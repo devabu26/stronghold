@@ -17,6 +17,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QVariantMap>
+#include <QUrl>
 #include <QUuid>
 
 #include <sodium.h>
@@ -557,8 +558,13 @@ bool VaultManager::importFile(const QString &sourcePath,
         return false;
     }
 
-    const QFileInfo sourceInfo(sourcePath);
-    if (sourcePath.isEmpty() || sourceInfo.isSymLink() ||
+    // Content Hub supplies file URLs, while tests and internal callers may
+    // supply ordinary paths. Normalize both forms before checking the source.
+    const QUrl sourceUrl = QUrl::fromUserInput(sourcePath);
+    const QString localSourcePath = sourceUrl.isLocalFile()
+        ? sourceUrl.toLocalFile() : sourcePath;
+    const QFileInfo sourceInfo(localSourcePath);
+    if (localSourcePath.isEmpty() || sourceInfo.isSymLink() ||
         !sourceInfo.isFile() || !sourceInfo.isReadable() ||
         sourceInfo.canonicalFilePath().isEmpty()) {
         setError(QStringLiteral("Choose a readable, regular file. Symbolic links are not accepted."));
