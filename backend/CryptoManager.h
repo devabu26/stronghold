@@ -132,8 +132,9 @@ public:
      * Authenticates and decrypts an SHS1 stream using bounded memory.
      * Plaintext chunks are written only after their individual tags verify.
      * The caller MUST write to a temporary destination and publish it only
-     * after this function succeeds, because a later damaged/truncated chunk
-     * can invalidate a stream after earlier chunks have been written.
+     * after this function succeeds. The destination must be empty and at its
+     * beginning. On failure, file-backed and QBuffer destinations are cleared;
+     * sequential sinks must be discarded by their caller.
      */
     static bool decryptStream(const SecureKey &masterKey,
                               const QByteArray &context,
