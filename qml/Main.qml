@@ -19,6 +19,7 @@ MainView {
     property string screen: "vaults"
     property string selectedVaultId: ""
     property bool useRecoveryKey: false
+    property string pendingDeleteVaultId: ""
 
     function showVaults() {
         screen = "vaults"
@@ -27,6 +28,14 @@ MainView {
         passwordField.text = ""
         recoveryField.text = ""
         VaultManager.refreshVaults()
+    }
+
+    function requestVaultDeletion(vaultId) {
+        if (VaultManager.beginVaultDeletion(vaultId)) {
+            pendingDeleteVaultId = vaultId
+            deletionPinField.text = ""
+            deletionDialog.show()
+        }
     }
 
     function unlockSelectedVault() {
@@ -121,17 +130,27 @@ MainView {
                     }
                     Repeater {
                         model: VaultManager.availableVaultIds
-                        delegate: Button {
+                        delegate: RowLayout {
                             Layout.fillWidth: true
-                            text: index < VaultManager.availableVaultNames.length
-                                  ? VaultManager.availableVaultNames[index]
-                                  : i18n.tr("Unnamed vault")
-                            onClicked: {
-                                root.selectedVaultId = modelData
-                                root.useRecoveryKey = false
-                                passwordField.text = ""
-                                recoveryField.text = ""
-                                root.screen = "unlock"
+                            spacing: units.gu(1)
+
+                            Button {
+                                Layout.fillWidth: true
+                                text: index < VaultManager.availableVaultNames.length
+                                      ? VaultManager.availableVaultNames[index]
+                                      : i18n.tr("Unnamed vault")
+                                onClicked: {
+                                    root.selectedVaultId = modelData
+                                    root.useRecoveryKey = false
+                                    passwordField.text = ""
+                                    recoveryField.text = ""
+                                    root.screen = "unlock"
+                                }
+                            }
+                            Button {
+                                text: i18n.tr("Remove")
+                                color: UbuntuColors.red
+                                onClicked: root.requestVaultDeletion(modelData)
                             }
                         }
                     }
@@ -328,6 +347,75 @@ MainView {
                     wrapMode: Text.WordWrap
                     text: VaultManager.lastError
                     color: UbuntuColors.red
+                }
+            }
+        }
+    }
+
+
+    // The generated PIN prevents accidental taps; it is not an identity
+    // credential because it is intentionally visible to the user.
+    Dialog {
+        id: deletionDialog
+        title: i18n.tr("Permanently remove vault")
+        text: i18n.tr("This permanently deletes the selected vault, including all encrypted files and its recovery capability. This cannot be undone.")
+
+        onVisibleChanged: {
+            if (!visible) {
+                VaultManager.cancelVaultDeletion()
+                deletionPinField.text = ""
+                root.pendingDeleteVaultId = ""
+            }
+        }
+
+        Column {
+            width: parent.width
+            spacing: units.gu(1)
+
+            Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: i18n.tr("Enter this six-digit confirmation PIN:")
+            }
+            Label {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: VaultManager.deletionPin
+                font.family: "monospace"
+                fontSize: "x-large"
+                font.bold: true
+            }
+            TextField {
+                id: deletionPinField
+                width: parent.width
+                placeholderText: i18n.tr("Six-digit PIN")
+                inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhNoPredictiveText
+                maximumLength: 6
+            }
+            Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                visible: VaultManager.lastError.length > 0
+                text: VaultManager.lastError
+                color: UbuntuColors.red
+            }
+        }
+
+        Button {
+            text: i18n.tr("Cancel")
+            onClicked: deletionDialog.hide()
+        }
+        Button {
+            text: i18n.tr("Permanently delete")
+            color: UbuntuColors.red
+            enabled: deletionPinField.text.length === 6
+            onClicked: {
+                if (VaultManager.confirmVaultDeletion(
+                            root.pendingDeleteVaultId, deletionPinField.text)) {
+                    deletionDialog.hide()
+                    root.showVaults()
+                } else {
+                    deletionPinField.text = ""
                 }
             }
         }
