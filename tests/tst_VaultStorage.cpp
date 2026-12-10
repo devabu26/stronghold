@@ -29,6 +29,7 @@ private slots:
     void refusesMissingIndexedFile();
     void enforcesPrivateDirectoryPermissions();
     void refusesConcurrentMutation();
+    void integrityRejectsUnindexedPayload();
 };
 
 static bool makeKey(SecureKey *key, QString *error)
@@ -53,6 +54,12 @@ void VaultStorageTests::createImportListExportAndRemove()
     VaultStorage storage(vaultPath);
     QVERIFY2(storage.createNew(key, &error), qPrintable(error));
     QVERIFY(!storage.createNew(key, &error));
+
+    qint64 emptyFiles = -1;
+    qint64 emptyBytes = -1;
+    QVERIFY2(storage.verifyIntegrity(key, &emptyFiles, &emptyBytes, &error), qPrintable(error));
+    QCOMPARE(emptyFiles, qint64(0));
+    QCOMPARE(emptyBytes, qint64(0));
 
     const QByteArray original = QByteArray("private file contents\0with binary", 34);
     const QString sourcePath = temporary.filePath(QStringLiteral("source.bin"));
@@ -264,5 +271,32 @@ void VaultStorageTests::refusesConcurrentMutation()
     externalLock.unlock();
 }
 
-QTEST_APPLESS_MAIN(VaultStorageTests)
+
+void VaultStorageTests::integrityRejectsUnindexedPayload()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+    QVERIFY2(storage.openExisting(key, &error), qPrintable(error));
+
+    const QString orphanId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString orphanPath = QDir(vaultPath).filePath(orphanId + QStringLiteral(".shs"));
+    QFile orphan(orphanPath);
+    QVERIFY(orphan.open(QIODevice::WriteOnly));
+    QCOMPARE(orphan.write("unexpected"), qint64(10));
+    orphan.close();
+
+    qint64 verifiedFiles = 77;
+    qint64 verifiedBytes = 88;
+    QVERIFY(!storage.verifyIntegrity(key, &verifiedFiles, &verifiedBytes, &error));
+    QCOMPARE(verifiedFiles, qint64(77));
+    QCOMPARE(verifiedBytes, qint64(88));
+}
+\nQTEST_APPLESS_MAIN(VaultStorageTests)
 #include "tst_VaultStorage.moc"
