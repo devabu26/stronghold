@@ -412,6 +412,52 @@ MainView {
                     }
                     Label {
                         Layout.fillWidth: true
+                        text: i18n.tr("Stored files") + " (" + VaultManager.files.length + ")"
+                        fontSize: "large"
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: VaultManager.files.length === 0
+                        wrapMode: Text.WordWrap
+                        opacity: 0.7
+                        text: i18n.tr("No files have been imported into this vault yet.")
+                    }
+                    Repeater {
+                        model: VaultManager.files
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: fileDetails.implicitHeight + units.gu(3)
+                            radius: units.gu(1)
+                            color: theme.palette.normal.base
+                            border.width: 1
+                            border.color: theme.palette.normal.baseText
+                            Column {
+                                id: fileDetails
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: units.gu(1.5)
+                                spacing: units.gu(0.4)
+                                Label {
+                                    width: parent.width
+                                    text: modelData.name
+                                    font.bold: true
+                                    elide: Text.ElideMiddle
+                                }
+                                Label {
+                                    width: parent.width
+                                    text: modelData.mimeType + "  •  "
+                                          + Number(modelData.size).toLocaleString()
+                                          + " " + i18n.tr("bytes")
+                                    opacity: 0.7
+                                    fontSize: "small"
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
                         text: i18n.tr("Import files")
                         fontSize: "large"
                     }
