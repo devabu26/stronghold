@@ -5,6 +5,7 @@ project(stronghold C CXX)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt5Core REQUIRED)
+find_package(Qt5Gui REQUIRED)
 find_package(Qt5Qml REQUIRED)
 find_package(Qt5Quick REQUIRED)
 find_package(Qt5QuickControls2 REQUIRED)
@@ -15,6 +16,12 @@ execute_process(
     OUTPUT_STRIP_TRAILING_WHITESPACE
 )
 set(QT_IMPORTS_DIR "lib/${ARCH_TRIPLET}")
+
+find_path(SODIUM_INCLUDE_DIR sodium.h)
+find_library(SODIUM_LIBRARY NAMES sodium)
+if(NOT SODIUM_INCLUDE_DIR OR NOT SODIUM_LIBRARY)
+    message(FATAL_ERROR "libsodium development files are required")
+endif()
 
 set(PROJECT_NAME "stronghold")
 set(FULL_PROJECT_NAME "stronghold.madabu")
@@ -30,9 +37,10 @@ install(FILES assets/logo.svg DESTINATION assets)
 
 qt5_add_resources(QT_RESOURCES qml/qml.qrc)
 qt5_add_resources(QT_RESOURCES assets/assets.qrc)
-add_executable(${PROJECT_NAME} main.cpp ${QT_RESOURCES})
+add_executable(${PROJECT_NAME} main.cpp backend/CryptoManager.cpp ${QT_RESOURCES})
+target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR})
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
-target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2)
+target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 ${SODIUM_LIBRARY})
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_PREFIX})
 
 # Translations
