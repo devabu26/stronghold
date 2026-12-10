@@ -20,8 +20,9 @@ class VaultStorage;
  * Manages discovery, creation, unlocking, and locking of independent vaults.
  * Passwords and recovery keys are used transiently and are never persisted.
  *
- * Vault names remain inside the authenticated encrypted index. The locked
- * vault list therefore exposes only random, opaque vault identifiers.
+ * Vault display names are deliberately stored as non-secret public metadata
+ * so the locked vault picker can identify each vault. File metadata and
+ * contents remain inside the authenticated encrypted index and payloads.
  */
 class VaultManager final : public QObject
 {
@@ -30,6 +31,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QString activeVaultId READ activeVaultId NOTIFY activeVaultChanged)
     Q_PROPERTY(QString activeVaultName READ activeVaultName NOTIFY activeVaultChanged)
     Q_PROPERTY(QStringList availableVaultIds READ availableVaultIds NOTIFY vaultListChanged)
+    Q_PROPERTY(QStringList availableVaultNames READ availableVaultNames NOTIFY vaultListChanged)
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
@@ -42,10 +44,11 @@ public:
     QString activeVaultId() const;
     QString activeVaultName() const;
     QStringList availableVaultIds() const;
+    QStringList availableVaultNames() const;
     QString recoveryKey() const;
     QString lastError() const;
 
-    /** Scan the private vault directory without decrypting or exposing names. */
+    /** Scan vault metadata without opening or decrypting vault contents. */
     Q_INVOKABLE bool refreshVaults();
 
     /** Unlock an existing vault with its password. */
@@ -83,6 +86,7 @@ private:
 
     QString m_dataDirectory;
     QStringList m_availableVaultIds;
+    QStringList m_availableVaultNames;
     QString m_activeVaultId;
     QString m_activeVaultName;
     QString m_recoveryKey;
