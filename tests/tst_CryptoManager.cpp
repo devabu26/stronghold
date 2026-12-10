@@ -384,7 +384,8 @@ void CryptoManagerTests::streamRejectsTampering()
     // Corrupt the first encrypted data chunk, not merely the final marker.
     const int firstChunkOffset = 4 +
         crypto_secretstream_xchacha20poly1305_HEADERBYTES + 4 + 1;
-    damaged[firstChunkOffset] ^= 0x01;
+    damaged[firstChunkOffset] = static_cast<char>(
+        static_cast<unsigned char>(damaged.at(firstChunkOffset)) ^ 0x01u);
     QBuffer damagedInput(&damaged);
     QVERIFY(damagedInput.open(QIODevice::ReadOnly));
     QBuffer output;
