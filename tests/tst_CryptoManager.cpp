@@ -55,6 +55,8 @@ private slots:
 
     /** A different vault master key must not decrypt another vault's record. */
     void rejectRecordFromDifferentVault();
+    void streamRoundTrip();
+    void streamRejectsTampering();
 };
 
 void CryptoManagerTests::secureKeyStartsInvalid()
@@ -321,6 +323,64 @@ void CryptoManagerTests::rejectRecordFromDifferentVault()
     QByteArray plaintext;
     QVERIFY(!CryptoManager::decryptRecord(secondKey, QByteArray("STRHFILE", 8),
                                            QByteArray("id"), sealed, &plaintext, &error));
+}
+
+
+void CryptoManagerTests::streamRoundTrip()
+{
+    QJsonObject envelope;
+    QString recoveryKey, error;
+    QVERIFY(CryptoManager::createVault(QStringLiteral("stream-test"), &envelope,
+                                        &recoveryKey, &error));
+    SecureKey key;
+    QVERIFY(CryptoManager::unlockWithPassword(QStringLiteral("stream-test"),
+                                                envelope, &key, &error));
+
+    QByteArray original(150000, 'A');
+    QBuffer input(&original);
+    QVERIFY(input.open(QIODevice::ReadOnly));
+    QBuffer encrypted;
+    QVERIFY(encrypted.open(QIODevice::ReadWrite));
+    QVERIFY2(CryptoManager::encryptStream(key, QByteArray("STRHFILE", 8),
+                                           QByteArray("file-1"), &input,
+                                           &encrypted, &error), qPrintable(error));
+    encrypted.seek(0);
+
+    QBuffer output;
+    QVERIFY(output.open(QIODevice::ReadWrite));
+    QVERIFY2(CryptoManager::decryptStream(key, QByteArray("STRHFILE", 8),
+                                           QByteArray("file-1"), &encrypted,
+                                           &output, &error), qPrintable(error));
+    QCOMPARE(output.data(), original);
+}
+
+void CryptoManagerTests::streamRejectsTampering()
+{
+    QJsonObject envelope;
+    QString recoveryKey, error;
+    QVERIFY(CryptoManager::createVault(QStringLiteral("stream-test"), &envelope,
+                                        &recoveryKey, &error));
+    SecureKey key;
+    QVERIFY(CryptoManager::unlockWithPassword(QStringLiteral("stream-test"),
+                                               envelope, &key, &error));
+
+    QByteArray original("tamper test");
+    QBuffer input(&original);
+    QVERIFY(input.open(QIODevice::ReadOnly));
+    QBuffer encrypted;
+    QVERIFY(encrypted.open(QIODevice::ReadWrite));
+    QVERIFY(CryptoManager::encryptStream(key, QByteArray("STRHFILE", 8),
+                                          QByteArray("file-1"), &input,
+                                          &encrypted, &error));
+    QByteArray damaged = encrypted.data();
+    damaged[damaged.size() - 1] ^= 0x01;
+    QBuffer damagedInput(&damaged);
+    QVERIFY(damagedInput.open(QIODevice::ReadOnly));
+    QBuffer output;
+    QVERIFY(output.open(QIODevice::ReadWrite));
+    QVERIFY(!CryptoManager::decryptStream(key, QByteArray("STRHFILE", 8),
+                                           QByteArray("file-1"), &damagedInput,
+                                           &output, &error));
 }
 
 QTEST_APPLESS_MAIN(CryptoManagerTests)
