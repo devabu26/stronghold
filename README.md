@@ -12,7 +12,7 @@ The project is under active development. The current backend includes:
 - Authenticated, bounded-memory file streaming using libsodium secretstream.
 - A file-backed storage engine with opaque file identifiers, an authenticated encrypted metadata index, atomic file publication, verified temporary exports, process-level operation locking, private directory/file permissions, and startup cleanup of unreferenced encrypted files.
 
-The storage engine is an early implementation, not a completed or independently audited vault. Startup recovery currently handles orphaned encrypted payloads left by interrupted import/deletion ordering; it does not provide a general transaction journal, folder management, backup/restore, or UI integration. Integrity checks currently validate the encrypted index and presence of referenced payloads; full payload authentication occurs during export. Do not store irreplaceable data in this development version.
+The storage engine is an early implementation, not a completed or independently audited vault. Startup recovery currently handles orphaned encrypted payloads left by interrupted import/deletion ordering; it does not provide a general transaction journal, folder management, backup/restore, or UI integration. The storage API also provides a full integrity-verification pass: it authenticates every payload stream, checks each decrypted byte count against encrypted metadata, and discards plaintext through a bounded-memory sink rather than exporting it. Verification counters are published only if the complete vault passes. Do not store irreplaceable data in this development version.
 
 ## Build and test
 
