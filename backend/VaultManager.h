@@ -33,6 +33,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QStringList availableVaultIds READ availableVaultIds NOTIFY vaultListChanged)
     Q_PROPERTY(QStringList availableVaultNames READ availableVaultNames NOTIFY vaultListChanged)
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged)
+    Q_PROPERTY(QString deletionPin READ deletionPin NOTIFY deletionPinChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
 public:
@@ -46,6 +47,7 @@ public:
     QStringList availableVaultIds() const;
     QStringList availableVaultNames() const;
     QString recoveryKey() const;
+    QString deletionPin() const;
     QString lastError() const;
 
     /** Scan vault metadata without opening or decrypting vault contents. */
@@ -64,6 +66,15 @@ public:
                                  const QString &password,
                                  const QString &passwordConfirmation);
 
+    /** Start a locked-vault deletion confirmation and generate a one-time PIN. */
+    Q_INVOKABLE bool beginVaultDeletion(const QString &vaultId);
+
+    /** Cancel deletion and immediately invalidate its confirmation PIN. */
+    Q_INVOKABLE void cancelVaultDeletion();
+
+    /** Delete a locked vault only after its one-time six-digit PIN is confirmed. */
+    Q_INVOKABLE bool confirmVaultDeletion(const QString &vaultId, const QString &pin);
+
     /** Clear the one-time recovery-key display after the user has saved it. */
     Q_INVOKABLE void clearRecoveryKey();
 
@@ -75,6 +86,7 @@ signals:
     void activeVaultChanged();
     void vaultListChanged();
     void recoveryKeyChanged();
+    void deletionPinChanged();
     void lastErrorChanged();
     void vaultCreated();
 
@@ -90,6 +102,9 @@ private:
     QString m_activeVaultId;
     QString m_activeVaultName;
     QString m_recoveryKey;
+    QString m_deletionPin;
+    QString m_pendingDeletionVaultId;
+    int m_deletionPinAttempts = 0;
     QString m_lastError;
     SecureKey m_masterKey;
     std::unique_ptr<VaultStorage> m_activeStorage;
