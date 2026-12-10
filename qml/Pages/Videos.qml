@@ -11,5 +11,6 @@ import "../Components" as Components
 Components.StoredFileList {
     id: root
     title: i18n.tr("Your videos")
+    mediaType: "videos"
     emptyText: i18n.tr("No videos yet. Tap + to choose videos.")
 }
