@@ -74,6 +74,9 @@ public:
     /** Refresh decrypted file metadata for the currently unlocked vault. */
     Q_INVOKABLE bool refreshFiles();
 
+    /** Return a small, transient JPEG data URL for a stored photo; never writes plaintext to disk. */
+    Q_INVOKABLE QString previewImage(const QString &fileId);
+
     /** Import a local source file into encrypted storage; the original is never deleted. */
     Q_INVOKABLE bool importFile(const QString &sourcePath,
                                 const QString &displayName,
