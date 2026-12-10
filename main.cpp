@@ -34,7 +34,7 @@ int main(int argc, char *argv[])
 
     QQuickView view;
     view.rootContext()->setContextProperty("VaultManager", &vaultManager);
-    view.setSource(QUrl("qrc:/Main.qml"));
+    view.setSource(QUrl("qrc:/Landing.qml"));
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.show();
 
