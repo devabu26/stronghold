@@ -319,8 +319,11 @@ void SecureKey::clear()
  * string leaves this function; all raw key buffers are wiped on exit.
  */
 bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
-                                QString *recoveryKeyHex, QString *error)
+                                QString *recoveryKeyHex, QString *error,
+                                SecureKey *masterKeyOut)
 {
+    if (masterKeyOut)
+        masterKeyOut->clear();
     if (!envelope || !recoveryKeyHex || password.isEmpty() || password.size() > 1024) {
         if (error) *error = QStringLiteral("A non-empty password and output values are required.");
         return false;
@@ -370,6 +373,12 @@ bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
         *envelope = result;
         *recoveryKeyHex = QString::fromLatin1(
             QByteArray(reinterpret_cast<const char *>(recoveryKey), sizeof recoveryKey).toHex());
+        // Transfer the freshly generated master key directly into its
+        // non-copyable owner; do not derive it again or expose raw bytes.
+        if (masterKeyOut) {
+            std::memcpy(masterKeyOut->m_bytes, masterKey, sizeof masterKey);
+            masterKeyOut->m_valid = true;
+        }
     } else if (error && error->isEmpty()) {
         *error = QStringLiteral("Could not create the vault key envelope.");
     }
