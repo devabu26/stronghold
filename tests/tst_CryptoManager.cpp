@@ -337,22 +337,29 @@ void CryptoManagerTests::streamRoundTrip()
     QVERIFY(CryptoManager::unlockWithPassword(QStringLiteral("stream-test"),
                                                 envelope, &key, &error));
 
-    QByteArray original(150000, 'A');
-    QBuffer input(&original);
-    QVERIFY(input.open(QIODevice::ReadOnly));
-    QBuffer encrypted;
-    QVERIFY(encrypted.open(QIODevice::ReadWrite));
-    QVERIFY2(CryptoManager::encryptStream(key, QByteArray("STRHFILE", 8),
-                                           QByteArray("file-1"), &input,
-                                           &encrypted, &error), qPrintable(error));
-    encrypted.seek(0);
+    const QList<QByteArray> samples = {
+        QByteArray(),
+        QByteArray("short stream"),
+        QByteArray(150000, 'A')
+    };
+    for (const QByteArray &original : samples) {
+        QBuffer input;
+        input.setData(original);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QBuffer encrypted;
+        QVERIFY(encrypted.open(QIODevice::ReadWrite));
+        QVERIFY2(CryptoManager::encryptStream(key, QByteArray("STRHFILE", 8),
+                                               QByteArray("file-1"), &input,
+                                               &encrypted, &error), qPrintable(error));
+        encrypted.seek(0);
 
-    QBuffer output;
-    QVERIFY(output.open(QIODevice::ReadWrite));
-    QVERIFY2(CryptoManager::decryptStream(key, QByteArray("STRHFILE", 8),
-                                           QByteArray("file-1"), &encrypted,
-                                           &output, &error), qPrintable(error));
-    QCOMPARE(output.data(), original);
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::ReadWrite));
+        QVERIFY2(CryptoManager::decryptStream(key, QByteArray("STRHFILE", 8),
+                                               QByteArray("file-1"), &encrypted,
+                                               &output, &error), qPrintable(error));
+        QCOMPARE(output.data(), original);
+    }
 }
 
 void CryptoManagerTests::streamRejectsTampering()
@@ -374,7 +381,10 @@ void CryptoManagerTests::streamRejectsTampering()
                                           QByteArray("file-1"), &input,
                                           &encrypted, &error));
     QByteArray damaged = encrypted.data();
-    damaged[damaged.size() - 1] ^= 0x01;
+    // Corrupt the first encrypted data chunk, not merely the final marker.
+    const int firstChunkOffset = 4 +
+        crypto_secretstream_xchacha20poly1305_HEADERBYTES + 4 + 1;
+    damaged[firstChunkOffset] ^= 0x01;
     QBuffer damagedInput(&damaged);
     QVERIFY(damagedInput.open(QIODevice::ReadOnly));
     QBuffer output;
