@@ -9,6 +9,11 @@
 
 #include <QDir>
 #include <QBuffer>
+#include <QMediaContent>
+#include <QMediaPlayer>
+#include <QVideoFrame>
+#include <QVideoProbe>
+#include <QTimer>
 #include <QImage>
 #include <QFile>
 #include <QFileInfo>
@@ -210,6 +215,43 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
           ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
           : QDir::cleanPath(QFileInfo(dataDirectory).absoluteFilePath()))
 {
+    // A single muted decoder processes queued video previews one at a time.
+    // Its input remains a QBuffer backed by memory owned by this manager.
+    m_videoPlayer = new QMediaPlayer(this);
+    m_videoProbe = new QVideoProbe(this);
+    m_videoBuffer = new QBuffer(this);
+    m_videoPreviewTimeout = new QTimer(this);
+    m_videoPreviewTimeout->setSingleShot(true);
+    m_videoPreviewTimeout->setInterval(8000);
+    m_videoPlayer->setMuted(true);
+    m_videoPlayer->setVolume(0);
+    m_videoProbe->setSource(m_videoPlayer);
+
+    connect(m_videoProbe, &QVideoProbe::videoFrameProbed,
+            this, [this](const QVideoFrame &frame) {
+        if (m_activeVideoPreviewId.isEmpty())
+            return;
+
+        // Convert only the first available frame; stop playback immediately.
+        const QImage decoded = frame.image();
+        if (decoded.isNull())
+            return;
+
+        const QImage thumbnail = decoded.scaled(
+            320, 320, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QByteArray jpeg;
+        QBuffer output(&jpeg);
+        QString dataUrl;
+        if (output.open(QIODevice::WriteOnly) && thumbnail.save(&output, "JPG", 78))
+            dataUrl = QStringLiteral("data:image/jpeg;base64,")
+                + QString::fromLatin1(jpeg.toBase64());
+        if (!jpeg.isEmpty())
+            sodium_memzero(jpeg.data(), static_cast<size_t>(jpeg.size()));
+        finishVideoPreview(dataUrl);
+    });
+
+    connect(m_videoPreviewTimeout, &QTimer::timeout,
+            this, [this]() { finishVideoPreview(); });
 }
 
 VaultManager::~VaultManager()
@@ -591,6 +633,103 @@ QString VaultManager::previewImage(const QString &fileId)
     return dataUrl;
 }
 
+void VaultManager::requestVideoPreview(const QString &fileId)
+{
+    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty() ||
+        m_videoPreviewQueued.contains(fileId))
+        return;
+
+    bool isVideo = false;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() == fileId) {
+            isVideo = item.value(QStringLiteral("category")).toString()
+                .compare(QStringLiteral("Videos"), Qt::CaseInsensitive) == 0;
+            break;
+        }
+    }
+    if (!isVideo)
+        return;
+
+    m_videoPreviewQueued.insert(fileId);
+    m_pendingVideoPreviewIds.enqueue(fileId);
+    startNextVideoPreview();
+}
+
+void VaultManager::startNextVideoPreview()
+{
+    if (!m_activeVideoPreviewId.isEmpty() || !isUnlocked() ||
+        !m_activeStorage || m_pendingVideoPreviewIds.isEmpty())
+        return;
+
+    const QString fileId = m_pendingVideoPreviewIds.dequeue();
+    m_activeVideoPreviewId = fileId;
+
+    QString error;
+    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId,
+                                           &m_videoPlaintext, &error)) {
+        m_videoPreviewQueued.remove(fileId);
+        m_activeVideoPreviewId.clear();
+        emit videoPreviewReady(fileId, QString());
+        QTimer::singleShot(0, this, [this]() { startNextVideoPreview(); });
+        return;
+    }
+
+    m_videoBuffer->setBuffer(&m_videoPlaintext);
+    if (!m_videoBuffer->open(QIODevice::ReadOnly)) {
+        finishVideoPreview();
+        return;
+    }
+
+    // Imported audio is never played while generating a poster frame.
+    m_videoPlayer->setMuted(true);
+    m_videoPlayer->setVolume(0);
+    m_videoPlayer->setMedia(QMediaContent(), m_videoBuffer);
+    m_videoPreviewTimeout->start();
+    m_videoPlayer->play();
+}
+
+void VaultManager::finishVideoPreview(const QString &dataUrl)
+{
+    if (m_activeVideoPreviewId.isEmpty())
+        return;
+
+    const QString fileId = m_activeVideoPreviewId;
+    m_videoPreviewTimeout->stop();
+    m_videoPlayer->stop();
+    m_videoPlayer->setMedia(QMediaContent());
+    m_videoBuffer->close();
+
+    if (!m_videoPlaintext.isEmpty())
+        sodium_memzero(m_videoPlaintext.data(),
+                       static_cast<size_t>(m_videoPlaintext.size()));
+    m_videoPlaintext.clear();
+
+    m_activeVideoPreviewId.clear();
+    m_videoPreviewQueued.remove(fileId);
+    emit videoPreviewReady(fileId, dataUrl);
+    QTimer::singleShot(0, this, [this]() { startNextVideoPreview(); });
+}
+
+void VaultManager::cancelVideoPreviews()
+{
+    m_videoPreviewTimeout->stop();
+    m_videoPlayer->stop();
+    m_videoPlayer->setMedia(QMediaContent());
+    m_videoBuffer->close();
+
+    if (!m_videoPlaintext.isEmpty())
+        sodium_memzero(m_videoPlaintext.data(),
+                       static_cast<size_t>(m_videoPlaintext.size()));
+    m_videoPlaintext.clear();
+
+    if (!m_activeVideoPreviewId.isEmpty())
+        emit videoPreviewReady(m_activeVideoPreviewId, QString());
+    m_activeVideoPreviewId.clear();
+    m_pendingVideoPreviewIds.clear();
+    m_videoPreviewQueued.clear();
+}
+
 bool VaultManager::refreshFiles()
 {
     if (!isUnlocked() || !m_activeStorage) {
@@ -881,6 +1020,7 @@ void VaultManager::setExternalTransferActive(bool active)
 
 void VaultManager::lockVault()
 {
+    cancelVideoPreviews();
     if (m_externalTransferActive) {
         m_externalTransferActive = false;
         emit externalTransferActiveChanged();
