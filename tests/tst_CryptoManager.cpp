@@ -27,6 +27,8 @@ private slots:
 
     /** Moving a key transfers validity and invalidates the source container. */
     void secureKeyMoveClearsSource();
+    /** Clearing a key keeps its protected allocation reusable. */
+    void secureKeyCanBeReusedAfterClear();
 
     /** A new vault can be opened using the password used at creation. */
     void createAndUnlockWithPassword();
@@ -94,6 +96,30 @@ void CryptoManagerTests::secureKeyMoveClearsSource()
 
     assigned.clear();
     QVERIFY(!assigned.isValid());
+}
+
+void CryptoManagerTests::secureKeyCanBeReusedAfterClear()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("reuse-test-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("reuse-test-password"),
+                                                envelope, &key, &error),
+             qPrintable(error));
+    QVERIFY(key.isValid());
+
+    key.clear();
+    QVERIFY(!key.isValid());
+
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("reuse-test-password"),
+                                                envelope, &key, &error),
+             qPrintable(error));
+    QVERIFY(key.isValid());
 }
 
 void CryptoManagerTests::createAndUnlockWithPassword()
