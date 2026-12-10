@@ -315,8 +315,9 @@ void SecureKey::clear()
 
 /**
  * Build a new vault envelope. A random master key is wrapped twice, using
- * independent password-derived and recovery keys. Only the recovery-key
- * string leaves this function; all raw key buffers are wiped on exit.
+ * independent password-derived and recovery keys. The recovery-key string
+ * is returned once, and an optional SecureKey receives ownership of the new
+ * master key. All raw stack buffers are wiped on exit.
  */
 bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
                                 QString *recoveryKeyHex, QString *error,
