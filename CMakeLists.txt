@@ -88,6 +88,31 @@ if(STRONGHOLD_BUILD_TESTS)
     add_test(NAME VaultManagerTests COMMAND tst_VaultManager)
 endif()
 
+# Optional libFuzzer targets for parser and authenticated-record robustness.
+# These are intentionally separate from normal builds and require Clang.
+option(STRONGHOLD_BUILD_FUZZERS "Build optional libFuzzer security targets" OFF)
+if(STRONGHOLD_BUILD_FUZZERS)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "STRONGHOLD_BUILD_FUZZERS requires Clang with libFuzzer support")
+    endif()
+
+    function(add_stronghold_fuzzer target source)
+        add_executable(${target}
+            ${source}
+            backend/CryptoManager.cpp
+        )
+        target_include_directories(${target} PRIVATE ${SODIUM_INCLUDE_DIR})
+        target_link_libraries(${target} Qt5::Core ${SODIUM_LIBRARY})
+        set_target_properties(${target} PROPERTIES
+            COMPILE_FLAGS "-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer"
+            LINK_FLAGS "-fsanitize=fuzzer,address,undefined"
+        )
+    endfunction()
+
+    add_stronghold_fuzzer(fuzz_vault_envelope tests/fuzz_vault_envelope.cpp)
+    add_stronghold_fuzzer(fuzz_encrypted_record tests/fuzz_encrypted_record.cpp)
+endif()
+
 # Translations
 file(GLOB_RECURSE I18N_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/po qml/*.qml qml/*.js)
 list(APPEND I18N_SRC_FILES ${DESKTOP_FILE_NAME}.in.h)
