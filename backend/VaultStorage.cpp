@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -379,24 +380,29 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
         seenFolderIds.insert(folder.id);
         parsedFolders.append(folder);
     }
+    QHash<QString, QString> parentById;
     for (const VaultFolderEntry &folder : parsedFolders) {
         if (!folder.parentId.isEmpty() && !seenFolderIds.contains(folder.parentId)) {
             setError(error, QStringLiteral("A folder references a missing parent."));
             return false;
         }
+        parentById.insert(folder.id, folder.parentId);
+    }
+    QSet<QString> validatedFolderIds;
+    for (const VaultFolderEntry &folder : parsedFolders) {
+        if (validatedFolderIds.contains(folder.id))
+            continue;
         QSet<QString> ancestry;
         QString current = folder.id;
-        while (!current.isEmpty()) {
+        while (!current.isEmpty() && !validatedFolderIds.contains(current)) {
             if (ancestry.contains(current)) {
                 setError(error, QStringLiteral("The folder hierarchy contains a cycle."));
                 return false;
             }
             ancestry.insert(current);
-            QString parent;
-            for (const VaultFolderEntry &candidate : parsedFolders)
-                if (candidate.id == current) { parent = candidate.parentId; break; }
-            current = parent;
+            current = parentById.value(current);
         }
+        validatedFolderIds.unite(ancestry);
     }
     for (const VaultFileEntry &entry : parsed) {
         if (!entry.folderId.isEmpty() && !seenFolderIds.contains(entry.folderId)) {
