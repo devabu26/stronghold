@@ -340,7 +340,7 @@ bool SecureKey::isMemoryLocked() const
 void SecureKey::clear()
 {
     if (m_bytes)
-        sodium_memzero(m_bytes, 32);
+        sodium_memzero(m_bytes, MasterKeyBytes);
     m_valid = false;
 }
 
