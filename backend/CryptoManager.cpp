@@ -529,6 +529,13 @@ bool CryptoManager::decryptRecord(const SecureKey &masterKey,
                                   const QByteArray &sealed,
                                   QByteArray *plaintext, QString *error)
 {
+    // Do not leave a previous successful plaintext result visible after a
+    // later failed decrypt call. QByteArray copies elsewhere remain outside
+    // this function's control, so callers must still minimise their lifetime.
+    if (plaintext) {
+        sodium_memzero(plaintext->data(), static_cast<size_t>(plaintext->size()));
+        plaintext->clear();
+    }
     if (!plaintext || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         sealed.size() < 4 + NonceBytes + crypto_aead_xchacha20poly1305_ietf_ABYTES ||
         sealed.left(4) != QByteArray("SHR1", 4) || sodium_init() < 0) {
@@ -561,7 +568,7 @@ bool CryptoManager::decryptRecord(const SecureKey &masterKey,
         return false;
     }
     result.resize(static_cast<int>(plainLength));
-    *plaintext = result;
+    *plaintext = std::move(result);
     return true;
 }
 
