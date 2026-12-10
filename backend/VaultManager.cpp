@@ -280,6 +280,7 @@ QStringList VaultManager::availableVaultNames() const { return m_availableVaultN
 QString VaultManager::recoveryKey() const { return m_recoveryKey; }
 QString VaultManager::deletionPin() const { return m_deletionPin; }
 QVariantList VaultManager::files() const { return m_files; }
+QVariantList VaultManager::folders() const { return m_folders; }
 QString VaultManager::lastError() const { return m_lastError; }
 
 void VaultManager::setError(const QString &message)
@@ -791,7 +792,56 @@ bool VaultManager::refreshFiles()
         m_files = updated;
         emit filesChanged();
     }
+    QList<VaultFolderEntry> folderEntries;
+    if (!m_activeStorage->listFolders(m_masterKey, &folderEntries, &error)) {
+        setError(error);
+        return false;
+    }
+    QVariantList updatedFolders;
+    updatedFolders.reserve(folderEntries.size());
+    for (const VaultFolderEntry &folder : folderEntries) {
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), folder.id);
+        item.insert(QStringLiteral("name"), folder.name);
+        item.insert(QStringLiteral("parentId"), folder.parentId);
+        item.insert(QStringLiteral("createdUtc"), folder.createdUtc);
+        updatedFolders.append(item);
+    }
+    if (m_folders != updatedFolders) {
+        m_folders = updatedFolders;
+        emit foldersChanged();
+    }
     return true;
+}
+
+/** Create a private folder or nested subfolder in the active vault. */
+bool VaultManager::createFolder(const QString &name, const QString &parentId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before creating folders.")); return false; }
+    QString folderId, error;
+    if (!m_activeStorage->createFolder(m_masterKey, name, parentId, &folderId, &error)) { setError(error); return false; }
+    return refreshFiles();
+}
+
+/** Move an encrypted item by changing only its authenticated folder metadata. */
+bool VaultManager::moveFileToFolder(const QString &fileId, const QString &folderId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before organising files.")); return false; }
+    QString error;
+    if (!m_activeStorage->moveFileToFolder(m_masterKey, fileId, folderId, &error)) { setError(error); return false; }
+    return refreshFiles();
+}
+
+/** Remove only an empty folder; contents must be moved or deleted first. */
+bool VaultManager::removeFolder(const QString &folderId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before deleting folders.")); return false; }
+    QString error;
+    if (!m_activeStorage->removeFolder(m_masterKey, folderId, &error)) { setError(error); return false; }
+    return refreshFiles();
 }
 
 /**
@@ -1056,6 +1106,7 @@ void VaultManager::lockVault()
     m_activeStorage.reset();
     wipeQString(&m_activeVaultId);
     wipeQString(&m_activeVaultName);
+    if (!m_folders.isEmpty()) { m_folders.clear(); emit foldersChanged(); }
     if (!m_files.isEmpty()) {
         // Clear the QML-facing metadata values before releasing this list.
         // Copies already handed to QML cannot be reliably revoked here.
