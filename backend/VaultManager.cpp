@@ -350,6 +350,15 @@ bool VaultManager::unlockVault(const QString &vaultId, const QString &credential
         return false;
     }
 
+    // Older vaults created before vault.info existed are upgraded lazily.
+    // The encrypted index is authoritative; this merely refreshes its public
+    // display-name copy for the locked vault picker on the next launch.
+    const QString publicInfoPath = QDir(vaultPath).filePath(VaultInfoFileName);
+    if (!QFileInfo::exists(publicInfoPath)) {
+        QString metadataError;
+        writeVaultInfo(publicInfoPath, vaultName, &metadataError);
+    }
+
     // Commit the unlocked state only after the key and encrypted index verify.
     // The encrypted index remains authoritative for the actual vault name.
     m_masterKey = std::move(unlockedKey);
