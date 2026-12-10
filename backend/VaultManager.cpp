@@ -41,6 +41,8 @@ const QFile::Permissions PrivateFilePermissions =
     QFile::ReadOwner | QFile::WriteOwner;
 const qint64 MaximumEnvelopeBytes = 64 * 1024;
 const qint64 MaximumVaultInfoBytes = 4096;
+// Avoid loading arbitrarily large media files into RAM just to make a poster.
+const qint64 MaximumVideoPreviewBytes = 64 * 1024 * 1024;
 const QString VaultInfoFileName = QStringLiteral("vault.info");
 
 /** Best-effort wipe of this object's private QString storage. */
@@ -664,6 +666,25 @@ void VaultManager::startNextVideoPreview()
 
     const QString fileId = m_pendingVideoPreviewIds.dequeue();
     m_activeVideoPreviewId = fileId;
+
+    // Poster extraction currently requires a seekable in-memory source because
+    // common container formats place their indexes near the end of the file.
+    // Keep this temporary allocation bounded on mobile devices.
+    qint64 sourceSize = -1;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() == fileId) {
+            sourceSize = item.value(QStringLiteral("size")).toLongLong();
+            break;
+        }
+    }
+    if (sourceSize < 0 || sourceSize > MaximumVideoPreviewBytes) {
+        m_videoPreviewQueued.remove(fileId);
+        m_activeVideoPreviewId.clear();
+        emit videoPreviewReady(fileId, QString());
+        QTimer::singleShot(0, this, [this]() { startNextVideoPreview(); });
+        return;
+    }
 
     QString error;
     if (!m_activeStorage->readFileToMemory(m_masterKey, fileId,
