@@ -99,7 +99,7 @@ bool entryFromJson(const QJsonValue &value, VaultFileEntry *entry)
 class CountingSink final : public QIODevice
 {
 public:
-    CountingSink() { open(QIODevice::WriteOnly); }
+    CountingSink() { open(QIODevice::WriteOnly | QIODevice::Unbuffered); }
 
     qint64 bytesWritten() const { return m_bytesWritten; }
 
