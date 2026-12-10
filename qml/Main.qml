@@ -77,6 +77,17 @@ MainView {
             ]
             trailingActionBar.actions: [
                 Action {
+                    iconName: "add"
+                    text: i18n.tr("Create vault")
+                    visible: root.screen === "vaults"
+                    onTriggered: {
+                        vaultNameField.text = ""
+                        createPasswordField.text = ""
+                        confirmPasswordField.text = ""
+                        root.screen = "create"
+                    }
+                },
+                Action {
                     iconName: "lock"
                     text: i18n.tr("Lock")
                     visible: root.screen === "home"
@@ -119,55 +130,116 @@ MainView {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: i18n.tr("Choose a vault to unlock, or create a new one.")
+                        text: i18n.tr("Select a vault to unlock it.")
+                        opacity: 0.75
                     }
                     Label {
                         Layout.fillWidth: true
                         visible: VaultManager.availableVaultIds.length === 0
                         wrapMode: Text.WordWrap
-                        text: i18n.tr("No vaults found yet. Create your first vault to get started.")
+                        text: i18n.tr("No vaults yet. Tap + in the top-right corner to create your first vault.")
                         opacity: 0.7
                     }
-                    Repeater {
-                        model: VaultManager.availableVaultIds
-                        delegate: RowLayout {
-                            Layout.fillWidth: true
-                            spacing: units.gu(1)
 
-                            Button {
-                                Layout.fillWidth: true
-                                text: index < VaultManager.availableVaultNames.length
-                                      ? VaultManager.availableVaultNames[index]
-                                      : i18n.tr("Unnamed vault")
-                                onClicked: {
-                                    root.selectedVaultId = modelData
-                                    root.useRecoveryKey = false
-                                    passwordField.text = ""
-                                    recoveryField.text = ""
-                                    root.screen = "unlock"
+                    // A two-column grid of square vault cards. The card body
+                    // opens the vault; the small delete control is independent.
+                    GridView {
+                        id: vaultGrid
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: count === 0 ? 0
+                            : Math.ceil(count / 2) * cellHeight
+                        interactive: false
+                        clip: false
+                        model: VaultManager.availableVaultIds
+                        cellWidth: width / 2
+                        cellHeight: cellWidth + units.gu(2)
+
+                        delegate: Item {
+                            width: vaultGrid.cellWidth - units.gu(1)
+                            height: width
+
+                            Rectangle {
+                                id: vaultCard
+                                anchors.fill: parent
+                                radius: units.gu(2)
+                                color: theme.palette.normal.base
+                                border.width: 1
+                                border.color: theme.palette.normal.baseText
+                                opacity: 0.96
+
+                                // Name banner across the top of the card.
+                                Rectangle {
+                                    id: nameBanner
+                                    anchors.top: parent.top
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    height: units.gu(5)
+                                    radius: units.gu(2)
+                                    color: theme.palette.highlight
+                                }
+                                Rectangle {
+                                    anchors.left: nameBanner.left
+                                    anchors.right: nameBanner.right
+                                    anchors.bottom: nameBanner.bottom
+                                    height: units.gu(2)
+                                    color: nameBanner.color
+                                }
+                                Label {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: units.gu(1.5)
+                                    anchors.right: removeIcon.left
+                                    anchors.rightMargin: units.gu(0.5)
+                                    anchors.verticalCenter: nameBanner.verticalCenter
+                                    text: index < VaultManager.availableVaultNames.length
+                                          ? VaultManager.availableVaultNames[index]
+                                          : i18n.tr("Unnamed vault")
+                                    color: theme.palette.highlightedText
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                Icon {
+                                    id: removeIcon
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: units.gu(1)
+                                    anchors.verticalCenter: nameBanner.verticalCenter
+                                    width: units.gu(2.5)
+                                    height: units.gu(2.5)
+                                    name: "delete"
+                                    color: theme.palette.highlightedText
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: root.requestVaultDeletion(modelData)
+                                    }
+                                }
+
+                                Icon {
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: units.gu(2)
+                                    width: units.gu(8)
+                                    height: units.gu(8)
+                                    name: "lock"
+                                    color: theme.palette.normal.baseText
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.topMargin: units.gu(5)
+                                    onClicked: {
+                                        root.selectedVaultId = modelData
+                                        root.useRecoveryKey = false
+                                        passwordField.text = ""
+                                        recoveryField.text = ""
+                                        root.screen = "unlock"
+                                    }
                                 }
                             }
-                            Button {
-                                text: i18n.tr("Remove")
-                                color: UbuntuColors.red
-                                onClicked: root.requestVaultDeletion(modelData)
-                            }
                         }
                     }
                     Button {
                         Layout.fillWidth: true
-                        text: i18n.tr("Create a vault")
-                        color: theme.palette.highlight
-                        onClicked: {
-                            vaultNameField.text = ""
-                            createPasswordField.text = ""
-                            confirmPasswordField.text = ""
-                            root.screen = "create"
-                        }
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Refresh")
+                        text: i18n.tr("Refresh vault list")
                         onClicked: VaultManager.refreshVaults()
                     }
                 }
