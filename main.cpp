@@ -39,6 +39,13 @@ int main(int argc, char *argv[])
             vaultManager.lockVault();
     });
 
+    QObject::connect(&vaultManager, &Stronghold::VaultManager::externalTransferActiveChanged,
+                     &vaultManager, [&app, &vaultManager]() {
+        if (!vaultManager.externalTransferActive() &&
+            app.applicationState() != Qt::ApplicationActive)
+            vaultManager.lockVault();
+    });
+
     QQuickView view;
     view.rootContext()->setContextProperty("VaultManager", &vaultManager);
     view.setSource(QUrl("qrc:/Landing.qml"));
