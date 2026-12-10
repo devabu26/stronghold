@@ -16,6 +16,7 @@
 #include <QIODevice>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QVariantMap>
 #include <QUuid>
 
 #include <sodium.h>
@@ -203,6 +204,7 @@ QStringList VaultManager::availableVaultIds() const { return m_availableVaultIds
 QStringList VaultManager::availableVaultNames() const { return m_availableVaultNames; }
 QString VaultManager::recoveryKey() const { return m_recoveryKey; }
 QString VaultManager::deletionPin() const { return m_deletionPin; }
+QVariantList VaultManager::files() const { return m_files; }
 QString VaultManager::lastError() const { return m_lastError; }
 
 void VaultManager::setError(const QString &message)
@@ -371,6 +373,7 @@ bool VaultManager::unlockVault(const QString &vaultId, const QString &credential
     m_activeVaultName = vaultName;
     emit unlockedChanged();
     emit activeVaultChanged();
+    refreshFiles();
     return true;
 }
 
@@ -489,10 +492,118 @@ bool VaultManager::createVault(const QString &name,
     emit unlockedChanged();
     emit activeVaultChanged();
     emit recoveryKeyChanged();
+    refreshFiles();
     emit vaultCreated();
     return true;
 }
 
+
+/**
+ * Refresh the QML-facing list of decrypted file metadata. The storage layer
+ * authenticates the encrypted index before returning any names or metadata.
+ */
+bool VaultManager::refreshFiles()
+{
+    if (!isUnlocked() || !m_activeStorage) {
+        if (!m_files.isEmpty()) {
+            m_files.clear();
+            emit filesChanged();
+        }
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    QString error;
+    if (!m_activeStorage->listFiles(m_masterKey, &entries, &error)) {
+        setError(error);
+        return false;
+    }
+
+    QVariantList updated;
+    updated.reserve(entries.size());
+    for (const VaultFileEntry &entry : entries) {
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), entry.id);
+        item.insert(QStringLiteral("name"), entry.name);
+        item.insert(QStringLiteral("mimeType"), entry.mimeType);
+        item.insert(QStringLiteral("category"), entry.category);
+        item.insert(QStringLiteral("folderId"), entry.folderId);
+        item.insert(QStringLiteral("size"), entry.size);
+        item.insert(QStringLiteral("createdUtc"), entry.createdUtc);
+        updated.append(item);
+    }
+
+    if (m_files != updated) {
+        m_files = updated;
+        emit filesChanged();
+    }
+    return true;
+}
+
+/**
+ * Import one regular local file. The encrypted payload and authenticated
+ * metadata are committed by VaultStorage; then the complete vault is verified
+ * before this method reports success. The source is deliberately preserved.
+ */
+bool VaultManager::importFile(const QString &sourcePath,
+                              const QString &displayName,
+                              const QString &mimeType,
+                              const QString &category,
+                              const QString &folderId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before importing files."));
+        return false;
+    }
+
+    const QFileInfo sourceInfo(sourcePath);
+    if (sourcePath.isEmpty() || sourceInfo.isSymLink() ||
+        !sourceInfo.isFile() || !sourceInfo.isReadable() ||
+        sourceInfo.canonicalFilePath().isEmpty()) {
+        setError(QStringLiteral("Choose a readable, regular file. Symbolic links are not accepted."));
+        return false;
+    }
+    if (displayName.trimmed().isEmpty() || displayName.size() > 255 ||
+        mimeType.size() > 255 || category.size() > 80 || folderId.size() > 128) {
+        setError(QStringLiteral("The file name or metadata is invalid."));
+        return false;
+    }
+
+    const QString canonicalSource = sourceInfo.canonicalFilePath();
+    QString fileId;
+    QString error;
+    if (!m_activeStorage->importFile(m_masterKey, canonicalSource,
+                                     displayName.trimmed(), mimeType,
+                                     category, folderId, &fileId, &error)) {
+        setError(error);
+        return false;
+    }
+
+    // Do not tell the UI that an import is complete until every encrypted
+    // payload authenticates and the decrypted byte counts match the index.
+    qint64 verifiedFiles = 0;
+    qint64 verifiedBytes = 0;
+    if (!m_activeStorage->verifyIntegrity(m_masterKey,
+                                          &verifiedFiles, &verifiedBytes, &error)) {
+        QString rollbackError;
+        if (!m_activeStorage->removeFile(m_masterKey, fileId, &rollbackError)) {
+            setError(QStringLiteral("Import verification failed (%1). The encrypted copy remains stored as an unverified item (%2).")
+                         .arg(error, fileId));
+        } else {
+            setError(QStringLiteral("Import verification failed; the incomplete import was removed. %1")
+                         .arg(error));
+        }
+        return false;
+    }
+
+    if (!refreshFiles()) {
+        // The import itself is verified. Keep it stored if only the UI refresh
+        // failed; a later refresh can recover the visible list.
+        return true;
+    }
+    return true;
+}
 
 /**
  * Begin deletion only from the locked vault picker. The confirmation code is
@@ -644,6 +755,10 @@ void VaultManager::lockVault()
     m_activeStorage.reset();
     m_activeVaultId.clear();
     m_activeVaultName.clear();
+    if (!m_files.isEmpty()) {
+        m_files.clear();
+        emit filesChanged();
+    }
     clearRecoveryKey();
 
     if (wasUnlocked) {
