@@ -75,6 +75,10 @@ private:
     bool saveIndex(const SecureKey &masterKey,
                    const QList<VaultFileEntry> &entries,
                    QString *error) const;
+    bool validateIndexedFiles(const QList<VaultFileEntry> &entries,
+                              QString *error) const;
+    bool recoverOrphanedFiles(const QList<VaultFileEntry> &entries,
+                              QString *error) const;
     QString indexPath() const;
     QString dataPath(const QString &fileId) const;
     static bool validFileId(const QString &fileId);
