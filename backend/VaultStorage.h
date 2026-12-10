@@ -44,6 +44,10 @@ public:
     explicit VaultStorage(const QString &vaultDirectory);
 
     bool createNew(const SecureKey &masterKey, QString *error = nullptr);
+    bool createNew(const SecureKey &masterKey, const QString &vaultName,
+                   QString *error = nullptr);
+    bool readVaultName(const SecureKey &masterKey, QString *vaultName,
+                       QString *error = nullptr) const;
     bool openExisting(const SecureKey &masterKey, QString *error = nullptr);
 
     bool importFile(const SecureKey &masterKey,
@@ -94,6 +98,8 @@ private:
     static bool validFileId(const QString &fileId);
 
     QString m_vaultDirectory;
+    // Loaded from and saved only inside the authenticated encrypted index.
+    mutable QString m_vaultName;
 };
 
 } // namespace Stronghold
