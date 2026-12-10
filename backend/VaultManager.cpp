@@ -1106,7 +1106,23 @@ void VaultManager::lockVault()
     m_activeStorage.reset();
     wipeQString(&m_activeVaultId);
     wipeQString(&m_activeVaultName);
-    if (!m_folders.isEmpty()) { m_folders.clear(); emit foldersChanged(); }
+    if (!m_folders.isEmpty()) {
+        for (QVariant &value : m_folders) {
+            QVariantMap item = value.toMap();
+            const QStringList sensitiveFields = {
+                QStringLiteral("id"), QStringLiteral("name"),
+                QStringLiteral("parentId"), QStringLiteral("createdUtc")
+            };
+            for (const QString &field : sensitiveFields) {
+                QString fieldValue = item.value(field).toString();
+                wipeQString(&fieldValue);
+                item.insert(field, fieldValue);
+            }
+            value = item;
+        }
+        m_folders.clear();
+        emit foldersChanged();
+    }
     if (!m_files.isEmpty()) {
         // Clear the QML-facing metadata values before releasing this list.
         // Copies already handed to QML cannot be reliably revoked here.
