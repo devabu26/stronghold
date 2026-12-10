@@ -27,6 +27,10 @@ MainView {
     property var activeTransfer: null
     property string importCategory: "Documents"
     property string importMessage: ""
+    property string currentFolderId: ""
+    property string currentFolderName: ""
+    property var folderHistory: []
+    property string importFolderId: ""
     property string pendingDeleteFileId: ""
     property string pendingDeleteFileName: ""
     property var fileDeletionDialogObject: null
@@ -54,14 +58,53 @@ MainView {
         var matching = []
         var allFiles = VaultManager.files
         for (var i = 0; i < allFiles.length; ++i) {
-            if (allFiles[i].category === category)
+            if (allFiles[i].category === category && allFiles[i].folderId === root.currentFolderId)
                 matching.push(allFiles[i])
         }
         return matching
     }
 
+    function foldersForCurrentLocation() {
+        var matching = []
+        var allFolders = VaultManager.folders
+        for (var i = 0; i < allFolders.length; ++i) {
+            if (allFolders[i].parentId === root.currentFolderId)
+                matching.push(allFolders[i])
+        }
+        return matching
+    }
+
+    function openFolder(folderId, folderName) {
+        var next = root.folderHistory.slice(0)
+        next.push({ id: root.currentFolderId, name: root.currentFolderName })
+        root.folderHistory = next
+        root.currentFolderId = folderId
+        root.currentFolderName = folderName
+    }
+
+    function goUpFolder() {
+        if (root.folderHistory.length === 0) {
+            root.currentFolderId = ""
+            root.currentFolderName = ""
+            return
+        }
+        var next = root.folderHistory.slice(0)
+        var previous = next.pop()
+        root.folderHistory = next
+        root.currentFolderId = previous.id
+        root.currentFolderName = previous.name
+    }
+
+    function createFolder(name, parentId) {
+        if (VaultManager.createFolder(name, parentId))
+            root.importMessage = i18n.tr("Folder created.")
+        else
+            root.importMessage = VaultManager.lastError
+    }
+
     /** Open the appropriate Ubuntu Touch Content Hub source for this page. */
     function requestImport() {
+        importFolderId = currentFolderId
         VaultManager.setExternalTransferActive(true)
         if (screen === "photos") {
             importCategory = "Photos"
@@ -116,17 +159,24 @@ MainView {
                 if (root.screen === "create") return i18n.tr("Create vault")
                 if (root.screen === "recovery") return i18n.tr("Save recovery key")
                 if (root.screen === "unlock") return i18n.tr("Unlock vault")
-                if (root.screen === "photos") return i18n.tr("Photos")
-                if (root.screen === "videos") return i18n.tr("Videos")
-                if (root.screen === "files") return i18n.tr("Files")
+                if (root.screen === "photos") return i18n.tr("Photos") + (root.currentFolderName.length ? " / " + root.currentFolderName : "")
+                if (root.screen === "videos") return i18n.tr("Videos") + (root.currentFolderName.length ? " / " + root.currentFolderName : "")
+                if (root.screen === "files") return i18n.tr("Files") + (root.currentFolderName.length ? " / " + root.currentFolderName : "")
                 return i18n.tr("Stronghold")
             }
             leadingActionBar.actions: [
                 Action {
                     iconName: "back"
                     text: i18n.tr("Back")
-                    visible: root.screen === "create" || root.screen === "unlock"
-                    onTriggered: root.showVaults()
+                    visible: root.screen === "create" || root.screen === "unlock" ||
+                             ((root.screen === "photos" || root.screen === "videos" || root.screen === "files") && root.currentFolderId.length > 0)
+                    onTriggered: {
+                        if (root.currentFolderId.length > 0 &&
+                            (root.screen === "photos" || root.screen === "videos" || root.screen === "files"))
+                            root.goUpFolder()
+                        else
+                            root.showVaults()
+                    }
                 }
             ]
             trailingActionBar.actions: [
@@ -449,6 +499,11 @@ MainView {
                 Pages.Photos {
                     Layout.fillWidth: true
                     visible: root.screen === "photos"
+                    folders: root.foldersForCurrentLocation()
+                    currentFolderId: root.currentFolderId
+                    currentFolderName: root.currentFolderName
+                    onFolderOpened: root.openFolder(folderId, folderName)
+                    onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
                     files: root.filesForPage("photos")
                     importMessage: root.importMessage
                     onDeleteRequested: root.requestFileDeletion(fileId, fileName)
@@ -456,6 +511,11 @@ MainView {
                 Pages.Videos {
                     Layout.fillWidth: true
                     visible: root.screen === "videos"
+                    folders: root.foldersForCurrentLocation()
+                    currentFolderId: root.currentFolderId
+                    currentFolderName: root.currentFolderName
+                    onFolderOpened: root.openFolder(folderId, folderName)
+                    onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
                     files: root.filesForPage("videos")
                     importMessage: root.importMessage
                     onDeleteRequested: root.requestFileDeletion(fileId, fileName)
@@ -463,6 +523,11 @@ MainView {
                 Pages.Files {
                     Layout.fillWidth: true
                     visible: root.screen === "files"
+                    folders: root.foldersForCurrentLocation()
+                    currentFolderId: root.currentFolderId
+                    currentFolderName: root.currentFolderName
+                    onFolderOpened: root.openFolder(folderId, folderName)
+                    onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
                     files: root.filesForPage("files")
                     importMessage: root.importMessage
                     onDeleteRequested: root.requestFileDeletion(fileId, fileName)
@@ -541,6 +606,10 @@ MainView {
                 root.selectedVaultId = ""
                 root.useRecoveryKey = false
                 root.importMessage = ""
+                root.currentFolderId = ""
+                root.currentFolderName = ""
+                root.folderHistory = []
+                root.importFolderId = ""
                 root.pendingDeleteFileId = ""
                 root.pendingDeleteFileName = ""
                 root.activeTransfer = null
@@ -590,11 +659,13 @@ MainView {
                     var itemMime = item.mimeType ? item.mimeType : "application/octet-stream"
                     if (VaultManager.importFile(item.url.toString(),
                                                 itemName, itemMime,
-                                                root.importCategory)) {
+                                                root.importCategory,
+                                                root.importFolderId)) {
                         imported++
                     }
                 }
                 VaultManager.setExternalTransferActive(false)
+                root.importFolderId = ""
                 root.importMessage = imported > 0
                     ? i18n.tr("Successfully imported") + " " + imported
                       + " " + i18n.tr("file(s). Originals were left unchanged.")
@@ -602,6 +673,7 @@ MainView {
                 root.activeTransfer = null
             } else if (root.activeTransfer.state === ContentTransfer.Aborted) {
                 VaultManager.setExternalTransferActive(false)
+                root.importFolderId = ""
                 root.importMessage = i18n.tr("Import cancelled.")
                 root.activeTransfer = null
             }
