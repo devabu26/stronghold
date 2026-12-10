@@ -528,6 +528,26 @@ MainView {
     }
 
 
+    // C++ locks the vault as soon as the application becomes inactive.
+    // Reflect that state immediately in the UI and discard transient inputs.
+    Connections {
+        target: VaultManager
+        onUnlockedChanged: {
+            if (!VaultManager.unlocked) {
+                root.screen = "vaults"
+                root.selectedVaultId = ""
+                root.useRecoveryKey = false
+                root.importMessage = ""
+                root.pendingDeleteFileId = ""
+                root.pendingDeleteFileName = ""
+                root.activeTransfer = null
+                passwordField.text = ""
+                recoveryField.text = ""
+                VaultManager.refreshVaults()
+            }
+        }
+    }
+
     // Content Hub is the supported way to receive files from other
     // confined Ubuntu Touch applications. Each peer requests one item;
     // Stronghold copies it into encrypted storage and never deletes the source.
