@@ -26,6 +26,9 @@ MainView {
     property var activeTransfer: null
     property string importCategory: "Documents"
     property string importMessage: ""
+    property string pendingDeleteFileId: ""
+    property string pendingDeleteFileName: ""
+    property var fileDeletionDialogObject: null
 
     function showVaults() {
         screen = "vaults"
@@ -41,6 +44,12 @@ MainView {
             pendingDeleteVaultId = vaultId
             deletionDialogObject = PopupUtils.open(deletionDialogComponent)
         }
+    }
+
+    function requestFileDeletion(fileId, fileName) {
+        root.pendingDeleteFileId = fileId
+        root.pendingDeleteFileName = fileName
+        root.fileDeletionDialogObject = PopupUtils.open(fileDeletionDialogComponent)
     }
 
     function unlockSelectedVault() {
@@ -453,6 +462,13 @@ MainView {
                                     fontSize: "small"
                                     elide: Text.ElideRight
                                 }
+                                Button {
+                                    width: parent.width
+                                    text: i18n.tr("Delete file")
+                                    color: theme.palette.normal.negative
+                                    onClicked: root.requestFileDeletion(
+                                                   modelData.id, modelData.name)
+                                }
                             }
                         }
                     }
@@ -573,6 +589,59 @@ MainView {
             } else if (root.activeTransfer.state === ContentTransfer.Aborted) {
                 root.importMessage = i18n.tr("Import cancelled.")
                 root.activeTransfer = null
+            }
+        }
+    }
+
+    // File deletion is deliberately separate from vault deletion and
+    // always requires an explicit confirmation.
+    Component {
+        id: fileDeletionDialogComponent
+
+        Dialog {
+            id: fileDeletionDialog
+            title: i18n.tr("Delete file?")
+            text: i18n.tr("Are you sure you want to permanently delete this file from the current vault? This cannot be undone. Any original file outside Stronghold will remain untouched.")
+
+            Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: root.pendingDeleteFileName
+                font.bold: true
+            }
+            Button {
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingDeleteFileId = ""
+                    root.pendingDeleteFileName = ""
+                    root.fileDeletionDialogObject = null
+                    PopupUtils.close(fileDeletionDialog)
+                }
+            }
+            Button {
+                text: i18n.tr("Delete permanently")
+                color: theme.palette.normal.negative
+                onClicked: {
+                    if (VaultManager.removeImportedFile(root.pendingDeleteFileId)) {
+                        root.importMessage = i18n.tr("File deleted from this vault.")
+                        root.pendingDeleteFileId = ""
+                        root.pendingDeleteFileName = ""
+                        root.fileDeletionDialogObject = null
+                        PopupUtils.close(fileDeletionDialog)
+                    }
+                }
+            }
+            Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                visible: VaultManager.lastError.length > 0
+                text: VaultManager.lastError
+                color: theme.palette.normal.negative
+            }
+            Component.onDestruction: {
+                root.pendingDeleteFileId = ""
+                root.pendingDeleteFileName = ""
+                root.fileDeletionDialogObject = null
             }
         }
     }
