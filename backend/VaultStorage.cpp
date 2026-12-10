@@ -520,11 +520,13 @@ bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
     for (const VaultFileEntry &entry : entries)
         referencedIds.insert(entry.id);
     const QStringList payloadNames = QDir(m_vaultDirectory).entryList(
-        QStringList() << QStringLiteral("*.shs"), QDir::Files | QDir::NoSymLinks);
+        QStringList() << QStringLiteral("*.shs"), QDir::Files);
     for (const QString &payloadName : payloadNames) {
+        const QFileInfo payloadInfo(QDir(m_vaultDirectory).filePath(payloadName));
         const QString id = payloadName.left(payloadName.size() - 4);
-        if (!validFileId(id) || !referencedIds.contains(id)) {
-            setError(error, QStringLiteral("The vault contains an unindexed encrypted payload."));
+        if (payloadInfo.isSymLink() || !payloadInfo.isFile() ||
+            !validFileId(id) || !referencedIds.contains(id)) {
+            setError(error, QStringLiteral("The vault contains an unexpected encrypted payload."));
             return false;
         }
     }
