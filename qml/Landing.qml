@@ -507,16 +507,12 @@ MainView {
                     Layout.fillWidth: true
                     visible: root.screen === "photos"
                     folders: root.foldersForCurrentLocation()
+                    allFolders: VaultManager.folders
                     currentFolderId: root.currentFolderId
-                    allFolders: VaultManager.folders
-                    onMoveRequested: root.requestFileMove(fileId)
-                    allFolders: VaultManager.folders
-                    onMoveRequested: root.requestFileMove(fileId)
-                    allFolders: VaultManager.folders
-                    onMoveRequested: root.requestFileMove(fileId)
                     currentFolderName: root.currentFolderName
                     onFolderOpened: root.openFolder(folderId, folderName)
                     onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
+                    onMoveRequested: root.requestFileMove(fileId)
                     files: root.filesForPage("photos")
                     importMessage: root.importMessage
                     onDeleteRequested: root.requestFileDeletion(fileId, fileName)
@@ -525,10 +521,12 @@ MainView {
                     Layout.fillWidth: true
                     visible: root.screen === "videos"
                     folders: root.foldersForCurrentLocation()
+                    allFolders: VaultManager.folders
                     currentFolderId: root.currentFolderId
                     currentFolderName: root.currentFolderName
                     onFolderOpened: root.openFolder(folderId, folderName)
                     onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
+                    onMoveRequested: root.requestFileMove(fileId)
                     files: root.filesForPage("videos")
                     importMessage: root.importMessage
                     onDeleteRequested: root.requestFileDeletion(fileId, fileName)
@@ -537,10 +535,12 @@ MainView {
                     Layout.fillWidth: true
                     visible: root.screen === "files"
                     folders: root.foldersForCurrentLocation()
+                    allFolders: VaultManager.folders
                     currentFolderId: root.currentFolderId
                     currentFolderName: root.currentFolderName
                     onFolderOpened: root.openFolder(folderId, folderName)
                     onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
+                    onMoveRequested: root.requestFileMove(fileId)
                     files: root.filesForPage("files")
                     importMessage: root.importMessage
                     onDeleteRequested: root.requestFileDeletion(fileId, fileName)
