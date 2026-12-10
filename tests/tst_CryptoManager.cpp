@@ -449,6 +449,49 @@ void CryptoManagerTests::streamRejectsTampering()
                                            &output, &error));
 }
 
+void CryptoManagerTests::streamFailureClearsOutput()
+{
+    QJsonObject envelope;
+    QString recoveryKey, error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("stream-cleanup-test"),
+                                         &envelope, &recoveryKey, &error), qPrintable(error));
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("stream-cleanup-test"),
+                                                envelope, &key, &error), qPrintable(error));
+
+    // Three chunks ensure the first chunk is written before the second fails.
+    const QByteArray original(150000, 'S');
+    QBuffer source;
+    source.setData(original);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    QBuffer encrypted;
+    QVERIFY(encrypted.open(QIODevice::ReadWrite));
+    QVERIFY2(CryptoManager::encryptStream(key, QByteArray("STRHFILE", 8),
+                                           QByteArray("cleanup-file"), &source,
+                                           &encrypted, &error), qPrintable(error));
+
+    QByteArray damaged = encrypted.data();
+    const int firstChunkCipherLength = 65536 +
+        crypto_secretstream_xchacha20poly1305_ABYTES;
+    const int secondChunkLengthOffset = 4 +
+        crypto_secretstream_xchacha20poly1305_HEADERBYTES + 4 +
+        firstChunkCipherLength;
+    const int secondChunkCipherOffset = secondChunkLengthOffset + 4;
+    QVERIFY(damaged.size() > secondChunkCipherOffset);
+    damaged[secondChunkCipherOffset] = static_cast<char>(
+        static_cast<unsigned char>(damaged.at(secondChunkCipherOffset)) ^ 0x40u);
+
+    QBuffer damagedInput;
+    damagedInput.setData(damaged);
+    QVERIFY(damagedInput.open(QIODevice::ReadOnly));
+    QBuffer output;
+    QVERIFY(output.open(QIODevice::ReadWrite));
+    QVERIFY(!CryptoManager::decryptStream(key, QByteArray("STRHFILE", 8),
+                                           QByteArray("cleanup-file"), &damagedInput,
+                                           &output, &error));
+    QVERIFY2(output.data().isEmpty(), "Partial plaintext remained after stream failure.");
+}
+
 void CryptoManagerTests::versionedKdfParametersAndLegacyUnlock()
 {
     QJsonObject envelope;
