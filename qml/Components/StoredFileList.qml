@@ -16,6 +16,7 @@ ColumnLayout {
     property string importMessage: ""
     property var files: []
     property var folders: []
+    property var allFolders: []
     property string currentFolderId: ""
     property string currentFolderName: ""
     property string mediaType: "files"
@@ -24,6 +25,7 @@ ColumnLayout {
     signal deleteRequested(string fileId, string fileName)
     signal folderOpened(string folderId, string folderName)
     signal createFolderRequested(string folderName, string parentFolderId)
+    signal moveRequested(string fileId)
 
     spacing: units.gu(2)
 
@@ -207,6 +209,11 @@ ColumnLayout {
                     opacity: 0.7
                     fontSize: "small"
                     elide: Text.ElideRight
+                }
+                Button {
+                    width: parent.width
+                    text: i18n.tr("Move to folder")
+                    onClicked: root.moveRequested(modelData.id)
                 }
                 Button {
                     width: parent.width
