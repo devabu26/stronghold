@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -502,10 +503,31 @@ bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
         return false;
     }
 
+    const QFileInfo indexInfo(indexPath());
+    if (!indexInfo.isFile() || indexInfo.isSymLink()) {
+        setError(error, QStringLiteral("The vault index is missing or invalid."));
+        return false;
+    }
+
     QList<VaultFileEntry> entries;
     if (!loadIndex(masterKey, &entries, error) ||
         !validateIndexedFiles(entries, error))
         return false;
+
+    // A complete check also rejects unexpected payload files, rather than
+    // silently overlooking data that is not represented by the authenticated index.
+    QSet<QString> referencedIds;
+    for (const VaultFileEntry &entry : entries)
+        referencedIds.insert(entry.id);
+    const QStringList payloadNames = QDir(m_vaultDirectory).entryList(
+        QStringList() << QStringLiteral("*.shs"), QDir::Files | QDir::NoSymLinks);
+    for (const QString &payloadName : payloadNames) {
+        const QString id = payloadName.left(payloadName.size() - 4);
+        if (!validFileId(id) || !referencedIds.contains(id)) {
+            setError(error, QStringLiteral("The vault contains an unindexed encrypted payload."));
+            return false;
+        }
+    }
 
     qint64 totalBytes = 0;
     qint64 totalFiles = 0;
