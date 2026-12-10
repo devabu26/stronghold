@@ -29,6 +29,7 @@ class VaultManager final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool unlocked READ isUnlocked NOTIFY unlockedChanged)
+    Q_PROPERTY(bool externalTransferActive READ externalTransferActive)
     Q_PROPERTY(QString activeVaultId READ activeVaultId NOTIFY activeVaultChanged)
     Q_PROPERTY(QString activeVaultName READ activeVaultName NOTIFY activeVaultChanged)
     Q_PROPERTY(QStringList availableVaultIds READ availableVaultIds NOTIFY vaultListChanged)
@@ -44,6 +45,7 @@ public:
     ~VaultManager() override;
 
     bool isUnlocked() const;
+    bool externalTransferActive() const;
     QString activeVaultId() const;
     QString activeVaultName() const;
     QStringList availableVaultIds() const;
@@ -96,6 +98,7 @@ public:
 
     /** Wipe the in-memory master key and close the active vault. */
     Q_INVOKABLE void lockVault();
+    Q_INVOKABLE void setExternalTransferActive(bool active);
 
 signals:
     void unlockedChanged();
@@ -124,6 +127,7 @@ private:
     int m_deletionPinAttempts = 0;
     QVariantList m_files;
     QString m_lastError;
+    bool m_externalTransferActive = false;
     SecureKey m_masterKey;
     std::unique_ptr<VaultStorage> m_activeStorage;
 };
