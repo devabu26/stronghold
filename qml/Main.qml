@@ -1,72 +1,381 @@
 /*
- * Copyright (C) 2026  madabu
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; version 3.
- *
- * stronghold is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * Stronghold initial vault interface.
+ * Copyright (C) 2026 madabu
+ * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import QtQuick 2.7
 import Lomiri.Components 1.3
-//import QtQuick.Controls 2.2
 import QtQuick.Layouts 1.3
-import Qt.labs.settings 1.0
-
-import Example 1.0
 
 MainView {
     id: root
-    objectName: 'mainView'
-    applicationName: 'stronghold.madabu'
+    objectName: "mainView"
+    applicationName: "stronghold.madabu"
 
     width: units.gu(45)
     height: units.gu(75)
 
+    // The C++ VaultManager owns all keys and storage operations. This file
+    // controls presentation only and never receives the vault master key.
+    property string screen: "vaults"
+    property string selectedVaultId: ""
+    property bool useRecoveryKey: false
+
+    function showVaults() {
+        screen = "vaults"
+        selectedVaultId = ""
+        useRecoveryKey = false
+        passwordField.text = ""
+        recoveryField.text = ""
+        VaultManager.refreshVaults()
+    }
+
+    function unlockSelectedVault() {
+        var opened = false
+        if (useRecoveryKey) {
+            opened = VaultManager.unlockVaultWithRecoveryKey(
+                        selectedVaultId, recoveryField.text.trim())
+        } else {
+            opened = VaultManager.unlockVaultWithPassword(
+                        selectedVaultId, passwordField.text)
+        }
+
+        if (opened) {
+            passwordField.text = ""
+            recoveryField.text = ""
+            screen = "home"
+        }
+    }
+
     Page {
+        id: page
         anchors.fill: parent
 
         header: PageHeader {
-            id: header
-            title: i18n.tr('Stronghold')
+            id: pageHeader
+            title: {
+                if (root.screen === "create")
+                    return i18n.tr("Create vault")
+                if (root.screen === "recovery")
+                    return i18n.tr("Save recovery key")
+                if (root.screen === "unlock")
+                    return i18n.tr("Unlock vault")
+                if (root.screen === "home")
+                    return VaultManager.activeVaultName
+                return i18n.tr("Stronghold")
+            }
+            leadingActionBar.actions: [
+                Action {
+                    iconName: "back"
+                    text: i18n.tr("Back")
+                    visible: root.screen === "create" ||
+                             root.screen === "unlock"
+                    onTriggered: root.showVaults()
+                }
+            ]
+            trailingActionBar.actions: [
+                Action {
+                    iconName: "lock"
+                    text: i18n.tr("Lock")
+                    visible: root.screen === "home"
+                    onTriggered: {
+                        VaultManager.lockVault()
+                        root.showVaults()
+                    }
+                }
+            ]
         }
 
-        ColumnLayout {
-            spacing: units.gu(2)
+        Flickable {
+            id: content
             anchors {
-                margins: units.gu(2)
-                top: header.bottom
+                top: pageHeader.bottom
                 left: parent.left
                 right: parent.right
                 bottom: parent.bottom
             }
+            contentWidth: width
+            contentHeight: contentColumn.implicitHeight + units.gu(4)
+            clip: true
 
-            Item {
-                Layout.fillHeight: true
-            }
+            ColumnLayout {
+                id: contentColumn
+                width: content.width - units.gu(4)
+                x: units.gu(2)
+                y: units.gu(2)
+                spacing: units.gu(2)
 
-            Label {
-                id: label
-                Layout.alignment: Qt.AlignHCenter
-                text: i18n.tr('Press the button below and check the logs!')
-            }
+                // Locked vault picker. IDs are deliberately opaque: vault
+                // display names are encrypted and only appear after unlock.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.screen === "vaults"
+                    spacing: units.gu(2)
 
-            Button {
-                Layout.alignment: Qt.AlignHCenter
-                text: i18n.tr('Press here!')
-                onClicked: Example.speak()
-            }
+                    Label {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Your vaults")
+                        fontSize: "x-large"
+                    }
 
-            Item {
-                Layout.fillHeight: true
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: i18n.tr("Choose a vault to unlock, or create a new one. Vault names remain private while locked.")
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: VaultManager.availableVaultIds.length === 0
+                        wrapMode: Text.WordWrap
+                        text: i18n.tr("No vaults found yet. Create your first vault to get started.")
+                        opacity: 0.7
+                    }
+
+                    Repeater {
+                        model: VaultManager.availableVaultIds
+
+                        delegate: Button {
+                            Layout.fillWidth: true
+                            text: i18n.tr("Vault") + " · " + modelData.substring(24)
+                            onClicked: {
+                                root.selectedVaultId = modelData
+                                root.useRecoveryKey = false
+                                passwordField.text = ""
+                                recoveryField.text = ""
+                                root.screen = "unlock"
+                            }
+                        }
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Create a vault")
+                        color: theme.palette.highlight
+                        onClicked: {
+                            vaultNameField.text = ""
+                            createPasswordField.text = ""
+                            confirmPasswordField.text = ""
+                            root.screen = "create"
+                        }
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Refresh")
+                        onClicked: VaultManager.refreshVaults()
+                    }
+                }
+
+                // New vault details. The backend validates all values again.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.screen === "create"
+                    spacing: units.gu(2)
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: i18n.tr("Choose a name and a strong password. Your password cannot be recovered by Stronghold.")
+                    }
+
+                    TextField {
+                        id: vaultNameField
+                        Layout.fillWidth: true
+                        placeholderText: i18n.tr("Vault name")
+                        inputMethodHints: Qt.ImhNoPredictiveText
+                    }
+
+                    TextField {
+                        id: createPasswordField
+                        Layout.fillWidth: true
+                        placeholderText: i18n.tr("Password")
+                        echoMode: TextInput.Password
+                    }
+
+                    TextField {
+                        id: confirmPasswordField
+                        Layout.fillWidth: true
+                        placeholderText: i18n.tr("Confirm password")
+                        echoMode: TextInput.Password
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Create vault")
+                        color: theme.palette.highlight
+                        enabled: vaultNameField.text.trim().length > 0 &&
+                                 createPasswordField.text.length > 0 &&
+                                 confirmPasswordField.text.length > 0
+                        onClicked: {
+                            if (VaultManager.createVault(
+                                        vaultNameField.text,
+                                        createPasswordField.text,
+                                        confirmPasswordField.text)) {
+                                createPasswordField.text = ""
+                                confirmPasswordField.text = ""
+                                root.screen = VaultManager.recoveryKey.length > 0
+                                              ? "recovery" : "home"
+                            }
+                        }
+                    }
+                }
+
+                // Display the recovery key only immediately after creation.
+                // The user must explicitly acknowledge saving it before the
+                // application clears its C++ copy and enters the vault.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.screen === "recovery"
+                    spacing: units.gu(2)
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: i18n.tr("This is your vault recovery key. It is shown only once. Store it somewhere secure and separate from your device.")
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: recoveryText.implicitHeight + units.gu(3)
+                        color: theme.palette.normal.base
+                        radius: units.gu(1)
+
+                        TextEdit {
+                            id: recoveryText
+                            anchors {
+                                fill: parent
+                                margins: units.gu(1.5)
+                            }
+                            text: VaultManager.recoveryKey
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.WrapAnywhere
+                            color: theme.palette.normal.baseText
+                            font.family: "monospace"
+                            font.pixelSize: units.gu(2)
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: i18n.tr("Anyone with this key can unlock your vault. Do not share it or store it inside the vault it protects.")
+                        color: UbuntuColors.orange
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("I've saved my recovery key")
+                        color: theme.palette.highlight
+                        onClicked: {
+                            VaultManager.clearRecoveryKey()
+                            root.screen = "home"
+                        }
+                    }
+                }
+
+                // Existing vault unlock. Password and recovery credentials
+                // are passed directly to C++ and cleared after success.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.screen === "unlock"
+                    spacing: units.gu(2)
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: root.useRecoveryKey
+                              ? i18n.tr("Enter the recovery key for this vault.")
+                              : i18n.tr("Enter your vault password.")
+                    }
+
+                    TextField {
+                        id: passwordField
+                        Layout.fillWidth: true
+                        visible: !root.useRecoveryKey
+                        placeholderText: i18n.tr("Vault password")
+                        echoMode: TextInput.Password
+                    }
+
+                    TextField {
+                        id: recoveryField
+                        Layout.fillWidth: true
+                        visible: root.useRecoveryKey
+                        placeholderText: i18n.tr("64-character recovery key")
+                        inputMethodHints: Qt.ImhNoPredictiveText
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Unlock")
+                        color: theme.palette.highlight
+                        enabled: root.useRecoveryKey
+                                 ? recoveryField.text.trim().length > 0
+                                 : passwordField.text.length > 0
+                        onClicked: root.unlockSelectedVault()
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: root.useRecoveryKey
+                              ? i18n.tr("Use password instead")
+                              : i18n.tr("Use recovery key instead")
+                        onClicked: {
+                            root.useRecoveryKey = !root.useRecoveryKey
+                            passwordField.text = ""
+                            recoveryField.text = ""
+                        }
+                    }
+                }
+
+                // Initial unlocked landing page. Media navigation and import
+                // workflows will be added after the vault UI foundation.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.screen === "home"
+                    spacing: units.gu(2)
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Your vault is unlocked")
+                        fontSize: "x-large"
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: i18n.tr("Welcome to") + " " + VaultManager.activeVaultName
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        opacity: 0.7
+                        text: i18n.tr("Your private space is ready. Photos, videos, folders and secure imports will appear here as those features are implemented.")
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Lock vault")
+                        onClicked: {
+                            VaultManager.lockVault()
+                            root.showVaults()
+                        }
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: VaultManager.lastError.length > 0
+                    wrapMode: Text.WordWrap
+                    text: VaultManager.lastError
+                    color: UbuntuColors.red
+                }
             }
         }
     }
+
+    Component.onCompleted: VaultManager.refreshVaults()
 }
