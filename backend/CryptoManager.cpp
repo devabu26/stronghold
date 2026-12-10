@@ -428,8 +428,10 @@ bool CryptoManager::createVault(QString password, QJsonObject *envelope,
         result.insert(QStringLiteral("recovery_wrapped_key"), QString::fromLatin1(recoveryCipher));
         result.insert(QStringLiteral("kdf"), QStringLiteral("argon2id13-interactive"));
         *envelope = result;
-        *recoveryKeyHex = QString::fromLatin1(
-            QByteArray(reinterpret_cast<const char *>(recoveryKey), sizeof recoveryKey).toHex());
+        QByteArray recoveryHex = QByteArray(
+            reinterpret_cast<const char *>(recoveryKey), sizeof recoveryKey).toHex();
+        *recoveryKeyHex = QString::fromLatin1(recoveryHex);
+        sodium_memzero(recoveryHex.data(), static_cast<size_t>(recoveryHex.size()));
         // Transfer the freshly generated master key directly into its
         // non-copyable owner; do not derive it again or expose raw bytes.
         if (masterKeyOut) {
