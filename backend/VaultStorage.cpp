@@ -364,6 +364,13 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
         parsed.append(entry);
     }
 
+    // Version-1 indexes had a folder_id field but no authenticated folder
+    // table. Treat any legacy values as root-level placement during migration.
+    if (indexVersion == 1) {
+        for (VaultFileEntry &entry : parsed)
+            entry.folderId.clear();
+    }
+
     QList<VaultFolderEntry> parsedFolders;
     QSet<QString> seenFolderIds;
     const QJsonArray folderArray = indexVersion == 2
