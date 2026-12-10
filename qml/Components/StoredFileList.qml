@@ -15,10 +15,15 @@ ColumnLayout {
     property string emptyText: ""
     property string importMessage: ""
     property var files: []
+    property var folders: []
+    property string currentFolderId: ""
+    property string currentFolderName: ""
     property string mediaType: "files"
     property var videoPreviews: ({})
 
     signal deleteRequested(string fileId, string fileName)
+    signal folderOpened(string folderId, string folderName)
+    signal createFolderRequested(string folderName, string parentFolderId)
 
     spacing: units.gu(2)
 
@@ -26,6 +31,48 @@ ColumnLayout {
         Layout.fillWidth: true
         text: root.title
         fontSize: "x-large"
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        TextField {
+            id: newFolderName
+            Layout.fillWidth: true
+            placeholderText: i18n.tr("New folder name")
+            maximumLength: 255
+        }
+        Button {
+            text: i18n.tr("Create")
+            enabled: newFolderName.text.trim().length > 0
+            onClicked: {
+                root.createFolderRequested(newFolderName.text.trim(), root.currentFolderId)
+                newFolderName.text = ""
+            }
+        }
+    }
+
+    Label {
+        Layout.fillWidth: true
+        visible: root.currentFolderName.length > 0
+        text: i18n.tr("Inside") + ": " + root.currentFolderName
+        opacity: 0.7
+    }
+
+    GridView {
+        id: folderGrid
+        Layout.fillWidth: true
+        Layout.preferredHeight: count === 0 ? 0 : contentHeight
+        interactive: false
+        clip: false
+        cellWidth: Math.max(1, width / 2)
+        cellHeight: units.gu(7)
+        model: root.folders
+        delegate: Button {
+            width: folderGrid.cellWidth - units.gu(1)
+            height: units.gu(6)
+            text: "▰  " + modelData.name
+            onClicked: root.folderOpened(modelData.id, modelData.name)
+        }
     }
 
     Label {
