@@ -104,6 +104,26 @@ MainView {
             root.importMessage = VaultManager.lastError
     }
 
+    function folderPath(folderId) {
+        var names = []
+        var currentId = folderId
+        var allFolders = VaultManager.folders
+        while (currentId.length > 0) {
+            var found = false
+            for (var i = 0; i < allFolders.length; ++i) {
+                if (allFolders[i].id === currentId) {
+                    names.unshift(allFolders[i].name)
+                    currentId = allFolders[i].parentId
+                    found = true
+                    break
+                }
+            }
+            if (!found)
+                break
+        }
+        return names.join(" / ")
+    }
+
     /** Open the appropriate Ubuntu Touch Content Hub source for this page. */
     function requestImport() {
         importFolderId = currentFolderId
@@ -715,11 +735,14 @@ MainView {
                     }
                 }
             }
-            Repeater {
+            ListView {
+                width: parent.width
+                height: Math.min(contentHeight, units.gu(40))
+                clip: true
                 model: VaultManager.folders
                 delegate: Button {
-                    width: parent.width
-                    text: modelData.name
+                    width: ListView.view.width
+                    text: root.folderPath(modelData.id)
                     onClicked: {
                         if (VaultManager.moveFileToFolder(root.pendingMoveFileId, modelData.id)) {
                             root.importMessage = i18n.tr("File moved.")
