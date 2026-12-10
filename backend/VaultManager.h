@@ -112,7 +112,8 @@ signals:
     void vaultCreated();
 
 private:
-    bool unlockVault(const QString &vaultId, const QString &credential,
+    // Takes a private credential copy so it can be wiped on every exit path.
+    bool unlockVault(const QString &vaultId, QString credential,
                      bool useRecoveryKey);
     void setError(const QString &message);
     void clearError();
