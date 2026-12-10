@@ -8,6 +8,12 @@
 #include "CryptoManager.h"
 
 #include <QObject>
+#include <QBuffer>
+#include <QMediaPlayer>
+#include <QVideoProbe>
+#include <QTimer>
+#include <QQueue>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -77,6 +83,9 @@ public:
     /** Return a small, transient JPEG data URL for a stored photo; never writes plaintext to disk. */
     Q_INVOKABLE QString previewImage(const QString &fileId);
 
+    /** Queue an authenticated, in-memory video poster-frame extraction. */
+    Q_INVOKABLE void requestVideoPreview(const QString &fileId);
+
     /** Import a local source file into encrypted storage; the original is never deleted. */
     Q_INVOKABLE bool importFile(const QString &sourcePath,
                                 const QString &displayName,
@@ -113,6 +122,7 @@ signals:
     void filesChanged();
     void lastErrorChanged();
     void vaultCreated();
+    void videoPreviewReady(const QString &fileId, const QString &dataUrl);
 
 private:
     // Takes a private credential copy so it can be wiped on every exit path.
@@ -120,6 +130,9 @@ private:
                      bool useRecoveryKey);
     void setError(const QString &message);
     void clearError();
+    void startNextVideoPreview();
+    void finishVideoPreview(const QString &dataUrl = QString());
+    void cancelVideoPreviews();
 
     QString m_dataDirectory;
     QStringList m_availableVaultIds;
@@ -135,6 +148,14 @@ private:
     bool m_externalTransferActive = false;
     SecureKey m_masterKey;
     std::unique_ptr<VaultStorage> m_activeStorage;
+    QMediaPlayer *m_videoPlayer = nullptr;
+    QVideoProbe *m_videoProbe = nullptr;
+    QBuffer *m_videoBuffer = nullptr;
+    QTimer *m_videoPreviewTimeout = nullptr;
+    QByteArray m_videoPlaintext;
+    QString m_activeVideoPreviewId;
+    QQueue<QString> m_pendingVideoPreviewIds;
+    QSet<QString> m_videoPreviewQueued;
 };
 
 } // namespace Stronghold
