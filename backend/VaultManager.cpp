@@ -149,9 +149,14 @@ bool VaultManager::createVault(const QString &name,
 
     // Derive the on-disk directory name from the random vault ID, not from
     // the user-visible name. The display name remains encrypted in the index.
+    const auto wipeRecovery = [&recovery]() {
+        recovery.fill(QChar(0));
+        recovery.clear();
+    };
     const QByteArray vaultIdBytes = QByteArray::fromBase64(
         envelope.value(QStringLiteral("vault_id")).toString().toLatin1());
     if (vaultIdBytes.size() != 16) {
+        wipeRecovery();
         newMasterKey.clear();
         setError(QStringLiteral("The generated vault identifier is invalid."));
         return false;
@@ -159,6 +164,7 @@ bool VaultManager::createVault(const QString &name,
     const QString vaultId = QString::fromLatin1(vaultIdBytes.toHex());
     const QString finalPath = QDir(vaultsPath).filePath(vaultId);
     if (QFileInfo::exists(finalPath)) {
+        wipeRecovery();
         newMasterKey.clear();
         setError(QStringLiteral("A vault with this identifier already exists. Please try again."));
         return false;
@@ -168,6 +174,7 @@ bool VaultManager::createVault(const QString &name,
         QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString stagingPath = QDir(vaultsPath).filePath(stagingName);
     if (!makePrivateDirectory(stagingPath, &error)) {
+        wipeRecovery();
         newMasterKey.clear();
         setError(error);
         return false;
@@ -179,6 +186,7 @@ bool VaultManager::createVault(const QString &name,
                        envelope, &error)) {
         QDir(stagingPath).removeRecursively();
         QFile::remove(stagingPath + QStringLiteral(".lock"));
+        wipeRecovery();
         newMasterKey.clear();
         setError(error);
         return false;
@@ -189,6 +197,7 @@ bool VaultManager::createVault(const QString &name,
     if (!QDir(vaultsPath).rename(stagingName, vaultId)) {
         QDir(stagingPath).removeRecursively();
         QFile::remove(stagingPath + QStringLiteral(".lock"));
+        wipeRecovery();
         newMasterKey.clear();
         setError(QStringLiteral("Could not finalize the new vault directory."));
         return false;
@@ -199,6 +208,7 @@ bool VaultManager::createVault(const QString &name,
     m_activeVaultId = vaultId;
     m_activeVaultName = cleanName;
     m_recoveryKey = recovery;
+    wipeRecovery();
 
     emit unlockedChanged();
     emit activeVaultChanged();
