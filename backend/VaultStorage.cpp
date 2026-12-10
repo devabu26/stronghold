@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QSet>
 
@@ -25,6 +26,21 @@ const char IndexContext[] = "STRHMETA";
 const char FileContext[] = "STRHFILE";
 const char IndexAssociatedData[] = "Stronghold/v1/encrypted-index";
 const char IndexFileName[] = ".stronghold-index";
+const int LockTimeoutMs = 5000;
+
+bool restrictDirectoryPermissions(const QString &path, QString *error)
+{
+    if (QFileInfo(path).isSymLink()) {
+        setError(error, QStringLiteral("The vault directory must not be a symbolic link."));
+        return false;
+    }
+    const QFile::Permissions permissions = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
+    if (!QFile::setPermissions(path, permissions)) {
+        setError(error, QStringLiteral("Could not restrict vault directory permissions."));
+        return false;
+    }
+    return true;
+}
 
 void setError(QString *error, const QString &message)
 {
@@ -104,17 +120,27 @@ bool VaultStorage::createNew(const SecureKey &masterKey, QString *error)
         return false;
     }
 
-    QDir directory(m_vaultDirectory);
-    if (directory.exists() &&
-        !directory.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()) {
-        setError(error, QStringLiteral("The vault directory is not empty."));
+    if (QFileInfo(m_vaultDirectory).isSymLink()) {
+        setError(error, QStringLiteral("The vault directory must not be a symbolic link."));
         return false;
     }
+    QDir directory(m_vaultDirectory);
     if (!directory.exists() && !QDir().mkpath(m_vaultDirectory)) {
         setError(error, QStringLiteral("Could not create the vault directory."));
         return false;
     }
-
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!restrictDirectoryPermissions(m_vaultDirectory, error))
+        return false;
+    if (!directory.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()) {
+        setError(error, QStringLiteral("The vault directory is not empty."));
+        return false;
+    }
     // Refuse to overwrite any existing index, even if it is damaged.
     if (QFile::exists(indexPath())) {
         setError(error, QStringLiteral("A vault index already exists."));
@@ -135,8 +161,20 @@ bool VaultStorage::openExisting(const SecureKey &masterKey, QString *error)
         return false;
     }
 
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!restrictDirectoryPermissions(m_vaultDirectory, error))
+        return false;
+
     QList<VaultFileEntry> entries;
-    return loadIndex(masterKey, &entries, error);
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
+        return false;
+    return recoverOrphanedFiles(entries, error);
 }
 
 bool VaultStorage::loadIndex(const SecureKey &masterKey,
@@ -223,12 +261,49 @@ bool VaultStorage::saveIndex(const SecureKey &masterKey,
         setError(error, QStringLiteral("Could not create the encrypted vault index."));
         return false;
     }
-    const bool written = file.write(sealed) == sealed.size();
+    const bool permissionsSet = file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    const bool written = permissionsSet && file.write(sealed) == sealed.size();
     sodium_memzero(sealed.data(), static_cast<size_t>(sealed.size()));
     if (!written || !file.commit()) {
         file.cancelWriting();
         setError(error, QStringLiteral("Could not commit the encrypted vault index."));
         return false;
+    }
+    return true;
+}
+
+bool VaultStorage::validateIndexedFiles(const QList<VaultFileEntry> &entries,
+                                         QString *error) const
+{
+    for (const VaultFileEntry &entry : entries) {
+        const QFileInfo info(dataPath(entry.id));
+        if (!info.isFile() || info.isSymLink()) {
+            setError(error, QStringLiteral("An indexed encrypted file is missing or invalid."));
+            return false;
+        }
+    }
+    return true;
+}
+
+bool VaultStorage::recoverOrphanedFiles(const QList<VaultFileEntry> &entries,
+                                        QString *error) const
+{
+    // Imports publish encrypted data before the index. Deletions publish the
+    // index before removing data. A crash in either gap leaves a safe orphan.
+    QSet<QString> referenced;
+    for (const VaultFileEntry &entry : entries)
+        referenced.insert(entry.id);
+
+    const QStringList files = QDir(m_vaultDirectory).entryList(
+        QStringList() << QStringLiteral("*.shs"), QDir::Files | QDir::NoSymLinks);
+    for (const QString &fileName : files) {
+        const QString id = fileName.left(fileName.size() - 4);
+        if (!validFileId(id) || referenced.contains(id))
+            continue; // Preserve files with names outside our strict UUID format.
+        if (!QFile::remove(QDir(m_vaultDirectory).filePath(fileName))) {
+            setError(error, QStringLiteral("Could not remove an orphaned encrypted file."));
+            return false;
+        }
     }
     return true;
 }
@@ -242,13 +317,21 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
                               QString *fileId,
                               QString *error)
 {
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
     if (!masterKey.isValid() || !fileId || displayName.isEmpty()) {
         setError(error, QStringLiteral("Invalid key, output identifier, or filename."));
         return false;
     }
 
     QList<VaultFileEntry> entries;
-    if (!loadIndex(masterKey, &entries, error))
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
         return false;
 
     QFile source(sourcePath);
@@ -261,6 +344,12 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
     QSaveFile encryptedFile(dataPath(id));
     if (!encryptedFile.open(QIODevice::WriteOnly)) {
         setError(error, QStringLiteral("Could not create encrypted file storage."));
+        return false;
+    }
+
+    if (!encryptedFile.setPermissions(QFile::ReadOwner | QFile::WriteOwner)) {
+        encryptedFile.cancelWriting();
+        setError(error, QStringLiteral("Could not restrict encrypted file permissions."));
         return false;
     }
 
@@ -299,6 +388,13 @@ bool VaultStorage::exportFile(const SecureKey &masterKey,
                               const QString &destinationPath,
                               QString *error)
 {
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
     if (!validFileId(fileId) || !masterKey.isValid()) {
         setError(error, QStringLiteral("Invalid vault key or file identifier."));
         return false;
@@ -348,13 +444,28 @@ bool VaultStorage::listFiles(const SecureKey &masterKey,
                              QList<VaultFileEntry> *entries,
                              QString *error) const
 {
-    return loadIndex(masterKey, entries, error);
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!loadIndex(masterKey, entries, error))
+        return false;
+    return validateIndexedFiles(*entries, error);
 }
 
 bool VaultStorage::removeFile(const SecureKey &masterKey,
                               const QString &fileId,
                               QString *error)
 {
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
     if (!validFileId(fileId) || !masterKey.isValid()) {
         setError(error, QStringLiteral("Invalid vault key or file identifier."));
         return false;
