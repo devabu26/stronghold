@@ -11,5 +11,8 @@ import "../Components" as Components
 Components.StoredFileList {
     id: root
     title: i18n.tr("Your files")
+    folders: root.folders
+    currentFolderId: root.currentFolderId
+    currentFolderName: root.currentFolderName
     emptyText: i18n.tr("No files yet. Tap + to choose documents or other files.")
 }
