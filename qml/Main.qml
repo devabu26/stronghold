@@ -46,6 +46,40 @@ MainView {
         }
     }
 
+    /** Return only the files belonging to the currently selected library page. */
+    function filesForPage(page) {
+        var category = page === "photos" ? "Photos"
+                     : page === "videos" ? "Videos" : "Documents"
+        var matching = []
+        var allFiles = VaultManager.files
+        for (var i = 0; i < allFiles.length; ++i) {
+            if (allFiles[i].category === category)
+                matching.push(allFiles[i])
+        }
+        return matching
+    }
+
+    /** Open the appropriate Ubuntu Touch Content Hub source for this page. */
+    function requestImport() {
+        if (screen === "photos") {
+            importCategory = "Photos"
+            activeTransfer = photoSource.request()
+        } else if (screen === "videos") {
+            importCategory = "Videos"
+            activeTransfer = videoSource.request()
+        } else if (screen === "files") {
+            importCategory = "Documents"
+            activeTransfer = documentSource.request()
+        }
+    }
+
+    function openLibraryPage(page) {
+        if (!VaultManager.unlocked)
+            return
+        importMessage = ""
+        screen = page
+    }
+
     function requestFileDeletion(fileId, fileName) {
         root.pendingDeleteFileId = fileId
         root.pendingDeleteFileName = fileName
@@ -65,7 +99,7 @@ MainView {
         if (opened) {
             passwordField.text = ""
             recoveryField.text = ""
-            screen = "home"
+            screen = "photos"
         }
     }
 
@@ -78,7 +112,9 @@ MainView {
                 if (root.screen === "create") return i18n.tr("Create vault")
                 if (root.screen === "recovery") return i18n.tr("Save recovery key")
                 if (root.screen === "unlock") return i18n.tr("Unlock vault")
-                if (root.screen === "home") return VaultManager.activeVaultName
+                if (root.screen === "photos") return i18n.tr("Photos")
+                if (root.screen === "videos") return i18n.tr("Videos")
+                if (root.screen === "files") return i18n.tr("Files")
                 return i18n.tr("Stronghold")
             }
             leadingActionBar.actions: [
@@ -102,9 +138,17 @@ MainView {
                     }
                 },
                 Action {
+                    iconName: "add"
+                    text: root.screen === "photos" ? i18n.tr("Add photo")
+                          : root.screen === "videos" ? i18n.tr("Add video")
+                          : i18n.tr("Add file")
+                    visible: root.screen === "photos" || root.screen === "videos" || root.screen === "files"
+                    onTriggered: root.requestImport()
+                },
+                Action {
                     iconName: "lock"
                     text: i18n.tr("Lock")
-                    visible: root.screen === "home"
+                    visible: root.screen === "photos" || root.screen === "videos" || root.screen === "files"
                     onTriggered: {
                         VaultManager.lockVault()
                         root.showVaults()
@@ -118,7 +162,7 @@ MainView {
                 top: pageHeader.bottom
                 left: parent.left
                 right: parent.right
-                bottom: parent.bottom
+                bottom: root.libraryNavigation.top
             }
             contentWidth: width
             contentHeight: contentColumn.height + units.gu(4)
@@ -302,7 +346,7 @@ MainView {
                                 createPasswordField.text = ""
                                 confirmPasswordField.text = ""
                                 root.screen = VaultManager.recoveryKey.length > 0
-                                              ? "recovery" : "home"
+                                              ? "recovery" : "photos"
                             }
                         }
                     }
@@ -347,7 +391,7 @@ MainView {
                         color: theme.palette.normal.focus
                         onClicked: {
                             VaultManager.clearRecoveryKey()
-                            root.screen = "home"
+                            root.screen = "photos"
                         }
                     }
                 }
@@ -401,38 +445,37 @@ MainView {
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    visible: root.screen === "home"
+                    visible: root.screen === "photos" || root.screen === "videos" ||
+                             root.screen === "files"
                     spacing: units.gu(2)
+
                     Label {
                         Layout.fillWidth: true
-                        text: i18n.tr("Your vault is unlocked")
+                        text: root.screen === "photos" ? i18n.tr("Your photos")
+                              : root.screen === "videos" ? i18n.tr("Your videos")
+                              : i18n.tr("Your files")
                         fontSize: "x-large"
                     }
                     Label {
                         Layout.fillWidth: true
+                        visible: root.importMessage.length > 0
                         wrapMode: Text.WordWrap
-                        text: i18n.tr("Welcome to") + " " + VaultManager.activeVaultName
+                        text: root.importMessage
+                        color: theme.palette.normal.positive
                     }
                     Label {
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        opacity: 0.7
-                        text: i18n.tr("Your private space is ready. Photos, videos, folders and secure imports will appear here as those features are implemented.")
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Stored files") + " (" + VaultManager.files.length + ")"
-                        fontSize: "large"
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        visible: VaultManager.files.length === 0
+                        visible: root.filesForPage(root.screen).length === 0
                         wrapMode: Text.WordWrap
                         opacity: 0.7
-                        text: i18n.tr("No files have been imported into this vault yet.")
+                        text: root.screen === "photos"
+                              ? i18n.tr("No photos yet. Tap + to choose photos from your gallery.")
+                              : root.screen === "videos"
+                                ? i18n.tr("No videos yet. Tap + to choose videos.")
+                                : i18n.tr("No files yet. Tap + to choose documents or other files.")
                     }
                     Repeater {
-                        model: VaultManager.files
+                        model: root.filesForPage(root.screen)
                         delegate: Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: fileDetails.implicitHeight + units.gu(3)
@@ -440,6 +483,7 @@ MainView {
                             color: theme.palette.normal.base
                             border.width: 1
                             border.color: theme.palette.normal.baseText
+
                             Column {
                                 id: fileDetails
                                 anchors.left: parent.left
@@ -447,6 +491,7 @@ MainView {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.margins: units.gu(1.5)
                                 spacing: units.gu(0.4)
+
                                 Label {
                                     width: parent.width
                                     text: modelData.name
@@ -472,67 +517,66 @@ MainView {
                             }
                         }
                     }
-                    Label {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Import files")
-                        fontSize: "large"
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: root.importMessage
-                        visible: root.importMessage.length > 0
-                        color: theme.palette.normal.positive
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Import photos")
-                        onClicked: {
-                            root.importCategory = "Photos"
-                            root.activeTransfer = photoSource.request()
-                        }
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Import videos")
-                        onClicked: {
-                            root.importCategory = "Videos"
-                            root.activeTransfer = videoSource.request()
-                        }
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Import documents or other files")
-                        onClicked: {
-                            root.importCategory = "Documents"
-                            root.activeTransfer = documentSource.request()
-                        }
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Refresh imported files")
-                        onClicked: {
-                            VaultManager.refreshFiles()
-                            root.importMessage = i18n.tr("File list refreshed.")
-                        }
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Lock vault")
-                        onClicked: {
-                            root.importMessage = ""
-                            VaultManager.lockVault()
-                            root.showVaults()
-                        }
-                    }
                 }
-
                 Label {
                     Layout.fillWidth: true
                     visible: VaultManager.lastError.length > 0
                     wrapMode: Text.WordWrap
                     text: VaultManager.lastError
                     color: theme.palette.normal.negative
+                }
+            }
+        }
+
+        // Persistent navigation is visible only while a vault is unlocked.
+        Rectangle {
+            id: libraryNavigation
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: units.gu(7)
+            visible: root.screen === "photos" || root.screen === "videos" ||
+                     root.screen === "files"
+            color: theme.palette.normal.background
+            border.width: 1
+            border.color: theme.palette.normal.baseText
+
+            Row {
+                anchors.fill: parent
+                spacing: 0
+
+                Repeater {
+                    model: [
+                        { page: "photos", label: i18n.tr("Photos"), icon: "image" },
+                        { page: "videos", label: i18n.tr("Videos"), icon: "video" },
+                        { page: "files", label: i18n.tr("Files"), icon: "document" }
+                    ]
+                    delegate: AbstractButton {
+                        width: parent.width / 3
+                        height: parent.height
+                        onClicked: root.openLibraryPage(modelData.page)
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: units.gu(0.3)
+                            Icon {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                name: modelData.icon
+                                width: units.gu(2.5)
+                                height: units.gu(2.5)
+                                color: root.screen === modelData.page
+                                       ? theme.palette.normal.focus
+                                       : theme.palette.normal.baseText
+                            }
+                            Label {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: modelData.label
+                                fontSize: "x-small"
+                                color: root.screen === modelData.page
+                                       ? theme.palette.normal.focus
+                                       : theme.palette.normal.baseText
+                            }
+                        }
+                    }
                 }
             }
         }
