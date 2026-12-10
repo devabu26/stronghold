@@ -13,6 +13,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QSet>
+
+#include <sodium.h>
 #include <QUuid>
 
 namespace Stronghold {
