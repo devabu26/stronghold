@@ -60,6 +60,8 @@ public:
      * contains only the wrapped master key and the public KDF/nonce metadata.
      * The recovery key is returned as 64 hexadecimal characters and must be
      * shown to the user for secure offline storage; it cannot be reconstructed.
+     * When masterKeyOut is supplied, ownership of the freshly generated key
+     * is transferred directly into that SecureKey without another KDF pass.
      */
     static bool createVault(const QString &password,
                             QJsonObject *envelope,
