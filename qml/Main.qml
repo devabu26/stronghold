@@ -8,6 +8,7 @@ import QtQuick 2.7
 import Lomiri.Components 1.3
 import Lomiri.Components.Popups 1.3
 import QtQuick.Layouts 1.3
+import Ubuntu.Content 1.3
 
 MainView {
     id: root
@@ -22,6 +23,9 @@ MainView {
     property bool useRecoveryKey: false
     property string pendingDeleteVaultId: ""
     property var deletionDialogObject: null
+    property var activeTransfer: null
+    property string importCategory: "Documents"
+    property string importMessage: ""
 
     function showVaults() {
         screen = "vaults"
@@ -406,10 +410,55 @@ MainView {
                         opacity: 0.7
                         text: i18n.tr("Your private space is ready. Photos, videos, folders and secure imports will appear here as those features are implemented.")
                     }
+                    Label {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Import files")
+                        fontSize: "large"
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: root.importMessage
+                        visible: root.importMessage.length > 0
+                        color: theme.palette.normal.positive
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Import photos")
+                        onClicked: {
+                            root.importCategory = "Photos"
+                            photoSource.request()
+                        }
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Import videos")
+                        onClicked: {
+                            root.importCategory = "Videos"
+                            videoSource.request()
+                        }
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Import documents or other files")
+                        onClicked: {
+                            root.importCategory = "Documents"
+                            documentSource.request()
+                        }
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Refresh imported files")
+                        onClicked: {
+                            VaultManager.refreshFiles()
+                            root.importMessage = i18n.tr("File list refreshed.")
+                        }
+                    }
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Lock vault")
                         onClicked: {
+                            root.importMessage = ""
                             VaultManager.lockVault()
                             root.showVaults()
                         }
@@ -427,6 +476,60 @@ MainView {
         }
     }
 
+
+    // Content Hub is the supported way to receive files from other
+    // confined Ubuntu Touch applications. Each peer requests one item;
+    // Stronghold copies it into encrypted storage and never deletes the source.
+    ContentPeer {
+        id: photoSource
+        contentType: ContentType.Pictures
+        handler: ContentHandler.Source
+        selectionType: ContentTransfer.Single
+    }
+    ContentPeer {
+        id: videoSource
+        contentType: ContentType.Videos
+        handler: ContentHandler.Source
+        selectionType: ContentTransfer.Single
+    }
+    ContentPeer {
+        id: documentSource
+        contentType: ContentType.Documents
+        handler: ContentHandler.Source
+        selectionType: ContentTransfer.Single
+    }
+
+    Connections {
+        target: root.activeTransfer
+        onStateChanged: {
+            if (!root.activeTransfer)
+                return
+            if (root.activeTransfer.state === ContentTransfer.Collected) {
+                root.activeTransfer.finalize()
+            } else if (root.activeTransfer.state === ContentTransfer.Charged) {
+                var imported = 0
+                var items = root.activeTransfer.items
+                for (var i = 0; i < items.length; ++i) {
+                    var item = items[i]
+                    var itemName = item.name ? item.name : "Imported file"
+                    var itemMime = item.mimeType ? item.mimeType : "application/octet-stream"
+                    if (VaultManager.importFile(item.url.toString(),
+                                                itemName, itemMime,
+                                                root.importCategory)) {
+                        imported++
+                    }
+                }
+                root.importMessage = imported > 0
+                    ? i18n.tr("Successfully imported") + " " + imported
+                      + " " + i18n.tr("file(s). Originals were left unchanged.")
+                    : VaultManager.lastError
+                root.activeTransfer = null
+            } else if (root.activeTransfer.state === ContentTransfer.Aborted) {
+                root.importMessage = i18n.tr("Import cancelled.")
+                root.activeTransfer = null
+            }
+        }
+    }
 
     // The generated PIN prevents accidental taps; it is not an identity
     // credential because it is intentionally visible to the user.
