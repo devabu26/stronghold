@@ -1,0 +1,327 @@
+/*
+ * Stronghold cryptographic unit tests.
+ * Copyright (C) 2026 madabu
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "../backend/CryptoManager.h"
+
+#include <QtTest>
+
+using namespace Stronghold;
+
+/**
+ * Exercises the public cryptographic API with disposable keys and records.
+ * These tests verify expected behaviour; they are not a substitute for an
+ * independent cryptographic audit or fuzz testing.
+ */
+class CryptoManagerTests final : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    /** A newly constructed key container must not expose a usable key. */
+    void secureKeyStartsInvalid();
+
+    /** Moving a key transfers validity and invalidates the source container. */
+    void secureKeyMoveClearsSource();
+
+    /** A new vault can be opened using the password used at creation. */
+    void createAndUnlockWithPassword();
+
+    /** A wrong password must fail and leave the output key invalid. */
+    void rejectIncorrectPassword();
+
+    /** The independently generated recovery key must open the same vault. */
+    void unlockWithRecoveryKey();
+
+    /** A wrong recovery key must fail without leaving a usable key. */
+    void rejectIncorrectRecoveryKey();
+
+    /** Changing authenticated envelope data must prevent a password unlock. */
+    void rejectTamperedEnvelope();
+
+    /** Records round-trip, including empty content, under the same context. */
+    void encryptDecryptRecord_data();
+    void encryptDecryptRecord();
+
+    /** A different context or associated-data value must fail authentication. */
+    void rejectWrongRecordContext();
+    void rejectWrongAssociatedData();
+
+    /** A modified ciphertext must never produce accepted plaintext. */
+    void rejectTamperedRecord();
+
+    /** A different vault master key must not decrypt another vault's record. */
+    void rejectRecordFromDifferentVault();
+};
+
+void CryptoManagerTests::secureKeyStartsInvalid()
+{
+    SecureKey key;
+    QVERIFY(!key.isValid());
+    key.clear();
+    QVERIFY(!key.isValid());
+}
+
+void CryptoManagerTests::secureKeyMoveClearsSource()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("move-test-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+
+    SecureKey source;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("move-test-password"),
+                                                envelope, &source, &error),
+             qPrintable(error));
+    QVERIFY(source.isValid());
+
+    SecureKey destination(std::move(source));
+    QVERIFY(destination.isValid());
+    QVERIFY(!source.isValid());
+
+    SecureKey assigned;
+    assigned = std::move(destination);
+    QVERIFY(assigned.isValid());
+    QVERIFY(!destination.isValid());
+
+    assigned.clear();
+    QVERIFY(!assigned.isValid());
+}
+
+void CryptoManagerTests::createAndUnlockWithPassword()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("correct horse battery staple"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+
+    QVERIFY(!envelope.isEmpty());
+    QVERIFY(envelope.contains(QStringLiteral("password_wrapped_key")));
+    QVERIFY(envelope.contains(QStringLiteral("recovery_wrapped_key")));
+    QCOMPARE(recoveryKey.size(), 64);
+
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("correct horse battery staple"),
+                                                envelope, &key, &error),
+             qPrintable(error));
+    QVERIFY(key.isValid());
+}
+
+void CryptoManagerTests::rejectIncorrectPassword()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("right-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+
+    SecureKey key;
+    QVERIFY(!CryptoManager::unlockWithPassword(QStringLiteral("wrong-password"),
+                                                envelope, &key, &error));
+    QVERIFY(!key.isValid());
+}
+
+void CryptoManagerTests::unlockWithRecoveryKey()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("vault-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithRecoveryKey(recoveryKey, envelope, &key, &error),
+             qPrintable(error));
+    QVERIFY(key.isValid());
+
+    // Recovery codes are case-insensitive hexadecimal input.
+    SecureKey upperCaseKey;
+    QVERIFY2(CryptoManager::unlockWithRecoveryKey(recoveryKey.toUpper(), envelope,
+                                                   &upperCaseKey, &error),
+             qPrintable(error));
+    QVERIFY(upperCaseKey.isValid());
+}
+
+void CryptoManagerTests::rejectIncorrectRecoveryKey()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("vault-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+
+    QString wrongKey = recoveryKey;
+    wrongKey[0] = wrongKey.at(0) == QLatin1Char('0') ? QLatin1Char('1') : QLatin1Char('0');
+
+    SecureKey key;
+    QVERIFY(!CryptoManager::unlockWithRecoveryKey(wrongKey, envelope, &key, &error));
+    QVERIFY(!key.isValid());
+}
+
+void CryptoManagerTests::rejectTamperedEnvelope()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("vault-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+
+    // Altering the vault ID changes the AEAD associated data.
+    QByteArray vaultId = QByteArray::fromBase64(
+        envelope.value(QStringLiteral("vault_id")).toString().toLatin1());
+    vaultId[0] = static_cast<char>(vaultId.at(0) ^ 0x01);
+    envelope.insert(QStringLiteral("vault_id"), QString::fromLatin1(vaultId.toBase64()));
+
+    SecureKey key;
+    QVERIFY(!CryptoManager::unlockWithPassword(QStringLiteral("vault-password"),
+                                                envelope, &key, &error));
+    QVERIFY(!key.isValid());
+}
+
+void CryptoManagerTests::encryptDecryptRecord_data()
+{
+    QTest::addColumn<QByteArray>("plaintext");
+    QTest::newRow("ordinary record") << QByteArray("Stronghold test record");
+    QTest::newRow("empty record") << QByteArray();
+    QTest::newRow("binary record") << QByteArray::fromHex("00010200ff7f");
+}
+
+void CryptoManagerTests::encryptDecryptRecord()
+{
+    QFETCH(QByteArray, plaintext);
+
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("record-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("record-password"),
+                                                envelope, &key, &error),
+             qPrintable(error));
+
+    const QByteArray context("STRHFILE", 8);
+    const QByteArray aad("record-id:unit-test-1");
+    QByteArray sealed;
+    QVERIFY2(CryptoManager::encryptRecord(key, context, aad, plaintext, &sealed, &error),
+             qPrintable(error));
+    QVERIFY(sealed.size() >= 4 + crypto_aead_xchacha20poly1305_ietf_NPUBBYTES
+                             + crypto_aead_xchacha20poly1305_ietf_ABYTES);
+
+    QByteArray recovered;
+    QVERIFY2(CryptoManager::decryptRecord(key, context, aad, sealed, &recovered, &error),
+             qPrintable(error));
+    QCOMPARE(recovered, plaintext);
+}
+
+void CryptoManagerTests::rejectWrongRecordContext()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("record-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("record-password"),
+                                                envelope, &key, &error),
+             qPrintable(error));
+
+    QByteArray sealed;
+    QVERIFY(CryptoManager::encryptRecord(key, QByteArray("STRHFILE", 8),
+                                          QByteArray("id"), QByteArray("secret"),
+                                          &sealed, &error));
+    QByteArray plaintext;
+    QVERIFY(!CryptoManager::decryptRecord(key, QByteArray("STRHMETA", 8),
+                                           QByteArray("id"), sealed, &plaintext, &error));
+}
+
+void CryptoManagerTests::rejectWrongAssociatedData()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("record-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("record-password"),
+                                                envelope, &key, &error),
+             qPrintable(error));
+
+    QByteArray sealed;
+    QVERIFY(CryptoManager::encryptRecord(key, QByteArray("STRHFILE", 8),
+                                          QByteArray("record-A"), QByteArray("secret"),
+                                          &sealed, &error));
+    QByteArray plaintext;
+    QVERIFY(!CryptoManager::decryptRecord(key, QByteArray("STRHFILE", 8),
+                                           QByteArray("record-B"), sealed, &plaintext, &error));
+}
+
+void CryptoManagerTests::rejectTamperedRecord()
+{
+    QJsonObject envelope;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("record-password"),
+                                         &envelope, &recoveryKey, &error),
+             qPrintable(error));
+    SecureKey key;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("record-password"),
+                                                envelope, &key, &error),
+             qPrintable(error));
+
+    QByteArray sealed;
+    QVERIFY(CryptoManager::encryptRecord(key, QByteArray("STRHFILE", 8),
+                                          QByteArray("id"), QByteArray("secret"),
+                                          &sealed, &error));
+    sealed[sealed.size() - 1] = static_cast<char>(sealed.at(sealed.size() - 1) ^ 0x80);
+
+    QByteArray plaintext;
+    QVERIFY(!CryptoManager::decryptRecord(key, QByteArray("STRHFILE", 8),
+                                           QByteArray("id"), sealed, &plaintext, &error));
+}
+
+void CryptoManagerTests::rejectRecordFromDifferentVault()
+{
+    QJsonObject firstEnvelope, secondEnvelope;
+    QString firstRecovery, secondRecovery, error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("same-password"),
+                                         &firstEnvelope, &firstRecovery, &error),
+             qPrintable(error));
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("same-password"),
+                                         &secondEnvelope, &secondRecovery, &error),
+             qPrintable(error));
+
+    SecureKey firstKey, secondKey;
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("same-password"),
+                                                firstEnvelope, &firstKey, &error),
+             qPrintable(error));
+    QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("same-password"),
+                                                secondEnvelope, &secondKey, &error),
+             qPrintable(error));
+
+    QByteArray sealed;
+    QVERIFY(CryptoManager::encryptRecord(firstKey, QByteArray("STRHFILE", 8),
+                                          QByteArray("id"), QByteArray("secret"),
+                                          &sealed, &error));
+    QByteArray plaintext;
+    QVERIFY(!CryptoManager::decryptRecord(secondKey, QByteArray("STRHFILE", 8),
+                                           QByteArray("id"), sealed, &plaintext, &error));
+}
+
+QTEST_APPLESS_MAIN(CryptoManagerTests)
+
+#include "tst_CryptoManager.moc"
