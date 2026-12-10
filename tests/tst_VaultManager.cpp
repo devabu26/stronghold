@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <QVariantMap>
 
 using namespace Stronghold;
 
@@ -26,6 +27,7 @@ private slots:
     void rejectsInvalidCreationRequests();
     void recoveryKeyCanBeClearedAndVaultLocked();
     void removesVaultOnlyAfterPinConfirmation();
+    void importsFileAndPreservesOriginal();
 };
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
@@ -185,6 +187,46 @@ void VaultManagerTests::recoveryKeyCanBeClearedAndVaultLocked()
     QVERIFY(manager.activeVaultName().isEmpty());
 }
 
+
+void VaultManagerTests::importsFileAndPreservesOriginal()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Import Test"),
+                                 QStringLiteral("import test password"),
+                                 QStringLiteral("import test password")),
+             qPrintable(manager.lastError()));
+
+    const QByteArray original("private media payload with binary");
+    const QString sourcePath = temporary.filePath(QStringLiteral("holiday-photo.bin"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write(original), qint64(original.size()));
+    source.close();
+
+    QVERIFY2(manager.importFile(sourcePath, QStringLiteral("holiday-photo.bin"),
+                                QStringLiteral("application/octet-stream"),
+                                QStringLiteral("Documents")),
+             qPrintable(manager.lastError()));
+
+    // Import never deletes or modifies the user source file.
+    QVERIFY(QFileInfo::exists(sourcePath));
+    QFile preserved(sourcePath);
+    QVERIFY(preserved.open(QIODevice::ReadOnly));
+    QCOMPARE(preserved.readAll(), original);
+
+    QCOMPARE(manager.files().size(), 1);
+    const QVariantMap entry = manager.files().first().toMap();
+    QCOMPARE(entry.value(QStringLiteral("name")).toString(),
+             QStringLiteral("holiday-photo.bin"));
+    QCOMPARE(entry.value(QStringLiteral("size")).toLongLong(),
+             qint64(original.size()));
+
+    manager.lockVault();
+    QVERIFY(manager.files().isEmpty());
+}
 
 void VaultManagerTests::removesVaultOnlyAfterPinConfirmation()
 {
