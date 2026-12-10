@@ -210,7 +210,7 @@ MainView {
                                     width: units.gu(2.5)
                                     height: units.gu(2.5)
                                     name: "delete"
-                                    color: theme.palette.highlightedText
+                                    color: "#ffffff"
                                     MouseArea {
                                         anchors.fill: parent
                                         onClicked: root.requestVaultDeletion(modelData)
@@ -277,7 +277,7 @@ MainView {
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Create vault")
-                        color: theme.palette.highlight
+                        color: theme.palette.normal.focus
                         enabled: vaultNameField.text.trim().length > 0 &&
                                  createPasswordField.text.length > 0 &&
                                  confirmPasswordField.text.length > 0
@@ -331,7 +331,7 @@ MainView {
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("I've saved my recovery key")
-                        color: theme.palette.highlight
+                        color: theme.palette.normal.focus
                         onClicked: {
                             VaultManager.clearRecoveryKey()
                             root.screen = "home"
@@ -367,7 +367,7 @@ MainView {
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Unlock")
-                        color: theme.palette.highlight
+                        color: theme.palette.normal.focus
                         enabled: root.useRecoveryKey
                                  ? recoveryField.text.trim().length > 0
                                  : passwordField.text.length > 0
