@@ -6,6 +6,7 @@
 
 import QtQuick 2.7
 import Lomiri.Components 1.3
+import Lomiri.Components.Popups 1.3
 import QtQuick.Layouts 1.3
 
 MainView {
@@ -20,6 +21,7 @@ MainView {
     property string selectedVaultId: ""
     property bool useRecoveryKey: false
     property string pendingDeleteVaultId: ""
+    property var deletionDialogObject: null
 
     function showVaults() {
         screen = "vaults"
@@ -33,8 +35,7 @@ MainView {
     function requestVaultDeletion(vaultId) {
         if (VaultManager.beginVaultDeletion(vaultId)) {
             pendingDeleteVaultId = vaultId
-            deletionPinField.text = ""
-            deletionDialog.show()
+            deletionDialogObject = PopupUtils.open(deletionDialogComponent)
         }
     }
 
@@ -107,12 +108,13 @@ MainView {
                 bottom: parent.bottom
             }
             contentWidth: width
-            contentHeight: contentColumn.implicitHeight + units.gu(4)
+            contentHeight: contentColumn.height + units.gu(4)
             clip: true
 
             ColumnLayout {
                 id: contentColumn
                 width: parent.width - units.gu(4)
+                height: implicitHeight
                 x: units.gu(2)
                 y: units.gu(2)
                 spacing: units.gu(2)
@@ -175,7 +177,7 @@ MainView {
                                     anchors.right: parent.right
                                     height: units.gu(5)
                                     radius: units.gu(2)
-                                    color: theme.palette.highlight
+                                    color: theme.palette.normal.focus
                                 }
                                 Rectangle {
                                     anchors.left: nameBanner.left
@@ -193,7 +195,7 @@ MainView {
                                     text: index < VaultManager.availableVaultNames.length
                                           ? VaultManager.availableVaultNames[index]
                                           : i18n.tr("Unnamed vault")
-                                    color: theme.palette.highlightedText
+                                    color: "#ffffff"
                                     font.bold: true
                                     elide: Text.ElideRight
                                     verticalAlignment: Text.AlignVCenter
@@ -324,7 +326,7 @@ MainView {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: i18n.tr("Anyone with this key can unlock your vault. Do not share it or store it inside the vault it protects.")
-                        color: UbuntuColors.orange
+                        color: theme.palette.normal.negative
                     }
                     Button {
                         Layout.fillWidth: true
@@ -419,7 +421,7 @@ MainView {
                     visible: VaultManager.lastError.length > 0
                     wrapMode: Text.WordWrap
                     text: VaultManager.lastError
-                    color: UbuntuColors.red
+                    color: theme.palette.normal.negative
                 }
             }
         }
@@ -428,22 +430,13 @@ MainView {
 
     // The generated PIN prevents accidental taps; it is not an identity
     // credential because it is intentionally visible to the user.
-    Dialog {
-        id: deletionDialog
-        title: i18n.tr("Permanently remove vault")
-        text: i18n.tr("This removes the vault and its encrypted files from this device. Separate backups are not affected. Flash storage may retain old data blocks, so this is not a guaranteed forensic wipe. This action cannot be undone through Stronghold.")
+    Component {
+        id: deletionDialogComponent
 
-        onVisibleChanged: {
-            if (!visible) {
-                VaultManager.cancelVaultDeletion()
-                deletionPinField.text = ""
-                root.pendingDeleteVaultId = ""
-            }
-        }
-
-        Column {
-            width: parent.width
-            spacing: units.gu(1)
+        Dialog {
+            id: deletionDialog
+            title: i18n.tr("Permanently remove vault")
+            text: i18n.tr("This removes the vault and its encrypted files from this device. Separate backups are not affected. Flash storage may retain old data blocks, so this is not a guaranteed forensic wipe. This action cannot be undone through Stronghold.")
 
             Label {
                 width: parent.width
@@ -470,26 +463,38 @@ MainView {
                 wrapMode: Text.WordWrap
                 visible: VaultManager.lastError.length > 0
                 text: VaultManager.lastError
-                color: UbuntuColors.red
+                color: theme.palette.normal.negative
             }
-        }
-
-        Button {
-            text: i18n.tr("Cancel")
-            onClicked: deletionDialog.hide()
-        }
-        Button {
-            text: i18n.tr("Permanently delete")
-            color: UbuntuColors.red
-            enabled: deletionPinField.text.length === 6
-            onClicked: {
-                if (VaultManager.confirmVaultDeletion(
-                            root.pendingDeleteVaultId, deletionPinField.text)) {
-                    deletionDialog.hide()
-                    root.showVaults()
-                } else {
-                    deletionPinField.text = ""
+            Button {
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    VaultManager.cancelVaultDeletion()
+                    root.pendingDeleteVaultId = ""
+                    root.deletionDialogObject = null
+                    PopupUtils.close(deletionDialog)
                 }
+            }
+            Button {
+                text: i18n.tr("Permanently delete")
+                color: theme.palette.normal.negative
+                enabled: deletionPinField.text.length === 6
+                onClicked: {
+                    if (VaultManager.confirmVaultDeletion(
+                                root.pendingDeleteVaultId, deletionPinField.text)) {
+                        root.pendingDeleteVaultId = ""
+                        root.deletionDialogObject = null
+                        PopupUtils.close(deletionDialog)
+                        root.showVaults()
+                    } else {
+                        deletionPinField.text = ""
+                    }
+                }
+            }
+
+            Component.onDestruction: {
+                VaultManager.cancelVaultDeletion()
+                root.pendingDeleteVaultId = ""
+                root.deletionDialogObject = null
             }
         }
     }
