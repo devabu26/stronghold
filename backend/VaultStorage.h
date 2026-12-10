@@ -17,6 +17,14 @@ namespace Stronghold {
  * Decrypted metadata for one stored file. These values exist in memory only
  * while the vault is unlocked; the on-disk index is authenticated ciphertext.
  */
+struct VaultFolderEntry
+{
+    QString id;
+    QString name;
+    QString parentId;
+    QString createdUtc;
+};
+
 struct VaultFileEntry
 {
     QString id;
@@ -73,6 +81,15 @@ public:
                    QList<VaultFileEntry> *entries,
                    QString *error = nullptr) const;
 
+    bool listFolders(const SecureKey &masterKey, QList<VaultFolderEntry> *folders,
+                     QString *error = nullptr) const;
+    bool createFolder(const SecureKey &masterKey, const QString &name,
+                      const QString &parentId, QString *folderId, QString *error = nullptr);
+    bool moveFileToFolder(const SecureKey &masterKey, const QString &fileId,
+                          const QString &folderId, QString *error = nullptr);
+    bool removeFolder(const SecureKey &masterKey, const QString &folderId,
+                      QString *error = nullptr);
+
     bool removeFile(const SecureKey &masterKey,
                     const QString &fileId,
                     QString *error = nullptr);
@@ -105,6 +122,7 @@ private:
     QString m_vaultDirectory;
     // Loaded from and saved only inside the authenticated encrypted index.
     mutable QString m_vaultName;
+    mutable QList<VaultFolderEntry> m_folders;
 };
 
 } // namespace Stronghold
