@@ -41,7 +41,7 @@ public:
 
 private:
     friend class CryptoManager;
-    unsigned char m_bytes[32];
+    unsigned char *m_bytes;
     bool m_valid;
 };
 
