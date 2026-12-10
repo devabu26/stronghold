@@ -31,6 +31,8 @@ MainView {
     property string currentFolderName: ""
     property var folderHistory: []
     property string importFolderId: ""
+    property string pendingMoveFileId: ""
+    property var moveDialogObject: null
     property string pendingDeleteFileId: ""
     property string pendingDeleteFileName: ""
     property var fileDeletionDialogObject: null
@@ -125,6 +127,11 @@ MainView {
             return
         importMessage = ""
         screen = page
+    }
+
+    function requestFileMove(fileId) {
+        root.pendingMoveFileId = fileId
+        root.moveDialogObject = PopupUtils.open(fileMoveDialogComponent)
     }
 
     function requestFileDeletion(fileId, fileName) {
@@ -501,6 +508,12 @@ MainView {
                     visible: root.screen === "photos"
                     folders: root.foldersForCurrentLocation()
                     currentFolderId: root.currentFolderId
+                    allFolders: VaultManager.folders
+                    onMoveRequested: root.requestFileMove(fileId)
+                    allFolders: VaultManager.folders
+                    onMoveRequested: root.requestFileMove(fileId)
+                    allFolders: VaultManager.folders
+                    onMoveRequested: root.requestFileMove(fileId)
                     currentFolderName: root.currentFolderName
                     onFolderOpened: root.openFolder(folderId, folderName)
                     onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
@@ -610,6 +623,8 @@ MainView {
                 root.currentFolderName = ""
                 root.folderHistory = []
                 root.importFolderId = ""
+                root.pendingMoveFileId = ""
+                root.moveDialogObject = null
                 root.pendingDeleteFileId = ""
                 root.pendingDeleteFileName = ""
                 root.activeTransfer = null
@@ -676,6 +691,53 @@ MainView {
                 root.importFolderId = ""
                 root.importMessage = i18n.tr("Import cancelled.")
                 root.activeTransfer = null
+            }
+        }
+    }
+
+    // Moving a file changes only its encrypted folder metadata.
+    Component {
+        id: fileMoveDialogComponent
+
+        Dialog {
+            id: fileMoveDialog
+            title: i18n.tr("Move file")
+            text: i18n.tr("Choose a destination folder. The file remains encrypted in the vault.")
+            Button {
+                width: parent.width
+                text: i18n.tr("Vault root")
+                onClicked: {
+                    if (VaultManager.moveFileToFolder(root.pendingMoveFileId, "")) {
+                        root.importMessage = i18n.tr("File moved.")
+                        root.pendingMoveFileId = ""
+                        root.moveDialogObject = null
+                        PopupUtils.close(fileMoveDialog)
+                    }
+                }
+            }
+            Repeater {
+                model: VaultManager.folders
+                delegate: Button {
+                    width: parent.width
+                    text: modelData.name
+                    onClicked: {
+                        if (VaultManager.moveFileToFolder(root.pendingMoveFileId, modelData.id)) {
+                            root.importMessage = i18n.tr("File moved.")
+                            root.pendingMoveFileId = ""
+                            root.moveDialogObject = null
+                            PopupUtils.close(fileMoveDialog)
+                        }
+                    }
+                }
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingMoveFileId = ""
+                    root.moveDialogObject = null
+                    PopupUtils.close(fileMoveDialog)
+                }
             }
         }
     }
