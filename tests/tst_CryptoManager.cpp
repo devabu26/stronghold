@@ -89,6 +89,12 @@ void CryptoManagerTests::secureKeyMoveClearsSource()
     QVERIFY(destination.isValid());
     QVERIFY(!source.isValid());
 
+    // A moved-from object no longer owns protected storage and must fail
+    // safely rather than attempting to write a key through a null pointer.
+    QVERIFY(!CryptoManager::unlockWithPassword(QStringLiteral("move-test-password"),
+                                                envelope, &source, &error));
+    QVERIFY(!source.isValid());
+
     SecureKey assigned;
     assigned = std::move(destination);
     QVERIFY(assigned.isValid());
