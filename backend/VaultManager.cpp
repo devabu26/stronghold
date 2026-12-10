@@ -254,6 +254,11 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
 
     connect(m_videoPreviewTimeout, &QTimer::timeout,
             this, [this]() { finishVideoPreview(); });
+    connect(m_videoPlayer, &QMediaPlayer::mediaStatusChanged,
+            this, [this](QMediaPlayer::MediaStatus status) {
+        if (status == QMediaPlayer::InvalidMedia)
+            finishVideoPreview();
+    });
 }
 
 VaultManager::~VaultManager()
