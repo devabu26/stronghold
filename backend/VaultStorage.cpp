@@ -171,8 +171,8 @@ bool VaultStorage::createNew(const SecureKey &masterKey, const QString &vaultNam
     }
     if (!restrictDirectoryPermissions(m_vaultDirectory, error))
         return false;
-    if (vaultName.trimmed().isEmpty() || vaultName.size() > 80) {
-        setError(error, QStringLiteral("The vault name must contain 1 to 80 characters."));
+    if (vaultName.size() > 80) {
+        setError(error, QStringLiteral("The vault name must not exceed 80 characters."));
         return false;
     }
     if (!directory.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()) {
