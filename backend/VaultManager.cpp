@@ -12,9 +12,12 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QIODevice>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUuid>
+
+#include <utility>
 
 namespace Stronghold {
 namespace {
