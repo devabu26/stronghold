@@ -358,7 +358,7 @@ MainView {
     Dialog {
         id: deletionDialog
         title: i18n.tr("Permanently remove vault")
-        text: i18n.tr("This permanently deletes the selected vault, including all encrypted files and its recovery capability. This cannot be undone.")
+        text: i18n.tr("This removes the vault and its encrypted files from this device. Separate backups are not affected. Flash storage may retain old data blocks, so this is not a guaranteed forensic wipe. This action cannot be undone through Stronghold.")
 
         onVisibleChanged: {
             if (!visible) {
