@@ -646,10 +646,11 @@ bool CryptoManager::encryptStream(const SecureKey &masterKey,
     // The terminal frame is always empty and tagged FINAL, even for an empty file.
     ciphertext.resize(crypto_secretstream_xchacha20poly1305_ABYTES);
     unsigned long long finalLength = 0;
+    const unsigned char emptyMessage = 0;
     const int finalStatus = crypto_secretstream_xchacha20poly1305_push(
         &stream.state,
         reinterpret_cast<unsigned char *>(ciphertext.data()), &finalLength,
-        nullptr, 0,
+        &emptyMessage, 0,
         reinterpret_cast<const unsigned char *>(associatedData.constData()),
         static_cast<unsigned long long>(associatedData.size()),
         crypto_secretstream_xchacha20poly1305_TAG_FINAL);
@@ -739,9 +740,12 @@ bool CryptoManager::decryptStream(const SecureKey &masterKey,
             return false;
         }
 
-        QByteArray plaintext(static_cast<int>(ciphertextLength) -
-                             crypto_secretstream_xchacha20poly1305_ABYTES,
-                             Qt::Uninitialized);
+        int plaintextCapacity = static_cast<int>(ciphertextLength) -
+                                crypto_secretstream_xchacha20poly1305_ABYTES;
+        // Supply a real writable address for the valid zero-length FINAL message.
+        if (plaintextCapacity == 0)
+            plaintextCapacity = 1;
+        QByteArray plaintext(plaintextCapacity, Qt::Uninitialized);
         unsigned long long plaintextLength = 0;
         unsigned char tag = 0;
         const int status = crypto_secretstream_xchacha20poly1305_pull(
