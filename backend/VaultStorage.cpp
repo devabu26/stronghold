@@ -1,0 +1,388 @@
+/*
+ * Stronghold encrypted vault storage.
+ * Copyright (C) 2026 madabu
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "VaultStorage.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QUuid>
+
+namespace Stronghold {
+namespace {
+
+const char IndexContext[] = "STRHMETA";
+const char FileContext[] = "STRHFILE";
+const char IndexAssociatedData[] = "Stronghold/v1/encrypted-index";
+const char IndexFileName[] = ".stronghold-index";
+
+void setError(QString *error, const QString &message)
+{
+    if (error)
+        *error = message;
+}
+
+QJsonObject entryToJson(const VaultFileEntry &entry)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("id"), entry.id);
+    object.insert(QStringLiteral("name"), entry.name);
+    object.insert(QStringLiteral("mime_type"), entry.mimeType);
+    object.insert(QStringLiteral("category"), entry.category);
+    object.insert(QStringLiteral("folder_id"), entry.folderId);
+    object.insert(QStringLiteral("size"), QString::number(entry.size));
+    object.insert(QStringLiteral("created_utc"), entry.createdUtc);
+    return object;
+}
+
+bool entryFromJson(const QJsonValue &value, VaultFileEntry *entry)
+{
+    if (!value.isObject() || !entry)
+        return false;
+
+    const QJsonObject object = value.toObject();
+    const QString id = object.value(QStringLiteral("id")).toString();
+    const QString name = object.value(QStringLiteral("name")).toString();
+    bool sizeOk = false;
+    const qint64 size = object.value(QStringLiteral("size")).toString().toLongLong(&sizeOk);
+
+    if (QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id ||
+        name.isEmpty() || !sizeOk || size < 0 ||
+        !object.value(QStringLiteral("mime_type")).isString() ||
+        !object.value(QStringLiteral("category")).isString() ||
+        !object.value(QStringLiteral("folder_id")).isString() ||
+        !object.value(QStringLiteral("created_utc")).isString())
+        return false;
+
+    entry->id = id;
+    entry->name = name;
+    entry->mimeType = object.value(QStringLiteral("mime_type")).toString();
+    entry->category = object.value(QStringLiteral("category")).toString();
+    entry->folderId = object.value(QStringLiteral("folder_id")).toString();
+    entry->size = size;
+    entry->createdUtc = object.value(QStringLiteral("created_utc")).toString();
+    return true;
+}
+
+} // namespace
+
+VaultStorage::VaultStorage(const QString &vaultDirectory)
+    : m_vaultDirectory(QDir::cleanPath(QFileInfo(vaultDirectory).absoluteFilePath()))
+{
+}
+
+QString VaultStorage::indexPath() const
+{
+    return QDir(m_vaultDirectory).filePath(QLatin1String(IndexFileName));
+}
+
+QString VaultStorage::dataPath(const QString &fileId) const
+{
+    return QDir(m_vaultDirectory).filePath(fileId + QStringLiteral(".shs"));
+}
+
+bool VaultStorage::validFileId(const QString &fileId)
+{
+    return !QUuid(fileId).isNull() &&
+           QUuid(fileId).toString(QUuid::WithoutBraces) == fileId;
+}
+
+bool VaultStorage::createNew(const SecureKey &masterKey, QString *error)
+{
+    if (!masterKey.isValid()) {
+        setError(error, QStringLiteral("The vault key is not valid."));
+        return false;
+    }
+
+    QDir directory(m_vaultDirectory);
+    if (directory.exists() &&
+        !directory.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()) {
+        setError(error, QStringLiteral("The vault directory is not empty."));
+        return false;
+    }
+    if (!directory.exists() && !QDir().mkpath(m_vaultDirectory)) {
+        setError(error, QStringLiteral("Could not create the vault directory."));
+        return false;
+    }
+
+    // Refuse to overwrite any existing index, even if it is damaged.
+    if (QFile::exists(indexPath())) {
+        setError(error, QStringLiteral("A vault index already exists."));
+        return false;
+    }
+
+    return saveIndex(masterKey, QList<VaultFileEntry>(), error);
+}
+
+bool VaultStorage::openExisting(const SecureKey &masterKey, QString *error)
+{
+    if (!masterKey.isValid()) {
+        setError(error, QStringLiteral("The vault key is not valid."));
+        return false;
+    }
+    if (!QFileInfo(indexPath()).isFile()) {
+        setError(error, QStringLiteral("The vault index is missing."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    return loadIndex(masterKey, &entries, error);
+}
+
+bool VaultStorage::loadIndex(const SecureKey &masterKey,
+                             QList<VaultFileEntry> *entries,
+                             QString *error) const
+{
+    if (!entries || !masterKey.isValid()) {
+        setError(error, QStringLiteral("Invalid vault key or output list."));
+        return false;
+    }
+
+    QFile file(indexPath());
+    if (!file.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("Could not read the vault index."));
+        return false;
+    }
+    const QByteArray sealed = file.readAll();
+    file.close();
+
+    QByteArray plaintext;
+    if (!CryptoManager::decryptRecord(masterKey, QByteArray(IndexContext, 8),
+                                      QByteArray(IndexAssociatedData), sealed,
+                                      &plaintext, error))
+        return false;
+
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(plaintext, &parseError);
+    sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        setError(error, QStringLiteral("The decrypted vault index is malformed."));
+        return false;
+    }
+
+    const QJsonObject root = document.object();
+    if (root.value(QStringLiteral("format")).toString() != QStringLiteral("stronghold-index") ||
+        root.value(QStringLiteral("version")).toInt(-1) != 1 ||
+        !root.value(QStringLiteral("entries")).isArray()) {
+        setError(error, QStringLiteral("Unsupported or invalid vault index."));
+        return false;
+    }
+
+    QList<VaultFileEntry> parsed;
+    QSet<QString> seenIds;
+    const QJsonArray array = root.value(QStringLiteral("entries")).toArray();
+    for (const QJsonValue &value : array) {
+        VaultFileEntry entry;
+        if (!entryFromJson(value, &entry) || seenIds.contains(entry.id)) {
+            setError(error, QStringLiteral("The vault index contains an invalid entry."));
+            return false;
+        }
+        seenIds.insert(entry.id);
+        parsed.append(entry);
+    }
+
+    *entries = parsed;
+    return true;
+}
+
+bool VaultStorage::saveIndex(const SecureKey &masterKey,
+                             const QList<VaultFileEntry> &entries,
+                             QString *error) const
+{
+    QJsonArray array;
+    for (const VaultFileEntry &entry : entries)
+        array.append(entryToJson(entry));
+
+    QJsonObject root;
+    root.insert(QStringLiteral("format"), QStringLiteral("stronghold-index"));
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("entries"), array);
+
+    QByteArray plaintext = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    QByteArray sealed;
+    const bool encrypted = CryptoManager::encryptRecord(
+        masterKey, QByteArray(IndexContext, 8), QByteArray(IndexAssociatedData),
+        plaintext, &sealed, error);
+    sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+    if (!encrypted)
+        return false;
+
+    QSaveFile file(indexPath());
+    if (!file.open(QIODevice::WriteOnly)) {
+        sodium_memzero(sealed.data(), static_cast<size_t>(sealed.size()));
+        setError(error, QStringLiteral("Could not create the encrypted vault index."));
+        return false;
+    }
+    const bool written = file.write(sealed) == sealed.size();
+    sodium_memzero(sealed.data(), static_cast<size_t>(sealed.size()));
+    if (!written || !file.commit()) {
+        file.cancelWriting();
+        setError(error, QStringLiteral("Could not commit the encrypted vault index."));
+        return false;
+    }
+    return true;
+}
+
+bool VaultStorage::importFile(const SecureKey &masterKey,
+                              const QString &sourcePath,
+                              const QString &displayName,
+                              const QString &mimeType,
+                              const QString &category,
+                              const QString &folderId,
+                              QString *fileId,
+                              QString *error)
+{
+    if (!masterKey.isValid() || !fileId || displayName.isEmpty()) {
+        setError(error, QStringLiteral("Invalid key, output identifier, or filename."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+
+    QFile source(sourcePath);
+    if (!source.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("Could not open the source file."));
+        return false;
+    }
+
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QSaveFile encryptedFile(dataPath(id));
+    if (!encryptedFile.open(QIODevice::WriteOnly)) {
+        setError(error, QStringLiteral("Could not create encrypted file storage."));
+        return false;
+    }
+
+    if (!CryptoManager::encryptStream(masterKey, QByteArray(FileContext, 8),
+                                      id.toUtf8(), &source, &encryptedFile, error)) {
+        encryptedFile.cancelWriting();
+        return false;
+    }
+    if (!encryptedFile.commit()) {
+        setError(error, QStringLiteral("Could not commit encrypted file storage."));
+        return false;
+    }
+
+    VaultFileEntry entry;
+    entry.id = id;
+    entry.name = displayName;
+    entry.mimeType = mimeType;
+    entry.category = category;
+    entry.folderId = folderId;
+    entry.size = source.size();
+    entry.createdUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    entries.append(entry);
+
+    if (!saveIndex(masterKey, entries, error)) {
+        // The encrypted file is an unreachable orphan; never expose it as an entry.
+        QFile::remove(dataPath(id));
+        return false;
+    }
+
+    *fileId = id;
+    return true;
+}
+
+bool VaultStorage::exportFile(const SecureKey &masterKey,
+                              const QString &fileId,
+                              const QString &destinationPath,
+                              QString *error)
+{
+    if (!validFileId(fileId) || !masterKey.isValid()) {
+        setError(error, QStringLiteral("Invalid vault key or file identifier."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+    bool found = false;
+    for (const VaultFileEntry &entry : entries) {
+        if (entry.id == fileId) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        setError(error, QStringLiteral("The requested file is not in this vault."));
+        return false;
+    }
+
+    QFile encryptedFile(dataPath(fileId));
+    if (!encryptedFile.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("The encrypted file is missing or unreadable."));
+        return false;
+    }
+
+    QSaveFile destination(destinationPath);
+    if (!destination.open(QIODevice::WriteOnly)) {
+        setError(error, QStringLiteral("Could not create the export destination."));
+        return false;
+    }
+
+    if (!CryptoManager::decryptStream(masterKey, QByteArray(FileContext, 8),
+                                      fileId.toUtf8(), &encryptedFile,
+                                      &destination, error)) {
+        destination.cancelWriting();
+        return false;
+    }
+    if (!destination.commit()) {
+        setError(error, QStringLiteral("Could not commit the verified export."));
+        return false;
+    }
+    return true;
+}
+
+bool VaultStorage::listFiles(const SecureKey &masterKey,
+                             QList<VaultFileEntry> *entries,
+                             QString *error) const
+{
+    return loadIndex(masterKey, entries, error);
+}
+
+bool VaultStorage::removeFile(const SecureKey &masterKey,
+                              const QString &fileId,
+                              QString *error)
+{
+    if (!validFileId(fileId) || !masterKey.isValid()) {
+        setError(error, QStringLiteral("Invalid vault key or file identifier."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+
+    bool found = false;
+    for (int i = 0; i < entries.size(); ++i) {
+        if (entries.at(i).id == fileId) {
+            entries.removeAt(i);
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        setError(error, QStringLiteral("The requested file is not in this vault."));
+        return false;
+    }
+
+    // Remove the index reference first. A failed data deletion leaves only an
+    // encrypted orphan, rather than a visible entry pointing to missing data.
+    if (!saveIndex(masterKey, entries, error))
+        return false;
+    if (QFile::exists(dataPath(fileId)) && !QFile::remove(dataPath(fileId))) {
+        setError(error, QStringLiteral("The entry was removed, but encrypted data cleanup failed."));
+        return false;
+    }
+    return true;
+}
+
+} // namespace Stronghold
