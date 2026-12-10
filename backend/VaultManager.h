@@ -79,6 +79,9 @@ public:
                                 const QString &category,
                                 const QString &folderId = QString());
 
+    /** Remove one encrypted file from the currently unlocked vault. */
+    Q_INVOKABLE bool removeImportedFile(const QString &fileId);
+
     /** Start a locked-vault deletion confirmation and generate a one-time PIN. */
     Q_INVOKABLE bool beginVaultDeletion(const QString &vaultId);
 
