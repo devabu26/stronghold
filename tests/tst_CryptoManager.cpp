@@ -41,6 +41,11 @@ private slots:
     /** Invalid KDF identifiers or excessive parameters are rejected before derivation. */
     void rejectUnsafeKdfParameters();
 
+    /** Malformed envelope structure and KDF fields are rejected before derivation. */
+    void rejectMalformedEnvelopeStructure();
+    /** Truncated wrapped-key fields fail authentication on both unlock routes. */
+    void rejectTruncatedWrappedKeys();
+
     /** The independently generated recovery key must open the same vault. */
     void unlockWithRecoveryKey();
 
@@ -486,6 +491,109 @@ void CryptoManagerTests::rejectUnsafeKdfParameters()
     QVERIFY(!CryptoManager::unlockWithPassword(QStringLiteral("kdf-validation-password"),
                                                 unknownKdf, &secondKey, &error));
     QVERIFY(!secondKey.isValid());
+}
+
+
+void CryptoManagerTests::rejectMalformedEnvelopeStructure()
+{
+    QJsonObject valid;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("envelope-parser-password"),
+                                         &valid, &recoveryKey, &error), qPrintable(error));
+
+    QList<QJsonObject> malformed;
+
+    QJsonObject missingVaultId = valid;
+    missingVaultId.remove(QStringLiteral("vault_id"));
+    malformed.append(missingVaultId);
+
+    QJsonObject invalidVaultId = valid;
+    invalidVaultId.insert(QStringLiteral("vault_id"), QStringLiteral("not-base64!"));
+    malformed.append(invalidVaultId);
+
+    QJsonObject truncatedSalt = valid;
+    truncatedSalt.insert(QStringLiteral("password_salt"),
+                         QString::fromLatin1(QByteArray("short").toBase64()));
+    malformed.append(truncatedSalt);
+
+    QJsonObject unsupportedVersion = valid;
+    unsupportedVersion.insert(QStringLiteral("version"), 99);
+    malformed.append(unsupportedVersion);
+
+    QJsonObject wrongFormat = valid;
+    wrongFormat.insert(QStringLiteral("format"), QStringLiteral("other-format"));
+    malformed.append(wrongFormat);
+
+    QJsonObject stringOps = valid;
+    stringOps.insert(QStringLiteral("kdf_opslimit"), QStringLiteral("3"));
+    malformed.append(stringOps);
+
+    QJsonObject fractionalOps = valid;
+    fractionalOps.insert(QStringLiteral("kdf_opslimit"), 3.5);
+    malformed.append(fractionalOps);
+
+    QJsonObject tooFewOps = valid;
+    tooFewOps.insert(QStringLiteral("kdf_opslimit"),
+                     static_cast<double>(crypto_pwhash_OPSLIMIT_MIN - 1));
+    malformed.append(tooFewOps);
+
+    QJsonObject fractionalMemory = valid;
+    fractionalMemory.insert(QStringLiteral("kdf_memlimit"),
+                            static_cast<double>(crypto_pwhash_MEMLIMIT_MIN) + 0.5);
+    malformed.append(fractionalMemory);
+
+    for (int i = 0; i < malformed.size(); ++i) {
+        SecureKey key;
+        error.clear();
+        QVERIFY2(!CryptoManager::unlockWithPassword(
+                     QStringLiteral("envelope-parser-password"), malformed.at(i),
+                     &key, &error),
+                 qPrintable(QStringLiteral("Malformed envelope case %1 was accepted").arg(i)));
+        QVERIFY2(!key.isValid(),
+                 qPrintable(QStringLiteral("Malformed envelope case %1 left a valid key").arg(i)));
+    }
+}
+
+void CryptoManagerTests::rejectTruncatedWrappedKeys()
+{
+    QJsonObject valid;
+    QString recoveryKey;
+    QString error;
+    QVERIFY2(CryptoManager::createVault(QStringLiteral("truncated-envelope-password"),
+                                         &valid, &recoveryKey, &error), qPrintable(error));
+
+    QJsonObject shortPasswordNonce = valid;
+    shortPasswordNonce.insert(QStringLiteral("password_nonce"),
+                              QString::fromLatin1(QByteArray("short").toBase64()));
+    SecureKey passwordNonceKey;
+    QVERIFY(!CryptoManager::unlockWithPassword(QStringLiteral("truncated-envelope-password"),
+                                                shortPasswordNonce, &passwordNonceKey, &error));
+    QVERIFY(!passwordNonceKey.isValid());
+
+    QJsonObject shortPasswordCipher = valid;
+    shortPasswordCipher.insert(QStringLiteral("password_wrapped_key"),
+                               QString::fromLatin1(QByteArray("short").toBase64()));
+    SecureKey passwordCipherKey;
+    QVERIFY(!CryptoManager::unlockWithPassword(QStringLiteral("truncated-envelope-password"),
+                                                shortPasswordCipher, &passwordCipherKey, &error));
+    QVERIFY(!passwordCipherKey.isValid());
+
+    QJsonObject shortRecoveryNonce = valid;
+    shortRecoveryNonce.insert(QStringLiteral("recovery_nonce"),
+                              QString::fromLatin1(QByteArray("short").toBase64()));
+    SecureKey recoveryNonceKey;
+    QVERIFY(!CryptoManager::unlockWithRecoveryKey(recoveryKey, shortRecoveryNonce,
+                                                   &recoveryNonceKey, &error));
+    QVERIFY(!recoveryNonceKey.isValid());
+
+    QJsonObject shortRecoveryCipher = valid;
+    shortRecoveryCipher.insert(QStringLiteral("recovery_wrapped_key"),
+                               QString::fromLatin1(QByteArray("short").toBase64()));
+    SecureKey recoveryCipherKey;
+    QVERIFY(!CryptoManager::unlockWithRecoveryKey(recoveryKey, shortRecoveryCipher,
+                                                   &recoveryCipherKey, &error));
+    QVERIFY(!recoveryCipherKey.isValid());
 }
 
 QTEST_APPLESS_MAIN(CryptoManagerTests)
