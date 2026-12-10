@@ -6,12 +6,10 @@
 #include "CryptoManager.h"
 
 #include <QJsonValue>
-#include <QJsonDocument>
 #include <QtGlobal>
 
 #include <sodium.h>
 
-#include <cstring>
 #include <limits>
 
 namespace Stronghold {
@@ -324,7 +322,7 @@ bool CryptoManager::encryptRecord(const SecureKey &masterKey,
                                   QByteArray *sealed, QString *error)
 {
     if (!sealed || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
-        plaintext.size() > std::numeric_limits<int>::max() - NonceBytes - 4 ||
+        plaintext.size() > std::numeric_limits<int>::max() - NonceBytes - 4 - crypto_aead_xchacha20poly1305_ietf_ABYTES ||
         sodium_init() < 0) {
         if (error) *error = QStringLiteral("Invalid key, context, or plaintext size.");
         return false;
