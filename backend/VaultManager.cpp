@@ -194,6 +194,8 @@ VaultManager::~VaultManager()
     lockVault();
 }
 
+bool VaultManager::externalTransferActive() const { return m_externalTransferActive; }
+
 bool VaultManager::isUnlocked() const
 {
     return m_masterKey.isValid() && static_cast<bool>(m_activeStorage);
@@ -786,8 +788,14 @@ void VaultManager::clearRecoveryKey()
     emit recoveryKeyChanged();
 }
 
+void VaultManager::setExternalTransferActive(bool active)
+{
+    m_externalTransferActive = active;
+}
+
 void VaultManager::lockVault()
 {
+    m_externalTransferActive = false;
     const bool wasUnlocked = isUnlocked();
     m_masterKey.clear();
     m_activeStorage.reset();
