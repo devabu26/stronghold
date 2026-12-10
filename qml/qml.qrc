@@ -1,5 +1,9 @@
 <RCC>
     <qresource prefix="/">
-        <file>Main.qml</file>
+        <file>Landing.qml</file>
+        <file>Components/StoredFileList.qml</file>
+        <file>Pages/Photos.qml</file>
+        <file>Pages/Videos.qml</file>
+        <file>Pages/Files.qml</file>
     </qresource>
 </RCC>
