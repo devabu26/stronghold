@@ -10,6 +10,7 @@
 
 #include <sodium.h>
 
+#include <cstring>
 #include <limits>
 
 namespace Stronghold {
@@ -158,7 +159,7 @@ SecureKey::~SecureKey()
 
 SecureKey::SecureKey(SecureKey &&other) noexcept : m_valid(other.m_valid)
 {
-    sodium_memcpy(m_bytes, other.m_bytes, sizeof m_bytes);
+    std::memcpy(m_bytes, other.m_bytes, sizeof m_bytes);
     other.clear();
 }
 
@@ -166,7 +167,7 @@ SecureKey &SecureKey::operator=(SecureKey &&other) noexcept
 {
     if (this != &other) {
         clear();
-        sodium_memcpy(m_bytes, other.m_bytes, sizeof m_bytes);
+        std::memcpy(m_bytes, other.m_bytes, sizeof m_bytes);
         m_valid = other.m_valid;
         other.clear();
     }
