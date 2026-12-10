@@ -29,7 +29,7 @@ class VaultManager final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool unlocked READ isUnlocked NOTIFY unlockedChanged)
-    Q_PROPERTY(bool externalTransferActive READ externalTransferActive)
+    Q_PROPERTY(bool externalTransferActive READ externalTransferActive NOTIFY externalTransferActiveChanged)
     Q_PROPERTY(QString activeVaultId READ activeVaultId NOTIFY activeVaultChanged)
     Q_PROPERTY(QString activeVaultName READ activeVaultName NOTIFY activeVaultChanged)
     Q_PROPERTY(QStringList availableVaultIds READ availableVaultIds NOTIFY vaultListChanged)
@@ -102,6 +102,7 @@ public:
 
 signals:
     void unlockedChanged();
+    void externalTransferActiveChanged();
     void activeVaultChanged();
     void vaultListChanged();
     void recoveryKeyChanged();
