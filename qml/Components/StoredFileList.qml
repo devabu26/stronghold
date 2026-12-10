@@ -46,6 +46,14 @@ ColumnLayout {
 
     Connections {
         target: VaultManager
+        onUnlockedChanged: {
+            if (!VaultManager.unlocked) {
+                root.videoPreviews = ({})
+            } else if (root.mediaType === "videos") {
+                for (var i = 0; i < root.files.length; ++i)
+                    VaultManager.requestVideoPreview(root.files[i].id)
+            }
+        }
         onVideoPreviewReady: {
             var updated = {}
             for (var key in root.videoPreviews)
@@ -89,7 +97,8 @@ ColumnLayout {
                         id: photoThumbnail
                         anchors.fill: parent
                         visible: root.mediaType === "photos" && source.toString().length > 0
-                        source: ""
+                        source: root.mediaType === "photos" && VaultManager.unlocked
+                                ? VaultManager.previewImage(modelData.id) : ""
                         fillMode: Image.PreserveAspectFit
                         asynchronous: false
                         cache: false
@@ -101,7 +110,8 @@ ColumnLayout {
                         visible: root.mediaType === "videos" &&
                                  root.videoPreviews[modelData.id] !== undefined &&
                                  root.videoPreviews[modelData.id].length > 0
-                        source: visible ? root.videoPreviews[modelData.id] : ""
+                        source: VaultManager.unlocked && visible
+                                ? root.videoPreviews[modelData.id] : ""
                         fillMode: Image.PreserveAspectFit
                         asynchronous: true
                         cache: false
@@ -133,9 +143,7 @@ ColumnLayout {
                     }
 
                     Component.onCompleted: {
-                        if (root.mediaType === "photos")
-                            photoThumbnail.source = VaultManager.previewImage(modelData.id)
-                        else if (root.mediaType === "videos")
+                        if (root.mediaType === "videos")
                             VaultManager.requestVideoPreview(modelData.id)
                     }
                 }
