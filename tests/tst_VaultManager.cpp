@@ -25,6 +25,7 @@ private slots:
     void supportsRecoveryKeyUnlock();
     void rejectsInvalidCreationRequests();
     void recoveryKeyCanBeClearedAndVaultLocked();
+    void removesVaultOnlyAfterPinConfirmation();
 };
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
@@ -182,6 +183,56 @@ void VaultManagerTests::recoveryKeyCanBeClearedAndVaultLocked()
     QVERIFY(!manager.isUnlocked());
     QVERIFY(manager.activeVaultId().isEmpty());
     QVERIFY(manager.activeVaultName().isEmpty());
+}
+
+
+void VaultManagerTests::removesVaultOnlyAfterPinConfirmation()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Delete Me"),
+                                 QStringLiteral("deletion test password"),
+                                 QStringLiteral("deletion test password")),
+             qPrintable(manager.lastError()));
+    const QString vaultId = manager.activeVaultId();
+    const QString vaultPath = QDir(temporary.path()).filePath(
+        QStringLiteral("vaults/") + vaultId);
+    QVERIFY(QFileInfo(vaultPath).isDir());
+
+    // An unlocked vault must never be eligible for deletion.
+    QVERIFY(!manager.beginVaultDeletion(vaultId));
+    QVERIFY(QFileInfo(vaultPath).isDir());
+
+    manager.lockVault();
+    QVERIFY2(manager.beginVaultDeletion(vaultId), qPrintable(manager.lastError()));
+    const QString firstPin = manager.deletionPin();
+    QCOMPARE(firstPin.size(), 6);
+    QVERIFY(firstPin.at(0).isDigit());
+    QVERIFY(firstPin.at(5).isDigit());
+
+    const QString wrongPin = firstPin == QStringLiteral("000000")
+        ? QStringLiteral("000001") : QStringLiteral("000000");
+    QVERIFY(!manager.confirmVaultDeletion(vaultId, wrongPin));
+    QCOMPARE(manager.deletionPin(), firstPin);
+    QVERIFY(QFileInfo(vaultPath).isDir());
+
+    // Three incorrect attempts invalidate the one-time confirmation.
+    QVERIFY(!manager.confirmVaultDeletion(vaultId, wrongPin));
+    QVERIFY(!manager.confirmVaultDeletion(vaultId, wrongPin));
+    QVERIFY(manager.deletionPin().isEmpty());
+    QVERIFY(QFileInfo(vaultPath).isDir());
+
+    // A fresh confirmation can then remove the locked vault.
+    QVERIFY2(manager.beginVaultDeletion(vaultId), qPrintable(manager.lastError()));
+    const QString secondPin = manager.deletionPin();
+    QCOMPARE(secondPin.size(), 6);
+    QVERIFY2(manager.confirmVaultDeletion(vaultId, secondPin),
+             qPrintable(manager.lastError()));
+    QVERIFY(!QFileInfo::exists(vaultPath));
+    QVERIFY(manager.availableVaultIds().isEmpty());
+    QVERIFY(manager.availableVaultNames().isEmpty());
 }
 
 QTEST_APPLESS_MAIN(VaultManagerTests)
