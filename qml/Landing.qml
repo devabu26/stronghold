@@ -62,6 +62,7 @@ MainView {
 
     /** Open the appropriate Ubuntu Touch Content Hub source for this page. */
     function requestImport() {
+        VaultManager.setExternalTransferActive(true)
         if (screen === "photos") {
             importCategory = "Photos"
             activeTransfer = photoSource.request()
@@ -72,6 +73,8 @@ MainView {
             importCategory = "Documents"
             activeTransfer = documentSource.request()
         }
+        if (!activeTransfer)
+            VaultManager.setExternalTransferActive(false)
     }
 
     function openLibraryPage(page) {
@@ -577,6 +580,7 @@ MainView {
                 return
             if (root.activeTransfer.state === ContentTransfer.Collected) {
                 root.activeTransfer.finalize()
+                VaultManager.setExternalTransferActive(false)
             } else if (root.activeTransfer.state === ContentTransfer.Charged) {
                 var imported = 0
                 var items = root.activeTransfer.items
@@ -590,12 +594,14 @@ MainView {
                         imported++
                     }
                 }
+                VaultManager.setExternalTransferActive(false)
                 root.importMessage = imported > 0
                     ? i18n.tr("Successfully imported") + " " + imported
                       + " " + i18n.tr("file(s). Originals were left unchanged.")
                     : VaultManager.lastError
                 root.activeTransfer = null
             } else if (root.activeTransfer.state === ContentTransfer.Aborted) {
+                VaultManager.setExternalTransferActive(false)
                 root.importMessage = i18n.tr("Import cancelled.")
                 root.activeTransfer = null
             }
