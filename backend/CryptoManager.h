@@ -15,16 +15,17 @@ namespace Stronghold {
 /**
  * Owns a vault master key in a non-copyable, move-only container.
  * The key bytes are kept private to CryptoManager and are wiped when this
- * object is cleared, destroyed, or moved from. This reduces accidental key
- * copies; it cannot guarantee that every copy made by the OS or compiler is
- * erased from memory.
+ * object is cleared, destroyed, or moved from. Storage uses libsodium's
+ * guarded secure allocator, which attempts to lock the allocation in RAM.
+ * This reduces accidental key copies; it cannot guarantee that every copy
+ * made by the OS or compiler is erased from memory.
  */
 class SecureKey final
 {
 public:
-    /** Creates an invalid key container with zeroed key storage. */
+    /** Creates an invalid key container using guarded libsodium memory. */
     SecureKey();
-    /** Wipes the key bytes before this object is destroyed. */
+    /** Wipes and releases protected key storage before destruction. */
     ~SecureKey();
     SecureKey(const SecureKey &) = delete;
     SecureKey &operator=(const SecureKey &) = delete;
