@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QBuffer>
+#include <QFileInfo>
 #include <sodium.h>
 
 using namespace Stronghold;
