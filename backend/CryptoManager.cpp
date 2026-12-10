@@ -109,27 +109,27 @@ bool openMasterKey(const QByteArray &nonceEncoded,
                    const QByteArray &cipherEncoded,
                    const unsigned char *wrappingKey,
                    const QByteArray &aad,
-                   SecureKey *masterKey)
+                   unsigned char *masterKeyOut)
 {
     const QByteArray nonce = QByteArray::fromBase64(nonceEncoded);
     const QByteArray cipher = QByteArray::fromBase64(cipherEncoded);
     if (nonce.size() != NonceBytes ||
-        cipher.size() != MasterKeyBytes + crypto_aead_xchacha20poly1305_ietf_ABYTES)
+        cipher.size() != MasterKeyBytes + crypto_aead_xchacha20poly1305_ietf_ABYTES ||
+        nonce.toBase64() != nonceEncoded || cipher.toBase64() != cipherEncoded)
         return false;
 
     unsigned long long plainLength = 0;
     if (crypto_aead_xchacha20poly1305_ietf_decrypt(
-            masterKey->m_bytes, &plainLength, nullptr,
+            masterKeyOut, &plainLength, nullptr,
             reinterpret_cast<const unsigned char *>(cipher.constData()),
             static_cast<unsigned long long>(cipher.size()),
             reinterpret_cast<const unsigned char *>(aad.constData()),
             static_cast<unsigned long long>(aad.size()),
             reinterpret_cast<const unsigned char *>(nonce.constData()),
             wrappingKey) != 0 || plainLength != MasterKeyBytes) {
-        masterKey->clear();
+        sodium_memzero(masterKeyOut, MasterKeyBytes);
         return false;
     }
-    masterKey->m_valid = true;
     return true;
 }
 
@@ -273,9 +273,12 @@ bool CryptoManager::unlockWithPassword(const QString &password,
     const QByteArray nonce = envelope.value(QStringLiteral("password_nonce")).toString().toLatin1();
     const QByteArray cipher = envelope.value(QStringLiteral("password_wrapped_key")).toString().toLatin1();
     const bool ok = openMasterKey(nonce, cipher, passwordKey,
-                                  wrapAssociatedData(vaultId, "password"), masterKey);
+                                  wrapAssociatedData(vaultId, "password"), masterKey->m_bytes);
     sodium_memzero(passwordKey, sizeof passwordKey);
-    if (!ok && error) *error = QStringLiteral("Incorrect password or damaged vault data.");
+    if (ok)
+        masterKey->m_valid = true;
+    else if (error)
+        *error = QStringLiteral("Incorrect password or damaged vault data.");
     return ok;
 }
 
@@ -293,7 +296,7 @@ bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
         return false;
 
     const QByteArray encoded = recoveryKeyHex.toLatin1();
-    const QByteArray recoveryKey = QByteArray::fromHex(encoded);
+    QByteArray recoveryKey = QByteArray::fromHex(encoded);
     if (encoded.size() != RecoveryKeyBytes * 2 ||
         recoveryKey.size() != RecoveryKeyBytes ||
         recoveryKey.toHex() != encoded.toLower()) {
@@ -305,8 +308,12 @@ bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
     const QByteArray cipher = envelope.value(QStringLiteral("recovery_wrapped_key")).toString().toLatin1();
     const bool ok = openMasterKey(nonce, cipher,
                                   reinterpret_cast<const unsigned char *>(recoveryKey.constData()),
-                                  wrapAssociatedData(vaultId, "recovery"), masterKey);
-    if (!ok && error) *error = QStringLiteral("Incorrect recovery key or damaged vault data.");
+                                  wrapAssociatedData(vaultId, "recovery"), masterKey->m_bytes);
+    sodium_memzero(recoveryKey.data(), static_cast<size_t>(recoveryKey.size()));
+    if (ok)
+        masterKey->m_valid = true;
+    else if (error)
+        *error = QStringLiteral("Incorrect recovery key or damaged vault data.");
     return ok;
 }
 
