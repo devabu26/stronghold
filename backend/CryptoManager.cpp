@@ -26,6 +26,29 @@ const int MasterKeyBytes = crypto_kdf_KEYBYTES;
 const int RecoveryKeyBytes = 32;
 const int EnvelopeVersion = 1;
 
+/**
+ * Best-effort cleanup for a private QString copy. Detaching first ensures
+ * this instance does not overwrite another implicitly-shared QString value.
+ * Other copies held by Qt/QML or the caller remain outside this object's control.
+ */
+class ScopedQStringWiper final
+{
+public:
+    explicit ScopedQStringWiper(QString *value) : m_value(value) {}
+    ~ScopedQStringWiper()
+    {
+        if (m_value && !m_value->isEmpty()) {
+            m_value->detach();
+            m_value->fill(QChar(0));
+            m_value->clear();
+        }
+    }
+    ScopedQStringWiper(const ScopedQStringWiper &) = delete;
+    ScopedQStringWiper &operator=(const ScopedQStringWiper &) = delete;
+private:
+    QString *m_value;
+};
+
 /** Base64-encodes binary envelope data for JSON-safe storage. */
 QByteArray encode(const unsigned char *data, int size)
 {
@@ -350,10 +373,11 @@ void SecureKey::clear()
  * is returned once, and an optional SecureKey receives ownership of the new
  * master key. All raw stack buffers are wiped on exit.
  */
-bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
+bool CryptoManager::createVault(QString password, QJsonObject *envelope,
                                 QString *recoveryKeyHex, QString *error,
                                 SecureKey *masterKeyOut)
 {
+    const ScopedQStringWiper wipePassword(&password);
     if (masterKeyOut)
         masterKeyOut->clear();
     if (!envelope || !recoveryKeyHex || (masterKeyOut && !masterKeyOut->m_bytes) ||
@@ -428,10 +452,11 @@ bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
  * Unlock through the password route: validate public envelope fields, derive
  * the password key, then authenticate/decrypt the master key into SecureKey.
  */
-bool CryptoManager::unlockWithPassword(const QString &password,
+bool CryptoManager::unlockWithPassword(QString password,
                                        const QJsonObject &envelope,
                                        SecureKey *masterKey, QString *error)
 {
+    const ScopedQStringWiper wipePassword(&password);
     if (!masterKey || !masterKey->m_bytes || sodium_init() < 0) {
         if (error) *error = QStringLiteral("Cryptography or protected key memory is unavailable.");
         return false;
@@ -464,10 +489,11 @@ bool CryptoManager::unlockWithPassword(const QString &password,
  * Unlock through the independent recovery route. The supplied hex key is
  * validated, used only for authenticated decryption, and wiped afterwards.
  */
-bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
+bool CryptoManager::unlockWithRecoveryKey(QString recoveryKeyHex,
                                           const QJsonObject &envelope,
                                           SecureKey *masterKey, QString *error)
 {
+    const ScopedQStringWiper wipeRecoveryKey(&recoveryKeyHex);
     if (!masterKey || !masterKey->m_bytes || sodium_init() < 0) {
         if (error) *error = QStringLiteral("Cryptography or protected key memory is unavailable.");
         return false;
