@@ -278,9 +278,9 @@ quint32 decodeLength(const unsigned char input[4])
 SecureKey::SecureKey() : m_bytes(nullptr), m_valid(false)
 {
     if (sodium_init() >= 0)
-        m_bytes = static_cast<unsigned char *>(sodium_malloc(32));
+        m_bytes = static_cast<unsigned char *>(sodium_malloc(MasterKeyBytes));
     if (m_bytes)
-        sodium_memzero(m_bytes, 32);
+        sodium_memzero(m_bytes, MasterKeyBytes);
 }
 
 /** Release the protected allocation; sodium_free wipes it before release. */
@@ -343,7 +343,7 @@ bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
         masterKeyOut->clear();
     if (!envelope || !recoveryKeyHex || (masterKeyOut && !masterKeyOut->m_bytes) ||
         password.isEmpty() || password.size() > 1024) {
-        if (error) *error = QStringLiteral("A non-empty password and output values are required.");
+        if (error) *error = QStringLiteral("A password, output values, and protected key memory are required.");
         return false;
     }
     if (sodium_init() < 0) {
@@ -454,7 +454,7 @@ bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
                                           SecureKey *masterKey, QString *error)
 {
     if (!masterKey || !masterKey->m_bytes || sodium_init() < 0) {
-        if (error) *error = QStringLiteral("Cryptography is unavailable.");
+        if (error) *error = QStringLiteral("Cryptography or protected key memory is unavailable.");
         return false;
     }
     masterKey->clear();
