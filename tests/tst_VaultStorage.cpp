@@ -298,5 +298,6 @@ void VaultStorageTests::integrityRejectsUnindexedPayload()
     QCOMPARE(verifiedFiles, qint64(77));
     QCOMPARE(verifiedBytes, qint64(88));
 }
-\nQTEST_APPLESS_MAIN(VaultStorageTests)
+
+QTEST_APPLESS_MAIN(VaultStorageTests)
 #include "tst_VaultStorage.moc"
