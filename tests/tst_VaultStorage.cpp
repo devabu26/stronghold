@@ -75,6 +75,13 @@ void VaultStorageTests::createImportListExportAndRemove()
     QCOMPARE(entries.first().name, QStringLiteral("secret-name.bin"));
     QCOMPARE(entries.first().size, qint64(original.size()));
 
+    qint64 verifiedFiles = -1;
+    qint64 verifiedBytes = -1;
+    QVERIFY2(storage.verifyIntegrity(key, &verifiedFiles, &verifiedBytes, &error),
+             qPrintable(error));
+    QCOMPARE(verifiedFiles, qint64(1));
+    QCOMPARE(verifiedBytes, qint64(original.size()));
+
     const QString outputPath = temporary.filePath(QStringLiteral("exported.bin"));
     QVERIFY2(storage.exportFile(key, id, outputPath, &error), qPrintable(error));
     QFile output(outputPath);
@@ -141,6 +148,13 @@ void VaultStorageTests::tamperedFileDoesNotPublishPlaintext()
     QVERIFY(encrypted.resize(0));
     QCOMPARE(encrypted.write(bytes), qint64(bytes.size()));
     encrypted.close();
+
+    qint64 verifiedFiles = 123;
+    qint64 verifiedBytes = 456;
+    QVERIFY(!storage.verifyIntegrity(key, &verifiedFiles, &verifiedBytes, &error));
+    // Failed verification must not publish misleading partial success counts.
+    QCOMPARE(verifiedFiles, qint64(123));
+    QCOMPARE(verifiedBytes, qint64(456));
 
     const QString outputPath = temporary.filePath(QStringLiteral("must-not-exist.txt"));
     QVERIFY(!storage.exportFile(key, id, outputPath, &error));
