@@ -8,6 +8,7 @@
 #include <QJsonValue>
 #include <QIODevice>
 #include <QtGlobal>
+#include <QDebug>
 
 #include <sodium.h>
 
@@ -275,18 +276,23 @@ quint32 decodeLength(const unsigned char input[4])
  * attempts to lock this allocation in RAM and protects it with guard pages;
  * the allocation is kept separate from ordinary Qt-managed buffers.
  */
-SecureKey::SecureKey() : m_bytes(nullptr), m_valid(false)
+SecureKey::SecureKey() : m_bytes(nullptr), m_valid(false), m_memoryLocked(false)
 {
     if (sodium_init() >= 0)
         m_bytes = static_cast<unsigned char *>(sodium_malloc(MasterKeyBytes));
-    if (m_bytes)
+    if (m_bytes) {
         sodium_memzero(m_bytes, MasterKeyBytes);
+        m_memoryLocked = (sodium_mlock(m_bytes, MasterKeyBytes) == 0);
+        if (!m_memoryLocked)
+            qWarning() << "Stronghold: operating system could not lock master-key memory; guarded allocation remains active.";
+    }
 }
 
 /** Release the protected allocation; sodium_free wipes it before release. */
 SecureKey::~SecureKey()
 {
     m_valid = false;
+    m_memoryLocked = false;
     if (m_bytes) {
         sodium_free(m_bytes);
         m_bytes = nullptr;
@@ -295,10 +301,11 @@ SecureKey::~SecureKey()
 
 /** Transfer the protected allocation without copying key material. */
 SecureKey::SecureKey(SecureKey &&other) noexcept
-    : m_bytes(other.m_bytes), m_valid(other.m_valid)
+    : m_bytes(other.m_bytes), m_valid(other.m_valid), m_memoryLocked(other.m_memoryLocked)
 {
     other.m_bytes = nullptr;
     other.m_valid = false;
+    other.m_memoryLocked = false;
 }
 
 /** Release this allocation, then take ownership of the source allocation. */
@@ -309,8 +316,10 @@ SecureKey &SecureKey::operator=(SecureKey &&other) noexcept
             sodium_free(m_bytes);
         m_bytes = other.m_bytes;
         m_valid = other.m_valid;
+        m_memoryLocked = other.m_memoryLocked;
         other.m_bytes = nullptr;
         other.m_valid = false;
+        other.m_memoryLocked = false;
     }
     return *this;
 }
@@ -319,6 +328,12 @@ SecureKey &SecureKey::operator=(SecureKey &&other) noexcept
 bool SecureKey::isValid() const
 {
     return m_bytes != nullptr && m_valid;
+}
+
+/** Report the result of the operating-system memory-lock request. */
+bool SecureKey::isMemoryLocked() const
+{
+    return m_memoryLocked;
 }
 
 /** Overwrite all key bytes while retaining the allocation for reuse. */
