@@ -201,6 +201,7 @@ MainView {
 
                                 Icon {
                                     id: removeIcon
+                                    z: 2
                                     anchors.right: parent.right
                                     anchors.rightMargin: units.gu(1)
                                     anchors.verticalCenter: nameBanner.verticalCenter
