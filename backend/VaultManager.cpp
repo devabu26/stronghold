@@ -211,7 +211,7 @@ void VaultManager::clearRecoveryKey()
 {
     if (m_recoveryKey.isEmpty())
         return;
-    m_recoveryKey.fill(QLatin1Char('\\0'));
+    m_recoveryKey.fill(QChar(0));
     m_recoveryKey.clear();
     emit recoveryKeyChanged();
 }
