@@ -30,7 +30,7 @@ const unsigned long long CurrentKdfOpsLimit = crypto_pwhash_OPSLIMIT_INTERACTIVE
 const size_t CurrentKdfMemLimit = crypto_pwhash_MEMLIMIT_INTERACTIVE;
 // Bounds prevent a tampered envelope from requesting unreasonable KDF work.
 const unsigned long long MaximumKdfOpsLimit = 10;
-const size_t MaximumKdfMemLimit = static_cast<size_t>(1024) * 1024 * 1024;
+const size_t MaximumKdfMemLimit = static_cast<size_t>(256) * 1024 * 1024;
 
 /**
  * Best-effort cleanup for a private QString copy. Detaching first ensures
