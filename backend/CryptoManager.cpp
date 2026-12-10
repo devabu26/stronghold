@@ -270,33 +270,47 @@ quint32 decodeLength(const unsigned char input[4])
 
 } // namespace
 
-/** Start with no usable key and zero all key storage. */
-SecureKey::SecureKey() : m_valid(false)
+/**
+ * Allocate key storage using libsodium's guarded secure allocator. libsodium
+ * attempts to lock this allocation in RAM and protects it with guard pages;
+ * the allocation is kept separate from ordinary Qt-managed buffers.
+ */
+SecureKey::SecureKey() : m_bytes(nullptr), m_valid(false)
 {
-    sodium_memzero(m_bytes, sizeof m_bytes);
+    if (sodium_init() >= 0)
+        m_bytes = static_cast<unsigned char *>(sodium_malloc(32));
+    if (m_bytes)
+        sodium_memzero(m_bytes, 32);
 }
 
-/** Ensure key material is wiped when its owner leaves scope. */
+/** Release the protected allocation; sodium_free wipes it before release. */
 SecureKey::~SecureKey()
 {
-    clear();
+    m_valid = false;
+    if (m_bytes) {
+        sodium_free(m_bytes);
+        m_bytes = nullptr;
+    }
 }
 
-/** Move key bytes into this object, then invalidate and wipe the source. */
-SecureKey::SecureKey(SecureKey &&other) noexcept : m_valid(other.m_valid)
+/** Transfer the protected allocation without copying key material. */
+SecureKey::SecureKey(SecureKey &&other) noexcept
+    : m_bytes(other.m_bytes), m_valid(other.m_valid)
 {
-    std::memcpy(m_bytes, other.m_bytes, sizeof m_bytes);
-    other.clear();
+    other.m_bytes = nullptr;
+    other.m_valid = false;
 }
 
-/** Wipe any existing key before taking ownership from the source object. */
+/** Release this allocation, then take ownership of the source allocation. */
 SecureKey &SecureKey::operator=(SecureKey &&other) noexcept
 {
     if (this != &other) {
-        clear();
-        std::memcpy(m_bytes, other.m_bytes, sizeof m_bytes);
+        if (m_bytes)
+            sodium_free(m_bytes);
+        m_bytes = other.m_bytes;
         m_valid = other.m_valid;
-        other.clear();
+        other.m_bytes = nullptr;
+        other.m_valid = false;
     }
     return *this;
 }
@@ -304,13 +318,14 @@ SecureKey &SecureKey::operator=(SecureKey &&other) noexcept
 /** Report key availability without exposing the key bytes. */
 bool SecureKey::isValid() const
 {
-    return m_valid;
+    return m_bytes != nullptr && m_valid;
 }
 
-/** Overwrite all key bytes and mark this container unusable. */
+/** Overwrite all key bytes while retaining the allocation for reuse. */
 void SecureKey::clear()
 {
-    sodium_memzero(m_bytes, sizeof m_bytes);
+    if (m_bytes)
+        sodium_memzero(m_bytes, 32);
     m_valid = false;
 }
 
@@ -326,7 +341,8 @@ bool CryptoManager::createVault(const QString &password, QJsonObject *envelope,
 {
     if (masterKeyOut)
         masterKeyOut->clear();
-    if (!envelope || !recoveryKeyHex || password.isEmpty() || password.size() > 1024) {
+    if (!envelope || !recoveryKeyHex || (masterKeyOut && !masterKeyOut->m_bytes) ||
+        password.isEmpty() || password.size() > 1024) {
         if (error) *error = QStringLiteral("A non-empty password and output values are required.");
         return false;
     }
@@ -401,8 +417,8 @@ bool CryptoManager::unlockWithPassword(const QString &password,
                                        const QJsonObject &envelope,
                                        SecureKey *masterKey, QString *error)
 {
-    if (!masterKey || sodium_init() < 0) {
-        if (error) *error = QStringLiteral("Cryptography is unavailable.");
+    if (!masterKey || !masterKey->m_bytes || sodium_init() < 0) {
+        if (error) *error = QStringLiteral("Cryptography or protected key memory is unavailable.");
         return false;
     }
     masterKey->clear();
@@ -588,7 +604,7 @@ bool CryptoManager::encryptStream(const SecureKey &masterKey,
                                   QIODevice *input, QIODevice *output,
                                   QString *error)
 {
-    if (!masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
+    if (!masterKey.m_bytes || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         !input || !output || input == output ||
         !input->isOpen() || !input->isReadable() ||
         !output->isOpen() || !output->isWritable() || sodium_init() < 0) {
