@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <memory>
 
 namespace Stronghold {
@@ -34,6 +35,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QStringList availableVaultNames READ availableVaultNames NOTIFY vaultListChanged)
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged)
     Q_PROPERTY(QString deletionPin READ deletionPin NOTIFY deletionPinChanged)
+    Q_PROPERTY(QVariantList files READ files NOTIFY filesChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
 public:
@@ -48,6 +50,7 @@ public:
     QStringList availableVaultNames() const;
     QString recoveryKey() const;
     QString deletionPin() const;
+    QVariantList files() const;
     QString lastError() const;
 
     /** Scan vault metadata without opening or decrypting vault contents. */
@@ -65,6 +68,16 @@ public:
     Q_INVOKABLE bool createVault(const QString &name,
                                  const QString &password,
                                  const QString &passwordConfirmation);
+
+    /** Refresh decrypted file metadata for the currently unlocked vault. */
+    Q_INVOKABLE bool refreshFiles();
+
+    /** Import a local source file into encrypted storage; the original is never deleted. */
+    Q_INVOKABLE bool importFile(const QString &sourcePath,
+                                const QString &displayName,
+                                const QString &mimeType,
+                                const QString &category,
+                                const QString &folderId = QString());
 
     /** Start a locked-vault deletion confirmation and generate a one-time PIN. */
     Q_INVOKABLE bool beginVaultDeletion(const QString &vaultId);
@@ -87,6 +100,7 @@ signals:
     void vaultListChanged();
     void recoveryKeyChanged();
     void deletionPinChanged();
+    void filesChanged();
     void lastErrorChanged();
     void vaultCreated();
 
@@ -105,6 +119,7 @@ private:
     QString m_deletionPin;
     QString m_pendingDeletionVaultId;
     int m_deletionPinAttempts = 0;
+    QVariantList m_files;
     QString m_lastError;
     SecureKey m_masterKey;
     std::unique_ptr<VaultStorage> m_activeStorage;
