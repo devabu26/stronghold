@@ -28,6 +28,8 @@ const QFile::Permissions PrivateDirectoryPermissions =
 const QFile::Permissions PrivateFilePermissions =
     QFile::ReadOwner | QFile::WriteOwner;
 const qint64 MaximumEnvelopeBytes = 64 * 1024;
+const qint64 MaximumVaultInfoBytes = 4096;
+const QString VaultInfoFileName = QStringLiteral("vault.info");
 
 void assignError(QString *error, const QString &message)
 {
@@ -61,6 +63,61 @@ bool makePrivateDirectory(const QString &path, QString *error)
         assignError(error, QStringLiteral("Could not secure the vault storage directory permissions."));
         return false;
     }
+    return true;
+}
+
+/** Atomically save the public, non-secret display name with private permissions. */
+bool writeVaultInfo(const QString &path, const QString &name, QString *error)
+{
+    QJsonObject info;
+    info.insert(QStringLiteral("format"), 1);
+    info.insert(QStringLiteral("name"), name);
+    const QByteArray data = QJsonDocument(info).toJson(QJsonDocument::Compact);
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        assignError(error, QStringLiteral("Could not create the vault display information."));
+        return false;
+    }
+    if (!file.setPermissions(PrivateFilePermissions) ||
+        file.write(data) != data.size() || !file.commit()) {
+        file.cancelWriting();
+        assignError(error, QStringLiteral("Could not securely save the vault display information."));
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Read the non-secret display name for the locked picker. This value is
+ * cosmetic only: it is never used to authenticate, unlock, or select a path.
+ */
+bool readVaultInfo(const QString &path, QString *name)
+{
+    const QFileInfo info(path);
+    if (!name || info.isSymLink() || !info.isFile() ||
+        info.size() <= 0 || info.size() > MaximumVaultInfoBytes)
+        return false;
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray bytes = file.readAll();
+    if (bytes.size() != info.size())
+        return false;
+
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject())
+        return false;
+
+    const QJsonObject object = document.object();
+    const QString value = object.value(QStringLiteral("name")).toString().trimmed();
+    if (object.value(QStringLiteral("format")).toInt() != 1 ||
+        value.isEmpty() || value.size() > 80)
+        return false;
+
+    *name = value;
     return true;
 }
 
@@ -140,6 +197,7 @@ bool VaultManager::isUnlocked() const
 QString VaultManager::activeVaultId() const { return m_activeVaultId; }
 QString VaultManager::activeVaultName() const { return m_activeVaultName; }
 QStringList VaultManager::availableVaultIds() const { return m_availableVaultIds; }
+QStringList VaultManager::availableVaultNames() const { return m_availableVaultNames; }
 QString VaultManager::recoveryKey() const { return m_recoveryKey; }
 QString VaultManager::lastError() const { return m_lastError; }
 
@@ -167,6 +225,7 @@ bool VaultManager::refreshVaults()
     const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
     const QFileInfo rootInfo(vaultsPath);
     QStringList discovered;
+    QStringList discoveredNames;
 
     // A missing vault directory is a normal first-run state, not an error.
     if (rootInfo.exists()) {
@@ -187,21 +246,28 @@ bool VaultManager::refreshVaults()
             if (vaultInfo.isSymLink() || !vaultInfo.isDir())
                 continue;
 
-            // Discovery checks only the envelope's presence and file type.
-            // Authentication and index validation happen when the user unlocks.
+            // Discovery checks the envelope and public display metadata only.
+            // Authentication and encrypted-index validation happen on unlock.
             const QFileInfo envelopeInfo(directory.filePath(
                 name + QStringLiteral("/vault.envelope")));
             if (envelopeInfo.isSymLink() || !envelopeInfo.isFile() ||
                 envelopeInfo.size() <= 0 || envelopeInfo.size() > MaximumEnvelopeBytes)
                 continue;
 
+            QString displayName;
+            if (!readVaultInfo(directory.filePath(
+                    name + QLatin1Char('/') + VaultInfoFileName), &displayName))
+                displayName = QStringLiteral("Unnamed vault");
+
             discovered.append(name);
+            discoveredNames.append(displayName);
         }
     }
 
-    std::sort(discovered.begin(), discovered.end());
-    if (m_availableVaultIds != discovered) {
+    if (m_availableVaultIds != discovered ||
+        m_availableVaultNames != discoveredNames) {
         m_availableVaultIds = discovered;
+        m_availableVaultNames = discoveredNames;
         emit vaultListChanged();
     }
     return true;
@@ -285,6 +351,7 @@ bool VaultManager::unlockVault(const QString &vaultId, const QString &credential
     }
 
     // Commit the unlocked state only after the key and encrypted index verify.
+    // The encrypted index remains authoritative for the actual vault name.
     m_masterKey = std::move(unlockedKey);
     m_activeStorage = std::move(storage);
     m_activeVaultId = vaultId;
@@ -339,7 +406,8 @@ bool VaultManager::createVault(const QString &name,
     }
 
     // Derive the on-disk directory name from the random vault ID, not from
-    // the user-visible name. The display name remains encrypted in the index.
+    // the user-visible name. The name is duplicated in vault.info for display
+    // while locked; the encrypted index remains authoritative after unlock.
     const auto wipeRecovery = [&recovery]() {
         recovery.fill(QChar(0));
         recovery.clear();
@@ -374,7 +442,9 @@ bool VaultManager::createVault(const QString &name,
     VaultStorage stagingStorage(stagingPath);
     if (!stagingStorage.createNew(newMasterKey, cleanName, &error) ||
         !writeEnvelope(QDir(stagingPath).filePath(QStringLiteral("vault.envelope")),
-                       envelope, &error)) {
+                       envelope, &error) ||
+        !writeVaultInfo(QDir(stagingPath).filePath(VaultInfoFileName),
+                        cleanName, &error)) {
         QDir(stagingPath).removeRecursively();
         QFile::remove(stagingPath + QStringLiteral(".lock"));
         wipeRecovery();
