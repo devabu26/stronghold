@@ -21,6 +21,8 @@ class VaultManagerTests final : public QObject
 
 private slots:
     void createsPrivateVaultWithEncryptedName();
+    void discoversAndUnlocksExistingVault();
+    void supportsRecoveryKeyUnlock();
     void rejectsInvalidCreationRequests();
     void recoveryKeyCanBeClearedAndVaultLocked();
 };
@@ -70,6 +72,67 @@ void VaultManagerTests::createsPrivateVaultWithEncryptedName()
     QString recoveredName;
     QVERIFY2(storage.readVaultName(unlockedKey, &recoveredName, &error), qPrintable(error));
     QCOMPARE(recoveredName, QStringLiteral("Personal Documents"));
+}
+
+void VaultManagerTests::discoversAndUnlocksExistingVault()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QString vaultId;
+    {
+        VaultManager creator(temporary.path());
+        QVERIFY2(creator.createVault(QStringLiteral("Family Archive"),
+                                     QStringLiteral("archive password"),
+                                     QStringLiteral("archive password")),
+                 qPrintable(creator.lastError()));
+        vaultId = creator.activeVaultId();
+        creator.clearRecoveryKey();
+        creator.lockVault();
+    }
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.refreshVaults(), qPrintable(manager.lastError()));
+    QCOMPARE(manager.availableVaultIds(), QStringList() << vaultId);
+    QVERIFY(!manager.isUnlocked());
+    QVERIFY(manager.activeVaultName().isEmpty());
+
+    QVERIFY(!manager.unlockVaultWithPassword(vaultId, QStringLiteral("wrong password")));
+    QVERIFY(!manager.isUnlocked());
+    QVERIFY(!manager.lastError().isEmpty());
+
+    QVERIFY2(manager.unlockVaultWithPassword(vaultId, QStringLiteral("archive password")),
+             qPrintable(manager.lastError()));
+    QVERIFY(manager.isUnlocked());
+    QCOMPARE(manager.activeVaultId(), vaultId);
+    QCOMPARE(manager.activeVaultName(), QStringLiteral("Family Archive"));
+}
+
+void VaultManagerTests::supportsRecoveryKeyUnlock()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QString vaultId;
+    QString recoveryKey;
+    {
+        VaultManager creator(temporary.path());
+        QVERIFY2(creator.createVault(QStringLiteral("Recovery Test"),
+                                     QStringLiteral("recovery password"),
+                                     QStringLiteral("recovery password")),
+                 qPrintable(creator.lastError()));
+        vaultId = creator.activeVaultId();
+        recoveryKey = creator.recoveryKey();
+        creator.clearRecoveryKey();
+        creator.lockVault();
+    }
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.refreshVaults(), qPrintable(manager.lastError()));
+    QVERIFY2(manager.unlockVaultWithRecoveryKey(vaultId, recoveryKey),
+             qPrintable(manager.lastError()));
+    QVERIFY(manager.isUnlocked());
+    QCOMPARE(manager.activeVaultName(), QStringLiteral("Recovery Test"));
 }
 
 void VaultManagerTests::rejectsInvalidCreationRequests()
