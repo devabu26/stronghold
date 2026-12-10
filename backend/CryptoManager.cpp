@@ -453,7 +453,7 @@ bool CryptoManager::unlockWithRecoveryKey(const QString &recoveryKeyHex,
                                           const QJsonObject &envelope,
                                           SecureKey *masterKey, QString *error)
 {
-    if (!masterKey || sodium_init() < 0) {
+    if (!masterKey || !masterKey->m_bytes || sodium_init() < 0) {
         if (error) *error = QStringLiteral("Cryptography is unavailable.");
         return false;
     }
@@ -498,7 +498,7 @@ bool CryptoManager::encryptRecord(const SecureKey &masterKey,
                                   const QByteArray &plaintext,
                                   QByteArray *sealed, QString *error)
 {
-    if (!sealed || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
+    if (!sealed || !masterKey.m_bytes || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         plaintext.size() > std::numeric_limits<int>::max() - NonceBytes - 4 - crypto_aead_xchacha20poly1305_ietf_ABYTES ||
         sodium_init() < 0) {
         if (error) *error = QStringLiteral("Invalid key, context, or plaintext size.");
@@ -556,7 +556,7 @@ bool CryptoManager::decryptRecord(const SecureKey &masterKey,
         sodium_memzero(plaintext->data(), static_cast<size_t>(plaintext->size()));
         plaintext->clear();
     }
-    if (!plaintext || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
+    if (!plaintext || !masterKey.m_bytes || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         sealed.size() < 4 + NonceBytes + crypto_aead_xchacha20poly1305_ietf_ABYTES ||
         sealed.left(4) != QByteArray("SHR1", 4) || sodium_init() < 0) {
         if (error) *error = QStringLiteral("Invalid key or encrypted record.");
@@ -716,7 +716,7 @@ bool CryptoManager::decryptStream(const SecureKey &masterKey,
                                   QIODevice *input, QIODevice *output,
                                   QString *error)
 {
-    if (!masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
+    if (!masterKey.m_bytes || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         !input || !output || input == output ||
         !input->isOpen() || !input->isReadable() ||
         !output->isOpen() || !output->isWritable() || sodium_init() < 0) {
