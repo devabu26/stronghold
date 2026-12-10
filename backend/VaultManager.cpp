@@ -798,7 +798,10 @@ void VaultManager::setExternalTransferActive(bool active)
 
 void VaultManager::lockVault()
 {
-    m_externalTransferActive = false;
+    if (m_externalTransferActive) {
+        m_externalTransferActive = false;
+        emit externalTransferActiveChanged();
+    }
     const bool wasUnlocked = isUnlocked();
     m_masterKey.clear();
     m_activeStorage.reset();
