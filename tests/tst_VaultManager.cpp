@@ -29,6 +29,7 @@ private slots:
     void removesVaultOnlyAfterPinConfirmation();
     void importsFileAndPreservesOriginal();
     void deletesImportedFileOnlyAfterExplicitRequest();
+    void createsNestedFoldersAndOrganisesImportedFiles();
 };
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
@@ -322,6 +323,57 @@ void VaultManagerTests::removesVaultOnlyAfterPinConfirmation()
     QVERIFY(!QFileInfo::exists(vaultPath));
     QVERIFY(manager.availableVaultIds().isEmpty());
     QVERIFY(manager.availableVaultNames().isEmpty());
+}
+
+void VaultManagerTests::createsNestedFoldersAndOrganisesImportedFiles()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Folder Test"),
+                                 QStringLiteral("folder test password"),
+                                 QStringLiteral("folder test password")),
+             qPrintable(manager.lastError()));
+
+    QVERIFY2(manager.createFolder(QStringLiteral("Travel")),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.folders().size(), 1);
+    const QString parentId = manager.folders().first().toMap()
+                                 .value(QStringLiteral("id")).toString();
+    QVERIFY(!parentId.isEmpty());
+
+    QVERIFY2(manager.createFolder(QStringLiteral("2026"), parentId),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.folders().size(), 2);
+    const QString childId = manager.folders().last().toMap()
+                                .value(QStringLiteral("id")).toString();
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("ticket.pdf"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write("ticket"), qint64(6));
+    source.close();
+
+    QVERIFY2(manager.importFile(sourcePath, QStringLiteral("ticket.pdf"),
+                                QStringLiteral("application/pdf"),
+                                QStringLiteral("Documents"), childId),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.files().size(), 1);
+    QCOMPARE(manager.files().first().toMap()
+                 .value(QStringLiteral("folderId")).toString(), childId);
+
+    const QString fileId = manager.files().first().toMap()
+                               .value(QStringLiteral("id")).toString();
+    QVERIFY2(manager.moveFileToFolder(fileId, QString()),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.files().first().toMap()
+                 .value(QStringLiteral("folderId")).toString(), QString());
+
+    QVERIFY2(manager.removeFolder(childId), qPrintable(manager.lastError()));
+    QVERIFY2(manager.removeFolder(parentId), qPrintable(manager.lastError()));
+    QVERIFY(manager.folders().isEmpty());
+    QVERIFY(QFileInfo::exists(sourcePath));
 }
 
 QTEST_APPLESS_MAIN(VaultManagerTests)
