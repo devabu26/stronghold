@@ -584,8 +584,7 @@ MainView {
                         VaultManager.lockVault()
                         root.showVaults()
                     }
-                }
-                ,
+                },
                 Action {
                     iconName: "info"
                     text: i18n.tr("About Stronghold")
