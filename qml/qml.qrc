@@ -3,6 +3,7 @@
         <file>Landing.qml</file>
         <file>Components/StoredFileList.qml</file>
         <file>Components/ImageViewer.qml</file>
+        <file>Components/VideoViewer.qml</file>
         <file>Pages/Photos.qml</file>
         <file>Pages/Videos.qml</file>
         <file>Pages/Files.qml</file>
