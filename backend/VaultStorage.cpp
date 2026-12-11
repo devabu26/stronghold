@@ -656,9 +656,20 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
         return false;
     }
 
+    const qint64 expectedSourceSize = source.size();
+    qint64 encryptedPlaintextBytes = 0;
+    const auto reportProgress = [&](qint64 bytes) {
+        encryptedPlaintextBytes = bytes;
+        if (progress)
+            progress(bytes);
+    };
     if (!CryptoManager::encryptStream(masterKey, QByteArray(FileContext, 8),
-                                      id.toUtf8(), &source, &encryptedFile, error, progress)) {
+                                      id.toUtf8(), &source, &encryptedFile, error,
+                                      reportProgress) ||
+        encryptedPlaintextBytes != expectedSourceSize) {
         encryptedFile.cancelWriting();
+        if (error && error->isEmpty())
+            setError(error, QStringLiteral("The source file changed while it was being encrypted."));
         return false;
     }
     if (!encryptedFile.commit()) {
@@ -672,7 +683,7 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
     entry.mimeType = mimeType;
     entry.category = category;
     entry.folderId = folderId;
-    entry.size = source.size();
+    entry.size = expectedSourceSize;
     entry.createdUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     entries.append(entry);
 
@@ -756,9 +767,19 @@ bool VaultStorage::importFileFromDevice(const SecureKey &masterKey,
         return false;
     }
 
+    qint64 encryptedPlaintextBytes = 0;
+    const auto reportProgress = [&](qint64 bytes) {
+        encryptedPlaintextBytes = bytes;
+        if (progress)
+            progress(bytes);
+    };
     if (!CryptoManager::encryptStream(masterKey, QByteArray(FileContext, 8),
-                                      id.toUtf8(), source, &encryptedFile, error, progress)) {
+                                      id.toUtf8(), source, &encryptedFile, error,
+                                      reportProgress) ||
+        encryptedPlaintextBytes != sourceSize) {
         encryptedFile.cancelWriting();
+        if (error && error->isEmpty())
+            setError(error, QStringLiteral("The imported stream size does not match its declared size."));
         return false;
     }
     if (!encryptedFile.commit()) {
