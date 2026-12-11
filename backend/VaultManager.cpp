@@ -1822,7 +1822,18 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
         if (detected.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive))
             mimeType = detected;
     }
-    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive))
+    // File metadata is imported content, so validate it before placing it
+    // in an HTTP response header (preventing header injection).
+    const QRegularExpression mimePattern(
+        QStringLiteral("^[A-Za-z0-9!#    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive))
+        mimeType = QStringLiteral("application/octet-stream");
+
+    QString extension = QFileInfo(displayName).suffix().toLower();^_.+-]+/[A-Za-z0-9!#    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive))
+        mimeType = QStringLiteral("application/octet-stream");
+
+    QString extension = QFileInfo(displayName).suffix().toLower();^_.+-]+$"));
+    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive) ||
+        !mimePattern.match(mimeType).hasMatch())
         mimeType = QStringLiteral("application/octet-stream");
 
     QString extension = QFileInfo(displayName).suffix().toLower();
