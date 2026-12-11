@@ -294,6 +294,10 @@ private:
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
     VideoOutputSource *m_playbackVideoSource = nullptr;
+    // Temporary sampled probe to distinguish decoder delivery from QML rendering.
+    QVideoProbe *m_playbackFrameProbe = nullptr;
+    QElapsedTimer m_playbackFrameSampleTimer;
+    int m_playbackFramesInSample = 0;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     QByteArray m_playbackToken;
