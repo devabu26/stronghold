@@ -820,6 +820,7 @@ bool VaultManager::refreshFiles()
         item.insert(QStringLiteral("id"), folder.id);
         item.insert(QStringLiteral("name"), folder.name);
         item.insert(QStringLiteral("parentId"), folder.parentId);
+        item.insert(QStringLiteral("category"), folder.category);
         item.insert(QStringLiteral("createdUtc"), folder.createdUtc);
         updatedFolders.append(item);
     }
@@ -831,12 +832,14 @@ bool VaultManager::refreshFiles()
 }
 
 /** Create a private folder or nested subfolder in the active vault. */
-bool VaultManager::createFolder(const QString &name, const QString &parentId)
+bool VaultManager::createFolder(const QString &name, const QString &parentId,
+                                const QString &category)
 {
     clearError();
     if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before creating folders.")); return false; }
     QString folderId, error;
-    if (!m_activeStorage->createFolder(m_masterKey, name, parentId, &folderId, &error)) { setError(error); return false; }
+    if (!m_activeStorage->createFolder(m_masterKey, name, parentId, category,
+                                       &folderId, &error)) { setError(error); return false; }
     return refreshFiles();
 }
 
@@ -1143,7 +1146,8 @@ void VaultManager::lockVault()
             QVariantMap item = value.toMap();
             const QStringList sensitiveFields = {
                 QStringLiteral("id"), QStringLiteral("name"),
-                QStringLiteral("parentId"), QStringLiteral("createdUtc")
+                QStringLiteral("parentId"), QStringLiteral("category"),
+                QStringLiteral("createdUtc")
             };
             for (const QString &field : sensitiveFields) {
                 QString fieldValue = item.value(field).toString();
