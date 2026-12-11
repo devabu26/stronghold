@@ -812,6 +812,11 @@ bool VaultStorage::readFileRange(const SecureKey &masterKey,
                                  QByteArray *plaintext,
                                  QString *error) const
 {
+    if (plaintext) {
+        if (!plaintext->isEmpty())
+            sodium_memzero(plaintext->data(), static_cast<size_t>(plaintext->size()));
+        plaintext->clear();
+    }
     if (!plaintext || !masterKey.isValid() || !validFileId(fileId) ||
         offset < 0 || length < 0) {
         setError(error, QStringLiteral("Invalid key, file identifier, or playback range."));
