@@ -28,6 +28,13 @@
 
 int main(int argc, char *argv[])
 {
+    // Experimental playback workaround: use Qt Quick's single-threaded basic
+    // render loop instead of the threaded loop selected by the platform.
+    // This keeps scene-graph rendering and video-surface presentation on one
+    // render path while we check whether the threaded loop causes judder on
+    // Ubuntu Touch. Remove this override if it does not improve playback.
+    qputenv("QSG_RENDER_LOOP", QByteArrayLiteral("basic"));
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("stronghold.madabu");
     app.setApplicationVersion(QStringLiteral(STRONGHOLD_VERSION));
