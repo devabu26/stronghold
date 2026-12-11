@@ -2141,8 +2141,8 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     // decrypting the complete video into memory.
     QString error;
     QByteArray playbackProbe;
-    if (!m_activeStorage->readFileRange(m_masterKey, fileId, 0, 1,
-                                        &playbackProbe, &error)) {
+    if (!m_activeStorage->readFileRangeKnownSize(m_masterKey, fileId, sourceSize,
+                                                  0, 1, &playbackProbe, &error)) {
         setError(error);
         return false;
     }
@@ -2180,6 +2180,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     m_playbackMimeType = mimeType;
     m_playbackExtension = extension;
     m_activePlaybackFileId = fileId;
+    m_activePlaybackSize = sourceSize;
 
     if (!m_playbackServer ||
         !m_playbackServer->listen(QHostAddress::LocalHost, 0)) {
@@ -2240,6 +2241,7 @@ void VaultManager::clearVideoPlayback()
 {
     // Detach the player before closing the private HTTP endpoint.
     m_activePlaybackFileId.clear();
+    m_activePlaybackSize = 0;
     if (m_playbackPlayer) {
         m_playbackPlayer->stop();
         m_playbackPlayer->setMedia(QMediaContent());
@@ -2415,8 +2417,17 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // This is a bounded read-ahead queue, not a second copy of the whole file.
     // Keep a little more compressed media queued ahead to absorb short
     // scheduling hiccups, while retaining a strict memory ceiling.
-    while (it->remaining > 0 && socket->bytesToWrite() < 8 * 1024 * 1024) {
-        const qint64 chunkSize = qMin<qint64>(1024 * 1024 - (it->offset % (1024 * 1024)), it->remaining);
+    // Bound synchronous decryption work per event-loop turn. bytesWritten
+    // schedules the next batch, allowing touch input, audio and QML to run
+    // between batches instead of decrypting the full 8 MiB queue at once.
+    qint64 pumpedThisTurn = 0;
+    const qint64 maxPerTurn = 2 * 1024 * 1024;
+    while (it->remaining > 0 &&
+           socket->bytesToWrite() < 8 * 1024 * 1024 &&
+           pumpedThisTurn < maxPerTurn) {
+        const qint64 chunkSize = qMin<qint64>(
+            qMin<qint64>(1024 * 1024 - (it->offset % (1024 * 1024)), it->remaining),
+            maxPerTurn - pumpedThisTurn);
         QByteArray decrypted;
         const bool previewActive = !m_activeVideoPreviewId.isEmpty();
         if (previewActive) {
@@ -2428,8 +2439,8 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         } else {
             QString rangeError;
             if (!m_activeStorage || !isUnlocked() ||
-                !m_activeStorage->readFileRange(m_masterKey, m_activePlaybackFileId,
-                    it->offset, chunkSize, &decrypted, &rangeError) ||
+                !m_activeStorage->readFileRangeKnownSize(m_masterKey, m_activePlaybackFileId,
+                    m_activePlaybackSize, it->offset, chunkSize, &decrypted, &rangeError) ||
                 decrypted.size() != chunkSize) {
                 qWarning() << "Stronghold video: authenticated range read failed" << rangeError;
                 if (!decrypted.isEmpty())
@@ -2449,6 +2460,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         }
         it->offset += written;
         it->remaining -= written;
+        pumpedThisTurn += written;
     }
 
     if (it->remaining == 0 && socket->bytesToWrite() == 0)
