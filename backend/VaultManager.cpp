@@ -397,10 +397,38 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
           ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
           : QDir::cleanPath(QFileInfo(dataDirectory).absoluteFilePath()))
 {
+    // Store the removable-media choice in an explicit file under the app's
+    // private data directory. This avoids relying on platform-default
+    // QSettings organisation paths, which can vary between confined builds.
+    const QString storageSettingsPath =
+        QDir(m_dataDirectory).filePath(QStringLiteral("storage-settings.json"));
+    QFile storageSettingsFile(storageSettingsPath);
+    if (storageSettingsFile.open(QIODevice::ReadOnly)) {
+        const QJsonDocument document =
+            QJsonDocument::fromJson(storageSettingsFile.readAll());
+        if (document.isObject())
+            m_externalVaultDirectory =
+                document.object().value(QStringLiteral("externalVaultDirectory")).toString();
+    } else {
+        // Migrate the earlier QSettings value once, if one was written.
+        const QString legacyPath = QSettings().value(
+            QStringLiteral("storage/externalVaultDirectory")).toString();
+        if (!legacyPath.isEmpty()) {
+            m_externalVaultDirectory = legacyPath;
+            QDir().mkpath(m_dataDirectory);
+            QSaveFile migratedFile(storageSettingsPath);
+            if (migratedFile.open(QIODevice::WriteOnly)) {
+                const QJsonObject settingsObject{
+                    {QStringLiteral("externalVaultDirectory"), legacyPath}
+                };
+                migratedFile.write(QJsonDocument(settingsObject).toJson(QJsonDocument::Compact));
+                migratedFile.commit();
+            }
+        }
+    }
+
     // A single muted decoder processes queued video previews one at a time.
     // Its input remains a QBuffer backed by memory owned by this manager.
-    m_externalVaultDirectory = QSettings().value(
-        QStringLiteral("storage/externalVaultDirectory")).toString();
     m_videoPlayer = new QMediaPlayer(this);
     m_playbackPlayer = new QMediaPlayer(this);
     m_playbackBuffer = new QBuffer(this);
@@ -487,6 +515,49 @@ VaultManager::~VaultManager()
 
 bool VaultManager::externalTransferActive() const { return m_externalTransferActive; }
 QString VaultManager::externalVaultDirectory() const { return m_externalVaultDirectory; }
+QStringList VaultManager::availableExternalStorageLocations() const
+{
+    return m_availableExternalStorageLocations;
+}
+
+/**
+ * Discover removable volumes mounted directly below /media/phablet.
+ * The only offered destination on each volume is Documents/Stronghold.
+ */
+void VaultManager::refreshExternalStorageLocations()
+{
+    QStringList locations;
+    const QString mediaRoot = QStringLiteral("/media/phablet");
+    QDir mediaDirectory(mediaRoot);
+    const QFileInfoList volumes = mediaDirectory.entryInfoList(
+        QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+
+    for (const QFileInfo &volumeInfo : volumes) {
+        if (volumeInfo.isSymLink() || !volumeInfo.isDir())
+            continue;
+
+        const QString volumePath = volumeInfo.canonicalFilePath();
+        const QString mountRoot = removableMountRoot(volumePath);
+        if (volumePath.isEmpty() || mountRoot.isEmpty() || volumePath != mountRoot)
+            continue;
+
+        const QString documentsPath = QDir(volumePath).filePath(QStringLiteral("Documents"));
+        const QFileInfo documentsInfo(documentsPath);
+        if (documentsInfo.isSymLink() || !documentsInfo.isDir() ||
+            documentsInfo.canonicalFilePath().isEmpty() ||
+            removableMountRoot(documentsPath) != mountRoot)
+            continue;
+
+        locations.append(QDir(documentsPath).filePath(QStringLiteral("Stronghold")));
+    }
+
+    locations.removeDuplicates();
+    std::sort(locations.begin(), locations.end());
+    if (locations != m_availableExternalStorageLocations) {
+        m_availableExternalStorageLocations = locations;
+        emit externalStorageLocationsChanged();
+    }
+}
 
 QString VaultManager::vaultPathForId(const QString &vaultId) const
 {
@@ -598,10 +669,14 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
     clearError();
     const QString requested = QDir::cleanPath(directory.trimmed());
     if (requested.isEmpty()) {
-        QSettings settings;
-        settings.remove(QStringLiteral("storage/externalVaultDirectory"));
-        settings.sync();
-        if (settings.status() != QSettings::NoError) {
+        const QString settingsPath =
+            QDir(m_dataDirectory).filePath(QStringLiteral("storage-settings.json"));
+        QSaveFile settingsFile(settingsPath);
+        if (!settingsFile.open(QIODevice::WriteOnly) ||
+            settingsFile.write(QJsonDocument(QJsonObject{
+                {QStringLiteral("externalVaultDirectory"), QString()}
+            }).toJson(QJsonDocument::Compact)) < 0 ||
+            !settingsFile.commit()) {
             setError(QStringLiteral("Could not save the external storage setting."));
             return false;
         }
@@ -651,13 +726,20 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
         return false;
     }
 
-    // Flush the selected path to the application's persistent settings
-    // before reporting success. QSettings stores this outside the app process,
-    // so the choice is restored when Stronghold starts after a reboot.
-    QSettings settings;
-    settings.setValue(QStringLiteral("storage/externalVaultDirectory"), canonical);
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
+    // Atomically persist the selected path inside Stronghold's private app
+    // data directory. This location survives app restarts and device reboots.
+    if (!QDir().mkpath(m_dataDirectory)) {
+        setError(QStringLiteral("Could not access Stronghold's settings directory."));
+        return false;
+    }
+    QSaveFile settingsFile(
+        QDir(m_dataDirectory).filePath(QStringLiteral("storage-settings.json")));
+    const QJsonObject settingsObject{
+        {QStringLiteral("externalVaultDirectory"), canonical}
+    };
+    if (!settingsFile.open(QIODevice::WriteOnly) ||
+        settingsFile.write(QJsonDocument(settingsObject).toJson(QJsonDocument::Compact)) < 0 ||
+        !settingsFile.commit()) {
         setError(QStringLiteral("Could not save the external storage setting."));
         return false;
     }
