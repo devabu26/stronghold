@@ -496,11 +496,31 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 continue;
             }
             socket->setReadBufferSize(16384);
-            m_playbackClients.insert(socket, PlaybackClientState());
+            PlaybackClientState clientState;
+            clientState.transferTimer.start();
+            m_playbackClients.insert(socket, clientState);
             connect(socket, &QTcpSocket::readyRead, this,
                     [this, socket]() { handlePlaybackClient(socket); });
             connect(socket, &QTcpSocket::bytesWritten, this,
-                    [this, socket](qint64) { pumpPlaybackClient(socket); });
+                    [this, socket](qint64 bytes) {
+                auto client = m_playbackClients.find(socket);
+                if (client != m_playbackClients.end()) {
+                    client->bytesWritten += bytes;
+                    const qint64 elapsed = client->transferTimer.elapsed();
+                    if (elapsed - client->lastReportMs >= 1000) {
+                        const qint64 interval = elapsed - client->lastReportMs;
+                        const qint64 intervalBytes =
+                            client->bytesWritten - client->lastReportedBytes;
+                        qInfo() << "Stronghold video: stream throughput"
+                                << (intervalBytes * 1000 / qMax<qint64>(1, interval))
+                                << "bytes/s; queued" << socket->bytesToWrite()
+                                << "remaining" << client->remaining;
+                        client->lastReportedBytes = client->bytesWritten;
+                        client->lastReportMs = elapsed;
+                    }
+                }
+                pumpPlaybackClient(socket);
+            });
             connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
                 m_playbackClients.remove(socket);
                 socket->deleteLater();
@@ -546,6 +566,10 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     connect(m_playbackPlayer, &QMediaPlayer::durationChanged,
             this, [](qint64 duration) {
         qInfo() << "Stronghold video: duration" << duration;
+    });
+    connect(m_playbackPlayer, &QMediaPlayer::bufferStatusChanged,
+            this, [](int percent) {
+        qInfo() << "Stronghold video: buffer" << percent << "%";
     });
     connect(m_playbackPlayer, &QMediaPlayer::positionChanged,
             this, [](qint64 position) {
