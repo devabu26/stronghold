@@ -32,6 +32,7 @@ MainView {
     property string currentFolderName: ""
     property var folderHistory: []
     property string importFolderId: ""
+    property bool folderArchiveImport: false
     property string activeVideoFileId: ""
     property string pendingMoveFileId: ""
     property string pendingMoveFolderId: ""
@@ -234,6 +235,23 @@ MainView {
         }
         if (!activeTransfer)
             VaultManager.setExternalTransferActive(false)
+    }
+
+    /** Request a ZIP archive through Content Hub for folder-tree import. */
+    function requestFolderImport() {
+        importFolderId = currentFolderId
+        importCategory = screen === "all"
+                ? categoryForFolder(currentFolderId)
+                : categoryForPage(screen)
+        folderArchiveImport = true
+        VaultManager.setExternalTransferActive(true)
+        activeTransfer = documentSource.request()
+        if (!activeTransfer) {
+            folderArchiveImport = false
+            importFolderId = ""
+            VaultManager.setExternalTransferActive(false)
+            importMessage = i18n.tr("Could not open the document picker.")
+        }
     }
 
     function openLibraryPage(page) {
@@ -1160,27 +1178,42 @@ MainView {
             } else if (root.activeTransfer.state === ContentTransfer.Charged) {
                 var imported = 0
                 var items = root.activeTransfer.items
-                for (var i = 0; i < items.length; ++i) {
-                    var item = items[i]
-                    var itemName = item.name ? item.name : "Imported file"
-                    var itemMime = item.mimeType ? item.mimeType : "application/octet-stream"
-                    if (VaultManager.importFile(item.url.toString(),
-                                                itemName, itemMime,
-                                                root.importCategory,
-                                                root.importFolderId)) {
-                        imported++
+                if (root.folderArchiveImport) {
+                    if (items.length === 1 &&
+                            VaultManager.importZipArchive(items[0].url.toString(),
+                                                          root.importCategory,
+                                                          root.importFolderId)) {
+                        imported = 1
                     }
+                    root.folderArchiveImport = false
+                    root.importMessage = imported > 0
+                        ? i18n.tr("Folder imported successfully. The original ZIP was left unchanged.")
+                        : (items.length === 1 ? VaultManager.lastError
+                                               : i18n.tr("Choose one ZIP archive."))
+                } else {
+                    for (var i = 0; i < items.length; ++i) {
+                        var item = items[i]
+                        var itemName = item.name ? item.name : "Imported file"
+                        var itemMime = item.mimeType ? item.mimeType : "application/octet-stream"
+                        if (VaultManager.importFile(item.url.toString(),
+                                                    itemName, itemMime,
+                                                    root.importCategory,
+                                                    root.importFolderId)) {
+                            imported++
+                        }
+                    }
+                    root.importMessage = imported > 0
+                        ? i18n.tr("Successfully imported") + " " + imported
+                          + " " + i18n.tr("file(s). Originals were left unchanged.")
+                        : VaultManager.lastError
                 }
                 root.importFolderId = ""
-                root.importMessage = imported > 0
-                    ? i18n.tr("Successfully imported") + " " + imported
-                      + " " + i18n.tr("file(s). Originals were left unchanged.")
-                    : VaultManager.lastError
                 root.activeTransfer = null
             } else if (root.activeTransfer.state === ContentTransfer.Aborted) {
                 // The lifecycle controller clears the exception on return
                 // to the foreground (or after its bounded timeout).
                 root.importFolderId = ""
+                root.folderArchiveImport = false
                 root.importMessage = i18n.tr("Import cancelled.")
                 root.activeTransfer = null
             }
@@ -1226,6 +1259,16 @@ MainView {
                 enabled: folderNameField.text.trim().length > 0 ||
                          folderNameField.inputMethodComposing
                 onClicked: folderCreationDialog.submitFolder()
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Import folder (.zip)")
+                onClicked: {
+                    folderNameField.text = ""
+                    root.folderCreationDialogObject = null
+                    PopupUtils.close(folderCreationDialog)
+                    root.requestFolderImport()
+                }
             }
             Button {
                 width: parent.width
