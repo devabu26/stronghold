@@ -32,6 +32,7 @@
 #include <QUuid>
 #include <QMimeDatabase>
 #include <QMimeType>
+#include <QRegularExpression>
 #include <QSet>
 #include <QHash>
 #include <QStringList>
@@ -423,14 +424,16 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
         emit externalVaultDirectoryChanged();
         return true;
     }
-    if (!requested.startsWith(QStringLiteral("/media/")) ||
-        !requested.contains(QStringLiteral("/Documents"))) {
+    static const QRegularExpression documentsPath(
+        QStringLiteral("^/media/[^/]+/[^/]+/Documents(?:/.*)?$"));
+    if (!documentsPath.match(requested).hasMatch()) {
         setError(QStringLiteral("Choose a folder inside the SD card's Documents directory."));
         return false;
     }
 
     QString current = QStringLiteral("/");
     const QStringList parts = requested.mid(1).split(QLatin1Char('/'), QString::SkipEmptyParts);
+    QString existingParent;
     for (const QString &part : parts) {
         current = QDir(current).filePath(part);
         const QFileInfo info(current);
@@ -438,10 +441,14 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
             setError(QStringLiteral("External vault paths cannot contain symbolic links."));
             return false;
         }
+        if (info.exists() && info.isDir())
+            existingParent = current;
     }
 
-    QStorageInfo storage(requested);
-    if (!storage.isValid() || !storage.isReady() ||
+    // Resolve the mounted volume from the nearest existing parent before
+    // creating anything, so an absent card cannot create folders on rootfs.
+    QStorageInfo storage(existingParent);
+    if (existingParent.isEmpty() || !storage.isValid() || !storage.isReady() ||
         !storage.rootPath().startsWith(QStringLiteral("/media/"))) {
         setError(QStringLiteral("The selected SD card is not mounted or ready."));
         return false;
@@ -451,7 +458,10 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
         return false;
     }
     const QString canonical = QFileInfo(requested).canonicalFilePath();
-    if (canonical.isEmpty() || !canonical.startsWith(storage.rootPath())) {
+    const QString storageRoot = QDir::cleanPath(storage.rootPath());
+    if (canonical.isEmpty() ||
+        (canonical != storageRoot &&
+         !canonical.startsWith(storageRoot + QLatin1Char('/')))) {
         setError(QStringLiteral("The external vault folder is not on the selected mounted storage."));
         return false;
     }
