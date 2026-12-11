@@ -33,6 +33,9 @@
 #include <QUuid>
 #include <QMimeDatabase>
 #include <QMimeType>
+#include <QHostAddress>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QAbstractTextDocumentLayout>
 #include <QPainter>
 #include <QTextDocument>
@@ -466,7 +469,25 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // Its input remains a QBuffer backed by memory owned by this manager.
     m_videoPlayer = new QMediaPlayer(this);
     m_playbackPlayer = new QMediaPlayer(this);
-    m_playbackBuffer = new QBuffer(this);
+    // MediaHub needs a normal URL source. This server is bound exclusively to
+    // IPv4 loopback and serves only the active, authenticated in-memory video.
+    m_playbackServer = new QTcpServer(this);
+    connect(m_playbackServer, &QTcpServer::newConnection, this, [this]() {
+        while (m_playbackServer->hasPendingConnections()) {
+            QTcpSocket *socket = m_playbackServer->nextPendingConnection();
+            if (!socket)
+                continue;
+            m_playbackClients.insert(socket, PlaybackClientState());
+            connect(socket, &QTcpSocket::readyRead, this,
+                    [this, socket]() { handlePlaybackClient(socket); });
+            connect(socket, &QTcpSocket::bytesWritten, this,
+                    [this, socket](qint64) { pumpPlaybackClient(socket); });
+            connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
+                m_playbackClients.remove(socket);
+                socket->deleteLater();
+            });
+        }
+    });
     m_playbackPlayer->setVolume(100);
     m_playbackPlayer->setMuted(false);
     connect(m_playbackPlayer, &QMediaPlayer::mediaStatusChanged,
@@ -1741,13 +1762,16 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
 
     qint64 sourceSize = -1;
     bool found = false;
+    QString mimeType;
+    QString displayName;
     for (const QVariant &value : m_files) {
         const QVariantMap item = value.toMap();
         if (item.value(QStringLiteral("id")).toString() != fileId)
             continue;
         found = true;
         const QString category = item.value(QStringLiteral("category")).toString();
-        const QString mimeType = item.value(QStringLiteral("mimeType")).toString();
+        mimeType = item.value(QStringLiteral("mimeType")).toString();
+        displayName = item.value(QStringLiteral("name")).toString();
         if (category.compare(QStringLiteral("Videos"), Qt::CaseInsensitive) != 0 &&
                 !mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive)) {
             setError(QStringLiteral("The selected item is not a video."));
@@ -1776,20 +1800,55 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
         setError(error);
         return false;
     }
-
-    m_activePlaybackFileId = fileId;
-    m_playbackBuffer->setBuffer(&m_playbackPlaintext);
-    if (!m_playbackBuffer->open(QIODevice::ReadOnly)) {
-        setError(QStringLiteral("Could not open the decrypted video buffer."));
+    if (m_playbackPlaintext.isEmpty()) {
+        setError(QStringLiteral("The decrypted video is empty."));
         clearVideoPlayback();
         return false;
     }
 
-    // QMediaPlayer reads directly from this private QBuffer. No temporary
-    // plaintext file or externally addressable media URL is created.
+    // Prefer the authenticated file metadata, but infer a video MIME type
+    // from the original display name when older imports stored a generic type.
+    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive)) {
+        QMimeDatabase mimeDatabase;
+        const QString detected = mimeDatabase.mimeTypeForFile(
+            displayName, QMimeDatabase::MatchExtension).name();
+        if (detected.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive))
+            mimeType = detected;
+    }
+    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive))
+        mimeType = QStringLiteral("application/octet-stream");
+
+    QString extension = QFileInfo(displayName).suffix().toLower();
+    if (!QRegularExpression(QStringLiteral("^[a-z0-9]{1,8}$")).match(extension).hasMatch())
+        extension = QStringLiteral("bin");
+
+    // A per-session random path acts as a bearer token. The listener is
+    // loopback-only; no LAN or mobile-network interface is ever exposed.
+    QByteArray tokenBytes(32, '\0');
+    randombytes_buf(tokenBytes.data(), static_cast<size_t>(tokenBytes.size()));
+    m_playbackToken = tokenBytes.toHex();
+    sodium_memzero(tokenBytes.data(), static_cast<size_t>(tokenBytes.size()));
+    m_playbackMimeType = mimeType;
+    m_playbackExtension = extension;
+    m_activePlaybackFileId = fileId;
+
+    if (!m_playbackServer ||
+        !m_playbackServer->listen(QHostAddress::LocalHost, 0)) {
+        setError(QStringLiteral("Could not start the private video playback service."));
+        clearVideoPlayback();
+        return false;
+    }
+
+    QUrl playbackUrl;
+    playbackUrl.setScheme(QStringLiteral("http"));
+    playbackUrl.setHost(QStringLiteral("127.0.0.1"));
+    playbackUrl.setPort(m_playbackServer->serverPort());
+    playbackUrl.setPath(QStringLiteral("/") + QString::fromLatin1(m_playbackToken)
+                        + QStringLiteral("/media.") + extension);
+
     m_playbackPlayer->setMuted(false);
     m_playbackPlayer->setVolume(100);
-    m_playbackPlayer->setMedia(QMediaContent(), m_playbackBuffer);
+    m_playbackPlayer->setMedia(QMediaContent(playbackUrl));
     m_playbackPlayer->play();
     return true;
 }
@@ -1820,21 +1879,181 @@ void VaultManager::stopVideoPlayback()
 
 void VaultManager::clearVideoPlayback()
 {
-    // Clear the active identifier before resetting media: Qt may report an
-    // InvalidMedia status while the old source is being detached.
+    // Detach the player before closing the private HTTP endpoint.
     m_activePlaybackFileId.clear();
     if (m_playbackPlayer) {
         m_playbackPlayer->stop();
         m_playbackPlayer->setMedia(QMediaContent());
     }
-    if (m_playbackBuffer) {
-        m_playbackBuffer->close();
-        m_playbackBuffer->setBuffer(nullptr);
+
+    if (m_playbackServer)
+        m_playbackServer->close();
+    const QList<QTcpSocket *> clients = m_playbackClients.keys();
+    m_playbackClients.clear();
+    for (QTcpSocket *socket : clients) {
+        if (socket) {
+            socket->abort();
+            socket->deleteLater();
+        }
     }
+
+    if (!m_playbackToken.isEmpty())
+        sodium_memzero(m_playbackToken.data(),
+                       static_cast<size_t>(m_playbackToken.size()));
+    m_playbackToken.clear();
+    m_playbackMimeType.clear();
+    m_playbackExtension.clear();
+
     if (!m_playbackPlaintext.isEmpty())
         sodium_memzero(m_playbackPlaintext.data(),
                        static_cast<size_t>(m_playbackPlaintext.size()));
     m_playbackPlaintext.clear();
+}
+
+void VaultManager::handlePlaybackClient(QTcpSocket *socket)
+{
+    auto it = m_playbackClients.find(socket);
+    if (it == m_playbackClients.end() || it->headersSent)
+        return;
+
+    it->request.append(socket->readAll());
+    if (it->request.size() > 16384) {
+        socket->write("HTTP/1.1 400 Bad Request\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
+        socket->disconnectFromHost();
+        return;
+    }
+
+    const int headerEnd = it->request.indexOf("\\r\\n\\r\\n");
+    if (headerEnd < 0)
+        return;
+
+    const QByteArray requestLine = it->request.left(it->request.indexOf("\\r\\n"));
+    const QList<QByteArray> requestParts = requestLine.split(' ');
+    if (requestParts.size() != 3 ||
+        (requestParts.at(0) != "GET" && requestParts.at(0) != "HEAD")) {
+        socket->write("HTTP/1.1 405 Method Not Allowed\\r\\nAllow: GET, HEAD\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
+        socket->disconnectFromHost();
+        return;
+    }
+
+    const QByteArray expectedPath = "/" + m_playbackToken + "/media."
+        + m_playbackExtension.toLatin1();
+    if (requestParts.at(1) != expectedPath || m_playbackToken.isEmpty() ||
+        m_playbackPlaintext.isEmpty()) {
+        socket->write("HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
+        socket->disconnectFromHost();
+        return;
+    }
+
+    const qint64 totalSize = m_playbackPlaintext.size();
+    qint64 firstByte = 0;
+    qint64 lastByte = totalSize - 1;
+    bool partial = false;
+    bool invalidRange = false;
+    const QList<QByteArray> headerLines =
+        it->request.left(headerEnd).split('\\n');
+    for (const QByteArray &rawLine : headerLines) {
+        const QByteArray line = rawLine.trimmed();
+        if (!line.toLower().startsWith("range:"))
+            continue;
+        const QByteArray range = line.mid(line.indexOf(':') + 1).trimmed();
+        if (!range.startsWith("bytes=") || range.contains(',')) {
+            invalidRange = true;
+            break;
+        }
+        const QByteArray spec = range.mid(6);
+        const int dash = spec.indexOf('-');
+        if (dash < 0) {
+            invalidRange = true;
+            break;
+        }
+        const QByteArray left = spec.left(dash).trimmed();
+        const QByteArray right = spec.mid(dash + 1).trimmed();
+        bool ok = false;
+        if (left.isEmpty()) {
+            const qint64 suffixLength = right.toLongLong(&ok);
+            if (!ok || suffixLength <= 0) {
+                invalidRange = true;
+                break;
+            }
+            firstByte = qMax<qint64>(0, totalSize - suffixLength);
+        } else {
+            firstByte = left.toLongLong(&ok);
+            if (!ok || firstByte < 0 || firstByte >= totalSize) {
+                invalidRange = true;
+                break;
+            }
+            if (!right.isEmpty()) {
+                lastByte = right.toLongLong(&ok);
+                if (!ok || lastByte < firstByte) {
+                    invalidRange = true;
+                    break;
+                }
+            }
+            lastByte = qMin(lastByte, totalSize - 1);
+        }
+        partial = true;
+        break;
+    }
+
+    if (invalidRange) {
+        const QByteArray response =
+            "HTTP/1.1 416 Range Not Satisfiable\\r\\nContent-Range: bytes */"
+            + QByteArray::number(totalSize)
+            + "\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n";
+        socket->write(response);
+        socket->disconnectFromHost();
+        return;
+    }
+
+    const qint64 contentLength = lastByte - firstByte + 1;
+    QByteArray response = partial
+        ? QByteArray("HTTP/1.1 206 Partial Content\\r\\n")
+        : QByteArray("HTTP/1.1 200 OK\\r\\n");
+    response += "Content-Type: " + m_playbackMimeType.toLatin1() + "\\r\\n";
+    response += "Content-Length: " + QByteArray::number(contentLength) + "\\r\\n";
+    response += "Accept-Ranges: bytes\\r\\n";
+    if (partial) {
+        response += "Content-Range: bytes " + QByteArray::number(firstByte)
+            + "-" + QByteArray::number(lastByte) + "/"
+            + QByteArray::number(totalSize) + "\\r\\n";
+    }
+    response += "Cache-Control: no-store\\r\\nConnection: close\\r\\n\\r\\n";
+    socket->write(response);
+
+    it->headersSent = true;
+    it->offset = firstByte;
+    it->remaining = requestParts.at(0) == "HEAD" ? 0 : contentLength;
+    if (it->remaining == 0)
+        socket->disconnectFromHost();
+    else
+        pumpPlaybackClient(socket);
+}
+
+void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
+{
+    auto it = m_playbackClients.find(socket);
+    if (it == m_playbackClients.end() || !it->headersSent ||
+        socket->state() != QAbstractSocket::ConnectedState)
+        return;
+
+    // Keep Qt's pending socket buffer small; plaintext is copied only in
+    // bounded chunks rather than duplicating the complete video per request.
+    while (it->remaining > 0 && socket->bytesToWrite() < 128 * 1024) {
+        const qint64 chunkSize = qMin<qint64>(64 * 1024, it->remaining);
+        const qint64 written = socket->write(
+            m_playbackPlaintext.constData() + it->offset, chunkSize);
+        if (written <= 0) {
+            if (written < 0)
+                socket->abort();
+            return;
+        }
+        it->offset += written;
+        it->remaining -= written;
+    }
+
+    if (it->remaining == 0 && socket->bytesToWrite() == 0)
+        socket->disconnectFromHost();
 }
 
 void VaultManager::requestVideoPreview(const QString &fileId)
