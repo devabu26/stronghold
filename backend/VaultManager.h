@@ -16,6 +16,7 @@
 #include <QQueue>
 #include <QSet>
 #include <QHash>
+#include <QElapsedTimer>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -285,6 +286,10 @@ private:
         QByteArray request;
         qint64 offset = 0;
         qint64 remaining = 0;
+        qint64 bytesWritten = 0;
+        qint64 lastReportedBytes = 0;
+        qint64 lastReportMs = 0;
+        QElapsedTimer transferTimer;
         bool headersSent = false;
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
