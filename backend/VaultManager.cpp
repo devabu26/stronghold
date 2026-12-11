@@ -566,10 +566,43 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     if (!m_videoProbe->setSource(m_videoPlayer))
         qWarning() << "Stronghold preview: could not attach video frame probe";
 
+    // These signals distinguish a media-loading failure from a decoder or
+    // frame-output failure when a poster image is not produced.
+    connect(m_videoPlayer, &QMediaPlayer::stateChanged, this,
+            [this](QMediaPlayer::State state) {
+        if (!m_activeVideoPreviewId.isEmpty())
+            qInfo() << "Stronghold preview: player state" << state;
+    });
+    connect(m_videoPlayer, &QMediaPlayer::mediaStatusChanged, this,
+            [this](QMediaPlayer::MediaStatus status) {
+        if (!m_activeVideoPreviewId.isEmpty())
+            qInfo() << "Stronghold preview: media status" << status;
+    });
+    connect(m_videoPlayer, &QMediaPlayer::bufferStatusChanged, this,
+            [this](int percent) {
+        if (!m_activeVideoPreviewId.isEmpty())
+            qInfo() << "Stronghold preview: buffer" << percent << "%";
+    });
+    connect(m_videoPlayer, &QMediaPlayer::durationChanged, this,
+            [this](qint64 duration) {
+        if (!m_activeVideoPreviewId.isEmpty())
+            qInfo() << "Stronghold preview: duration" << duration;
+    });
+    connect(m_videoPlayer,
+            QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error),
+            this, [this](QMediaPlayer::Error error) {
+        if (!m_activeVideoPreviewId.isEmpty() && error != QMediaPlayer::NoError)
+            qWarning() << "Stronghold preview: player error" << error
+                       << m_videoPlayer->errorString();
+    });
+
     connect(m_videoProbe, &QVideoProbe::videoFrameProbed,
             this, [this](const QVideoFrame &frame) {
         if (m_activeVideoPreviewId.isEmpty())
             return;
+        qInfo() << "Stronghold preview: decoded frame"
+                << frame.width() << "x" << frame.height()
+                << "pixel format" << frame.pixelFormat();
 
         // Qt 5.12 does not expose QVideoFrame::image(). Map compatible
         // RGB frames and copy their pixels before releasing decoder memory.
@@ -605,11 +638,23 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     });
 
     connect(m_videoPreviewTimeout, &QTimer::timeout,
-            this, [this]() { finishVideoPreview(); });
+            this, [this]() {
+        qWarning() << "Stronghold preview: timed out waiting for a usable frame"
+                   << "file" << m_activeVideoPreviewId
+                   << "state" << m_videoPlayer->state()
+                   << "status" << m_videoPlayer->mediaStatus()
+                   << "buffer" << m_videoPlayer->bufferStatus()
+                   << "position" << m_videoPlayer->position()
+                   << "duration" << m_videoPlayer->duration();
+        finishVideoPreview();
+    });
     connect(m_videoPlayer, &QMediaPlayer::mediaStatusChanged,
             this, [this](QMediaPlayer::MediaStatus status) {
-        if (status == QMediaPlayer::InvalidMedia)
+        if (status == QMediaPlayer::InvalidMedia) {
+            qWarning() << "Stronghold preview: media backend rejected preview"
+                       << m_videoPlayer->errorString();
             finishVideoPreview();
+        }
     });
 
     // Removable media can disappear without an application lifecycle event.
@@ -2421,7 +2466,12 @@ void VaultManager::startNextVideoPreview()
     m_videoPlayer->setVolume(0);
     m_videoPlayer->setMedia(QMediaContent(previewUrl));
     m_videoPreviewTimeout->start();
-    qInfo() << "Stronghold: starting video preview through private loopback endpoint";
+    qInfo() << "Stronghold preview: starting"
+            << "file" << fileId
+            << "bytes" << m_videoPlaintext.size()
+            << "mime" << m_playbackMimeType
+            << "extension" << m_playbackExtension
+            << "port" << m_playbackServer->serverPort();
     m_videoPlayer->play();
 }
 
