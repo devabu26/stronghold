@@ -1219,9 +1219,9 @@ MainView {
 
             Label {
                 width: parent.width
-                visible: VaultManager.lastError.length > 0
+                visible: root.importMessage.length > 0 || VaultManager.lastError.length > 0
                 wrapMode: Text.WordWrap
-                text: VaultManager.lastError
+                text: root.importMessage.length > 0 ? root.importMessage : VaultManager.lastError
                 color: theme.palette.normal.negative
             }
             Button {
