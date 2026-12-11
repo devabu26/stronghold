@@ -37,8 +37,19 @@ int main(int argc, char *argv[])
     // its render loop during application/window initialization. If the
     // platform plugin cannot support the threaded loop, Qt may fall back.
     qputenv("QSG_RENDER_LOOP", QByteArrayLiteral("threaded"));
+    // Ask Qt Quick to report the graphics adaptation and render-loop choice.
+    // This is diagnostic only and does not change the selected rendering path.
+    qputenv("QSG_INFO", QByteArrayLiteral("1"));
+
+    qInfo() << "Stronghold render: requested loop"
+            << qgetenv("QSG_RENDER_LOOP")
+            << "QSG_INFO" << qgetenv("QSG_INFO");
 
     QGuiApplication app(argc, argv);
+    // Qt may normalize or replace environment settings during platform setup.
+    // QSG_INFO's startup messages remain the authoritative loop-selection log.
+    qInfo() << "Stronghold render: post-application environment"
+            << "QSG_RENDER_LOOP" << qgetenv("QSG_RENDER_LOOP");
     app.setApplicationName("stronghold.madabu");
     app.setApplicationVersion(QStringLiteral(STRONGHOLD_VERSION));
 
