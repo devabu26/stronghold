@@ -364,16 +364,33 @@ MainView {
     function requestImport() {
         importFolderId = currentFolderId
         folderArchiveImport = false
+        VaultManager.setExternalTransferActive(true)
+
+        // Keep the original single-file ContentPeer flow for the traditional
+        // '+' action. The provider-picker flow was introduced for ZIP folder
+        // imports; routing ordinary imports through it changed the source
+        // hand-off and caused valid provider URLs to fail secure file opening.
+        var source = null
         if (screen === "photos") {
             importCategory = "Photos"
-            openContentPicker(ContentType.Pictures)
+            source = photoSource
         } else if (screen === "videos") {
             importCategory = "Videos"
-            openContentPicker(ContentType.Videos)
+            source = videoSource
         } else if (screen === "files") {
             importCategory = "Documents"
-            openContentPicker(ContentType.Documents)
+            source = documentSource
         }
+
+        activeTransferHandled = false
+        activeTransfer = source ? source.request() : null
+        if (!activeTransfer) {
+            importFolderId = ""
+            VaultManager.setExternalTransferActive(false)
+            showImportMessage(i18n.tr("Could not open the document picker."))
+            return
+        }
+        handleContentTransferState(activeTransfer)
     }
 
     /** Request a ZIP archive through Content Hub for folder-tree import. */
@@ -1403,6 +1420,27 @@ MainView {
             ProgressBar { width: parent.width; minimumValue: 0; maximumValue: 100; value: Math.max(0, VaultManager.importProgress); indeterminate: VaultManager.importProgress < 0 }
             Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; color: "white"; text: VaultManager.importProgress < 0 ? i18n.tr("Please wait…") : VaultManager.importProgress + "%" }
         }
+    }
+
+    // Preserve the original Content Hub source peers for ordinary '+' imports.
+    // The provider chooser remains dedicated to ZIP folder imports.
+    ContentPeer {
+        id: photoSource
+        contentType: ContentType.Pictures
+        handler: ContentHandler.Source
+        selectionType: ContentTransfer.Single
+    }
+    ContentPeer {
+        id: videoSource
+        contentType: ContentType.Videos
+        handler: ContentHandler.Source
+        selectionType: ContentTransfer.Single
+    }
+    ContentPeer {
+        id: documentSource
+        contentType: ContentType.Documents
+        handler: ContentHandler.Source
+        selectionType: ContentTransfer.Single
     }
 
     // Full-screen image viewer adapted from Astro's gesture-based viewer.
