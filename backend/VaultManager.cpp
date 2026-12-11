@@ -674,6 +674,10 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
     clearError();
     const QString requested = QDir::cleanPath(directory.trimmed());
     if (requested.isEmpty()) {
+        if (!QDir().mkpath(m_dataDirectory)) {
+            setError(QStringLiteral("Could not access Stronghold's settings directory."));
+            return false;
+        }
         const QString settingsPath =
             QDir(m_dataDirectory).filePath(QStringLiteral("storage-settings.json"));
         QSaveFile settingsFile(settingsPath);
