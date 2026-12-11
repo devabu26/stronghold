@@ -1908,4 +1908,76 @@ void VaultManager::lockVault()
     }
 }
 
+
+/**
+ * Test the confined app's real access to the removable SD-card Documents
+ * directory. A unique temporary directory prevents collisions with user data.
+ * The probe writes and reads a harmless marker, verifies it, then removes both
+ * test objects before reporting success.
+ */
+bool VaultManager::testExternalStorageAccess()
+{
+    clearError();
+
+    const QString cardRoot = QStringLiteral("/media/phablet/VIT");
+    const QString documentsPath = QDir(cardRoot).filePath(QStringLiteral("Documents"));
+    const QFileInfo cardInfo(cardRoot);
+    const QFileInfo documentsInfo(documentsPath);
+
+    // Refuse symlinked or missing locations; never follow an unexpected path.
+    if (cardInfo.isSymLink() || !cardInfo.isDir() ||
+        documentsInfo.isSymLink() || !documentsInfo.isDir()) {
+        setError(QStringLiteral("The SD card's Documents directory is not available."));
+        return false;
+    }
+
+    const QString testDirectoryName = QStringLiteral(".stronghold-access-test-") +
+        QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString testDirectoryPath = QDir(documentsPath).filePath(testDirectoryName);
+    QDir documentsDirectory(documentsPath);
+    if (!documentsDirectory.mkdir(testDirectoryName)) {
+        setError(QStringLiteral("Stronghold cannot create a test folder in the SD card's Documents directory."));
+        return false;
+    }
+
+    const QString testFilePath = QDir(testDirectoryPath).filePath(QStringLiteral("access-test.txt"));
+    const QByteArray expected = QByteArrayLiteral("Stronghold external storage access test.\\n");
+    bool writeOk = false;
+    {
+        QFile output(testFilePath);
+        writeOk = output.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+                  output.write(expected) == expected.size() &&
+                  output.flush();
+        output.close();
+    }
+
+    bool readOk = false;
+    if (writeOk) {
+        QFile input(testFilePath);
+        if (input.open(QIODevice::ReadOnly)) {
+            const QByteArray actual = input.readAll();
+            readOk = actual == expected && !input.error();
+            input.close();
+        }
+    }
+
+    // Always attempt cleanup, including after a partial write or failed read.
+    const bool fileRemoved = !QFileInfo::exists(testFilePath) || QFile::remove(testFilePath);
+    const bool directoryRemoved = QDir().rmdir(testDirectoryPath);
+
+    if (!writeOk || !readOk || !fileRemoved || !directoryRemoved) {
+        QString reason;
+        if (!writeOk)
+            reason = QStringLiteral("write");
+        else if (!readOk)
+            reason = QStringLiteral("read/verification");
+        else
+            reason = QStringLiteral("cleanup");
+        setError(QStringLiteral("External storage test failed during %1.").arg(reason));
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace Stronghold
