@@ -349,6 +349,25 @@ void VaultManagerTests::createsNestedFoldersAndOrganisesImportedFiles()
     const QString childId = manager.folders().last().toMap()
                                 .value(QStringLiteral("id")).toString();
 
+    QVERIFY2(manager.createFolder(QStringLiteral("Archive")),
+             qPrintable(manager.lastError()));
+    const QString archiveId = manager.folders().last().toMap()
+                                  .value(QStringLiteral("id")).toString();
+
+    // A folder cannot be moved into itself or any of its descendants.
+    QVERIFY(!manager.moveFolderToFolder(parentId, childId));
+    QVERIFY(!manager.lastError().isEmpty());
+
+    // Moving a parent preserves the complete nested subtree.
+    QVERIFY2(manager.moveFolderToFolder(parentId, archiveId),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.folders().first().toMap()
+                 .value(QStringLiteral("parentId")).toString(), archiveId);
+    QCOMPARE(manager.folders().at(1).toMap()
+                 .value(QStringLiteral("parentId")).toString(), parentId);
+    QVERIFY2(manager.moveFolderToFolder(parentId, QString()),
+             qPrintable(manager.lastError()));
+
     const QString sourcePath = temporary.filePath(QStringLiteral("ticket.pdf"));
     QFile source(sourcePath);
     QVERIFY(source.open(QIODevice::WriteOnly));
