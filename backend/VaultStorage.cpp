@@ -851,7 +851,8 @@ bool VaultStorage::createFolder(const SecureKey &masterKey, const QString &name,
         name.size() > MaximumFolderNameChars ||
         (category != QStringLiteral("Photos") &&
          category != QStringLiteral("Videos") &&
-         category != QStringLiteral("Documents"))) {
+         category != QStringLiteral("Documents") &&
+         category != QStringLiteral("All"))) {
         setError(error, QStringLiteral("Enter a folder name of no more than 255 characters."));
         return false;
     }
