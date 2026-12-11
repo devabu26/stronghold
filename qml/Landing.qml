@@ -117,6 +117,66 @@ MainView {
     }
 
 
+
+    function isTextDocument(fileName, mimeType) {
+        var lowerName = fileName.toLowerCase()
+        var suffix = lowerName.indexOf(".") >= 0
+                ? lowerName.substring(lowerName.lastIndexOf(".") + 1) : ""
+        var supported = ["txt", "text", "log", "md", "markdown", "csv", "tsv",
+                         "json", "xml", "yaml", "yml", "ini", "conf", "cfg",
+                         "html", "htm", "css", "js", "qml", "sh", "py", "c",
+                         "h", "cpp", "hpp", "rs", "sql", "toml"]
+        return (mimeType && mimeType.toLowerCase().indexOf("text/") === 0) ||
+               supported.indexOf(suffix) >= 0
+    }
+
+    function openTextFile(fileId, fileName) {
+        if (!VaultManager.unlocked || textViewer.opened ||
+                imageViewer.opened || videoViewer.opened || pdfViewer.opened)
+            return
+        var pages = VaultManager.openTextDocument(fileId)
+        if (pages <= 0) {
+            showImportMessage(VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not open this text document."))
+            return
+        }
+        textViewer.fileName = fileName
+        textViewer.pageCount = pages
+        textViewer.currentPage = 0
+        textViewer.pageImageUrl = VaultManager.renderTextPage(0)
+        if (textViewer.pageImageUrl.length === 0) {
+            VaultManager.closeTextDocument()
+            showImportMessage(VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not render this text page."))
+            return
+        }
+        textViewer.opened = true
+    }
+
+    function closeTextFile() {
+        textViewer.opened = false
+        textViewer.pageImageUrl = ""
+        textViewer.fileName = ""
+        textViewer.pageCount = 0
+        textViewer.currentPage = 0
+        VaultManager.closeTextDocument()
+    }
+
+    function showTextPage(pageNumber) {
+        if (!textViewer.opened || pageNumber < 0 ||
+                pageNumber >= textViewer.pageCount)
+            return
+        var rendered = VaultManager.renderTextPage(pageNumber)
+        if (rendered.length === 0) {
+            showImportMessage(VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not render this text page."))
+            return
+        }
+        textViewer.pageImageUrl = ""
+        textViewer.currentPage = pageNumber
+        textViewer.pageImageUrl = rendered
+    }
+
     function openPdf(fileId, fileName) {
         if (!VaultManager.unlocked || pdfViewer.opened ||
                 imageViewer.opened || videoViewer.opened)
@@ -1087,6 +1147,8 @@ MainView {
                         if ((mimeType && mimeType.toLowerCase() === "application/pdf") ||
                                 fileName.toLowerCase().slice(-4) === ".pdf")
                             root.openPdf(fileId, fileName)
+                        else if (root.isTextDocument(fileName, mimeType))
+                            root.openTextFile(fileId, fileName)
                         else if (mimeType && mimeType.indexOf("video/") === 0)
                             root.openVideo(fileId, fileName)
                         else
@@ -1115,6 +1177,8 @@ MainView {
                         if ((mimeType && mimeType.toLowerCase() === "application/pdf") ||
                                 fileName.toLowerCase().slice(-4) === ".pdf")
                             root.openPdf(fileId, fileName)
+                        else if (root.isTextDocument(fileName, mimeType))
+                            root.openTextFile(fileId, fileName)
                         else if (mimeType && mimeType.indexOf("video/") === 0)
                             root.openVideo(fileId, fileName)
                         else
@@ -1143,6 +1207,8 @@ MainView {
                         if ((mimeType && mimeType.toLowerCase() === "application/pdf") ||
                                 fileName.toLowerCase().slice(-4) === ".pdf")
                             root.openPdf(fileId, fileName)
+                        else if (root.isTextDocument(fileName, mimeType))
+                            root.openTextFile(fileId, fileName)
                         else if (mimeType && mimeType.indexOf("video/") === 0)
                             root.openVideo(fileId, fileName)
                         else
@@ -1171,6 +1237,8 @@ MainView {
                         if ((mimeType && mimeType.toLowerCase() === "application/pdf") ||
                                 fileName.toLowerCase().slice(-4) === ".pdf")
                             root.openPdf(fileId, fileName)
+                        else if (root.isTextDocument(fileName, mimeType))
+                            root.openTextFile(fileId, fileName)
                         else if (mimeType && mimeType.indexOf("video/") === 0)
                             root.openVideo(fileId, fileName)
                         else
@@ -1308,6 +1376,15 @@ MainView {
         onNextRequested: root.showPdfPage(currentPage + 1)
     }
 
+    Components.TextViewer {
+        id: textViewer
+        anchors.fill: parent
+        z: 1003
+        onCloseRequested: root.closeTextFile()
+        onPreviousRequested: root.showTextPage(currentPage - 1)
+        onNextRequested: root.showTextPage(currentPage + 1)
+    }
+
     // C++ locks the vault as soon as the application becomes inactive.
     // Reflect that state immediately in the UI and discard transient inputs.
     Connections {
@@ -1317,6 +1394,7 @@ MainView {
                 root.closeImageViewer()
                 root.closeVideoViewer()
                 root.closePdfViewer()
+                root.closeTextFile()
                 root.screen = "vaults"
                 root.selectedVaultId = ""
                 root.useRecoveryKey = false
