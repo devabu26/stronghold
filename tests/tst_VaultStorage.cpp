@@ -135,6 +135,14 @@ void VaultStorageTests::importsSequentialDeviceWithoutPlaintextStaging()
              qPrintable(error));
     QCOMPARE(recovered, original);
 
+    // The storage API can authenticate and return a byte range without
+    // decrypting the complete stored payload.
+    QByteArray range;
+    QVERIFY2(storage.readFileRange(key, fileId, 5, 12, &range, &error), qPrintable(error));
+    QCOMPARE(range, original.mid(5, 12));
+    QVERIFY(!storage.readFileRange(key, fileId, original.size(), 1, &range, &error));
+    QVERIFY(range.isEmpty());
+
     qint64 verifiedFiles = 0;
     qint64 verifiedBytes = 0;
     QVERIFY2(storage.verifyIntegrity(key, &verifiedFiles, &verifiedBytes, &error),
