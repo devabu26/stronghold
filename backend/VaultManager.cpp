@@ -518,11 +518,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                                     ? client->decryptTimeMs / client->decryptCalls : 0)
                                 << client->decryptMaxMs
                                 << "calls" << client->decryptCalls
-                                << "; socket write avg/max ms"
-                                << (client->decryptCalls
-                                    ? client->writeTimeMs / qMax<qint64>(1, client->decryptCalls) : 0)
-                                << client->writeMaxMs
-                                << "; pump avg/max ms"
+                                << "; socket write total/max ms"
+                                << client->writeTimeMs << client->writeMaxMs
+                                << "; pump total/max ms"
                                 << client->pumpTimeMs << client->pumpMaxMs
                                 << "; queue >=6MiB ms" << client->queueHighWaterMs;
                         client->lastReportedBytes = client->bytesWritten;
