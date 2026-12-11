@@ -464,8 +464,13 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
             parentByIdForMigration.insert(folder.id, folder.parentId);
         for (const VaultFileEntry &entry : parsed) {
             QString current = entry.folderId;
+            const QString inferredCategory =
+                (entry.category == QStringLiteral("Photos") ||
+                 entry.category == QStringLiteral("Videos") ||
+                 entry.category == QStringLiteral("Documents"))
+                    ? entry.category : QStringLiteral("All");
             while (!current.isEmpty()) {
-                categoriesByFolder[current].insert(entry.category);
+                categoriesByFolder[current].insert(inferredCategory);
                 current = parentByIdForMigration.value(current);
             }
         }
