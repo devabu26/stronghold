@@ -98,11 +98,35 @@ ColumnLayout {
     }
 
     Label {
+        id: statusMessage
         Layout.fillWidth: true
-        visible: root.importMessage.length > 0
+        visible: opacity > 0
         wrapMode: Text.WordWrap
         text: root.importMessage
         color: theme.palette.normal.positive
+        opacity: root.importMessage.length > 0 ? 1 : 0
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: 450
+                easing.type: Easing.OutQuad
+            }
+        }
+    }
+
+    // Fade brief success/error feedback after it has been visible.
+    Timer {
+        id: statusMessageTimer
+        interval: 3500
+        repeat: false
+        onTriggered: root.importMessage = ""
+    }
+
+    onImportMessageChanged: {
+        if (root.importMessage.length > 0)
+            statusMessageTimer.restart()
+        else
+            statusMessageTimer.stop()
     }
 
     Label {
