@@ -26,7 +26,6 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QSettings>
-#include <QStorageInfo>
 #include <QVariantMap>
 #include <QUrl>
 #include <QUuid>
@@ -107,11 +106,13 @@ QString removableMountRoot(const QString &path)
         return QString();
 
     QFile mountTable(QStringLiteral("/proc/self/mountinfo"));
-    if (!mountTable.open(QIODevice::ReadOnly | QIODevice::Text))
-        return QString();
-
     QString bestMatch;
-    while (!mountTable.atEnd()) {
+
+    // Mount-table access can be restricted by an application sandbox. Treat
+    // it as the preferred source, but always continue to the device-ID
+    // fallback below when the file cannot be opened or contains no match.
+    if (mountTable.open(QIODevice::ReadOnly | QIODevice::Text)) {
+      while (!mountTable.atEnd()) {
         const QList<QByteArray> fields = mountTable.readLine().simplified().split(' ');
         // mountinfo field 5 (zero-based 4) is the escaped mount-point path.
         if (fields.size() < 6)
@@ -131,6 +132,7 @@ QString removableMountRoot(const QString &path)
             continue;
         if (mountPoint.size() > bestMatch.size())
             bestMatch = mountPoint;
+      }
     }
 
     if (!bestMatch.isEmpty())
@@ -681,9 +683,11 @@ bool VaultManager::unlockVault(const QString &vaultId, QString credential,
     if (!m_externalVaultDirectory.isEmpty() &&
         vaultPath.startsWith(QDir(m_externalVaultDirectory).filePath(QStringLiteral("vaults")) +
                              QLatin1Char('/'))) {
-        QStorageInfo storage(m_externalVaultDirectory);
-        if (!storage.isValid() || !storage.isReady() ||
-            !storage.rootPath().startsWith(QStringLiteral("/media/"))) {
+        const QString storageRoot = removableMountRoot(m_externalVaultDirectory);
+        const QString externalPath = QFileInfo(m_externalVaultDirectory).canonicalFilePath();
+        if (storageRoot.isEmpty() || externalPath.isEmpty() ||
+            (externalPath != storageRoot &&
+             !externalPath.startsWith(storageRoot + QLatin1Char('/')))) {
             setError(QStringLiteral("The SD card containing this vault is unavailable. Reconnect it before unlocking."));
             return false;
         }
@@ -791,10 +795,12 @@ bool VaultManager::createVault(const QString &name,
         ? QDir(m_externalVaultDirectory).filePath(QStringLiteral("vaults"))
         : QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
     if (useExternal) {
-        QStorageInfo storage(m_externalVaultDirectory);
-        if (!storage.isValid() || !storage.isReady() ||
-            !storage.rootPath().startsWith(QStringLiteral("/media/")) ||
-            !QFileInfo(m_externalVaultDirectory).isDir()) {
+        const QString storageRoot = removableMountRoot(m_externalVaultDirectory);
+        const QString externalPath = QFileInfo(m_externalVaultDirectory).canonicalFilePath();
+        if (storageRoot.isEmpty() || externalPath.isEmpty() ||
+            !QFileInfo(externalPath).isDir() ||
+            (externalPath != storageRoot &&
+             !externalPath.startsWith(storageRoot + QLatin1Char('/')))) {
             setError(QStringLiteral("The configured SD card is unavailable. Reconnect it or choose another location."));
             return false;
         }
