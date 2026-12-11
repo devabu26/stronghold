@@ -367,6 +367,10 @@ void VaultManagerTests::createsNestedFoldersAndOrganisesImportedFiles()
     QVERIFY(!manager.removeFolder(childId));
     QVERIFY(!manager.lastError().isEmpty());
 
+    // A parent with a nested folder must also be retained.
+    QVERIFY(!manager.removeFolder(parentId));
+    QVERIFY(!manager.lastError().isEmpty());
+
     const QString fileId = manager.files().first().toMap()
                                .value(QStringLiteral("id")).toString();
     QVERIFY2(manager.moveFileToFolder(fileId, QString()),
