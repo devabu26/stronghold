@@ -300,6 +300,7 @@ private:
     QString m_playbackMimeType;
     QString m_playbackExtension;
     QString m_activePlaybackFileId;
+    qint64 m_activePlaybackSize = 0;
     Poppler::Document *m_pdfDocument = nullptr;
     QString m_activePdfFileId;
     QTextDocument *m_textDocument = nullptr;
