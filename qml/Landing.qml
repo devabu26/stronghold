@@ -36,6 +36,8 @@ MainView {
     property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
     property string importMessage: ""
+    property string errorNotificationText: ""
+    property bool errorNotificationFading: false
     property string currentFolderId: ""
     property string currentFolderName: ""
     property var folderHistory: []
@@ -60,6 +62,24 @@ MainView {
     property var pendingMoveObjects: []
     property var pendingDeleteObjects: []
 
+    // Error notifications fade away, but every new failure restarts the timer.
+    Timer {
+        id: errorNotificationTimer
+        interval: 4500
+        repeat: false
+        onTriggered: {
+            root.errorNotificationFading = true
+            errorNotificationClearTimer.restart()
+        }
+    }
+
+    Timer {
+        id: errorNotificationClearTimer
+        interval: 350
+        repeat: false
+        onTriggered: root.errorNotificationText = ""
+    }
+
     // Content Hub must be launched after Lomiri has finished dismissing the
     // folder-creation popup; Qt.callLater alone can run during its exit animation.
     Timer {
@@ -75,6 +95,20 @@ MainView {
         root.importMessage = ""
         Qt.callLater(function() {
             root.importMessage = message
+        })
+    }
+
+    /** Show a transient error, restarting even when the message is identical. */
+    function showErrorNotification(message) {
+        if (!message || message.length === 0)
+            return
+        errorNotificationTimer.stop()
+        errorNotificationClearTimer.stop()
+        errorNotificationFading = false
+        errorNotificationText = ""
+        Qt.callLater(function() {
+            root.errorNotificationText = message
+            errorNotificationTimer.restart()
         })
     }
 
@@ -1038,13 +1072,6 @@ MainView {
                     // disappeared from the list after its card was removed.
                     Label {
                         Layout.fillWidth: true
-                        visible: VaultManager.lastError.length > 0
-                        wrapMode: Text.WordWrap
-                        text: VaultManager.lastError
-                        color: theme.palette.normal.negative
-                    }
-                    Label {
-                        Layout.fillWidth: true
                         visible: VaultManager.availableVaultIds.length === 0
                         wrapMode: Text.WordWrap
                         text: i18n.tr("No vaults yet. Tap + in the top-right corner to create your first vault.")
@@ -1180,13 +1207,6 @@ MainView {
                     // Vault creation can fail validation or storage checks.
                     // Keep the backend error directly beside the form so a
                     // rejected creation never appears to do nothing.
-                    Label {
-                        Layout.fillWidth: true
-                        visible: VaultManager.lastError.length > 0
-                        text: VaultManager.lastError
-                        wrapMode: Text.WordWrap
-                        color: theme.palette.normal.negative
-                    }
 
                     Button {
                         Layout.fillWidth: true
@@ -1285,13 +1305,6 @@ MainView {
                     // Unlock failures are reported by VaultManager directly.
                     // Keep this label on the unlock page so a rejected password
                     // is visible without relying on the library-page status banner.
-                    Label {
-                        Layout.fillWidth: true
-                        visible: VaultManager.lastError.length > 0
-                        text: VaultManager.lastError
-                        wrapMode: Text.WordWrap
-                        color: theme.palette.normal.negative
-                    }
 
                     Button {
                         Layout.fillWidth: true
@@ -1704,13 +1717,6 @@ MainView {
             text: i18n.tr("Delete") + " \"" + root.pendingDeleteFolderName + "\"? " +
                   i18n.tr("Only empty folders can be deleted. Move or delete their files and remove subfolders first.")
 
-            Label {
-                width: parent.width
-                wrapMode: Text.WordWrap
-                visible: VaultManager.lastError.length > 0
-                text: VaultManager.lastError
-                color: theme.palette.normal.negative
-            }
             Button {
                 width: parent.width
                 text: i18n.tr("Cancel")
@@ -1891,13 +1897,6 @@ MainView {
                     }
                 }
             }
-            Label {
-                width: parent.width
-                wrapMode: Text.WordWrap
-                visible: VaultManager.lastError.length > 0
-                text: VaultManager.lastError
-                color: theme.palette.normal.negative
-            }
             Component.onDestruction: {
                 root.pendingDeleteFileId = ""
                 root.pendingDeleteFileName = ""
@@ -1935,13 +1934,6 @@ MainView {
                 placeholderText: i18n.tr("Six-digit PIN")
                 inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhNoPredictiveText
                 maximumLength: 6
-            }
-            Label {
-                width: parent.width
-                wrapMode: Text.WordWrap
-                visible: VaultManager.lastError.length > 0
-                text: VaultManager.lastError
-                color: theme.palette.normal.negative
             }
             Button {
                 text: i18n.tr("Cancel")
@@ -1998,6 +1990,39 @@ MainView {
                 text: i18n.tr("Close")
                 onClicked: PopupUtils.close(aboutDialog)
             }
+        }
+    }
+
+    Connections {
+        target: VaultManager
+        onLastErrorChanged: {
+            if (VaultManager.lastError.length > 0)
+                root.showErrorNotification(VaultManager.lastError)
+        }
+    }
+
+    Rectangle {
+        id: errorNotification
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: units.gu(2)
+        width: Math.min(parent.width - units.gu(4), units.gu(42))
+        height: errorNotificationLabel.implicitHeight + units.gu(3)
+        radius: units.gu(1)
+        color: "#E52B1F1F"
+        border.color: "#FF7777"
+        z: 5000
+        visible: opacity > 0
+        opacity: root.errorNotificationText.length > 0 && !root.errorNotificationFading ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
+        Label {
+            id: errorNotificationLabel
+            anchors.fill: parent
+            anchors.margins: units.gu(1.5)
+            text: root.errorNotificationText
+            color: "white"
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
         }
     }
 
