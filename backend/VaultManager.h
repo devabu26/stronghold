@@ -289,7 +289,6 @@ private:
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
     VideoOutputSource *m_playbackVideoSource = nullptr;
-    QVideoProbe *m_playbackProbe = nullptr;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     QByteArray m_playbackToken;
