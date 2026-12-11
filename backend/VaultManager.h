@@ -288,6 +288,17 @@ private:
         qint64 bytesWritten = 0;
         qint64 lastReportedBytes = 0;
         qint64 lastReportMs = 0;
+        // Observe Qt's socket-drain notifications independently of storage reads.
+        qint64 bytesWrittenSignalCount = 0;
+        qint64 bytesWrittenSignalBytes = 0;
+        qint64 bytesWrittenSignalMaxBytes = 0;
+        qint64 lastBytesWrittenSignalMs = -1;
+        qint64 bytesWrittenSignalGapTotalMs = 0;
+        qint64 bytesWrittenSignalGapMaxMs = 0;
+        qint64 bytesWrittenSignalGapCount = 0;
+        qint64 bytesToWriteMin = -1;
+        qint64 bytesToWriteMax = 0;
+        qint64 pumpCallbackCount = 0;
         // Measure gaps between successive plaintext batches handed to the local socket.
         qint64 lastDataWriteMs = -1;
         qint64 dataWriteGapTotalMs = 0;
