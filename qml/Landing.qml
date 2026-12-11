@@ -467,29 +467,6 @@ MainView {
             root.fileDeletionDialogObject = PopupUtils.open(selectionDeletionDialogComponent)
     }
 
-    function requestFileDeletion(fileId, fileName) {
-        root.pendingDeleteFileId = fileId
-        root.pendingDeleteFileName = fileName
-        root.fileDeletionDialogObject = PopupUtils.open(fileDeletionDialogComponent)
-    }
-
-    function selectObject(objectType, objectId, objectName) {
-        root.selectedObjectType = objectType
-        root.selectedObjectId = objectId
-        root.selectedObjectName = objectName
-    }
-
-    function clearSelection() {
-        root.selectObject("", "", "")
-    }
-
-    function deleteSelectedObject() {
-        if (root.selectedObjectType === "folder")
-            root.requestFolderDeletion(root.selectedObjectId, root.selectedObjectName)
-        else if (root.selectedObjectType === "file")
-            root.requestFileDeletion(root.selectedObjectId, root.selectedObjectName)
-    }
-
     function unlockSelectedVault() {
         var opened = false
         if (useRecoveryKey) {
@@ -652,7 +629,7 @@ MainView {
                 top: selectionBar.bottom
                 left: parent.left
                 right: parent.right
-                bottom: libraryNavigation.top
+                bottom: libraryNavigation.y
             }
             contentWidth: width
 
