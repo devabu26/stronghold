@@ -1336,7 +1336,7 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
         if (!safeArchivePath(rawName, &memberPath) ||
             (fileType != AE_IFDIR && fileType != AE_IFREG) ||
             archive_entry_symlink(entry) || archive_entry_hardlink(entry) ||
-            seenPaths.contains(memberPath)) {
+            archive_entry_is_encrypted(entry) != 0 || seenPaths.contains(memberPath)) {
             archiveError = QStringLiteral("The ZIP contains an unsafe, unsupported, or duplicate path.");
             scanOk = false;
             break;
@@ -1590,18 +1590,19 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
 
         ArchiveMemberDevice memberDevice(reader, member.size);
         QString fileId;
-        if (!m_activeStorage->importFileFromDevice(
-                m_masterKey, &memberDevice, member.size, fileName,
-                mimeName, fileCategory, destinationFolderId,
-                &fileId, &operationError) ||
-            memberDevice.failed() ||
+        const bool fileStored = m_activeStorage->importFileFromDevice(
+            m_masterKey, &memberDevice, member.size, fileName,
+            mimeName, fileCategory, destinationFolderId,
+            &fileId, &operationError);
+        if (fileStored)
+            importedFileIds.append(fileId);
+        if (!fileStored || memberDevice.failed() ||
             memberDevice.bytesConsumed() != member.size) {
             if (operationError.isEmpty())
                 operationError = QStringLiteral("A ZIP file could not be read completely.");
             importOk = false;
             break;
         }
-        importedFileIds.append(fileId);
     }
     if (importOk && (archiveStatus != ARCHIVE_EOF || memberIndex != members.size())) {
         operationError = QStringLiteral("The ZIP archive ended unexpectedly.");
