@@ -2549,12 +2549,22 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
     ::close(archiveFd);
 
     if (importOk) {
-        m_importProgress = -1; m_importStatus = QStringLiteral("Verifying imported files…");
-        emit importProgressChanged(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        m_importProgress = 0;
+        m_importStatus = QStringLiteral("Verifying vault contents…");
+        emit importProgressChanged();
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         qint64 verifiedFiles = 0;
         qint64 verifiedBytes = 0;
         importOk = m_activeStorage->verifyIntegrity(
-            m_masterKey, &verifiedFiles, &verifiedBytes, &operationError);
+            m_masterKey, &verifiedFiles, &verifiedBytes, &operationError,
+            [this](qint64 completed, qint64 total) {
+                m_importProgress = total > 0
+                    ? int((completed * 100) / total) : 100;
+                m_importStatus = QStringLiteral("Verifying vault: %1 of %2 files")
+                    .arg(completed).arg(total);
+                emit importProgressChanged();
+                QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+            });
     }
 
     if (!importOk) {
