@@ -8,6 +8,8 @@
 #include "VaultStorage.h"
 
 #include <QDir>
+#include <QCoreApplication>
+#include <QEventLoop>
 #include <QBuffer>
 #include <QMediaContent>
 #include <QMediaPlayer>
@@ -515,6 +517,30 @@ VaultManager::~VaultManager()
 }
 
 bool VaultManager::externalTransferActive() const { return m_externalTransferActive; }
+bool VaultManager::importInProgress() const { return m_importInProgress; }
+int VaultManager::importProgress() const { return m_importProgress; }
+QString VaultManager::importStatus() const { return m_importStatus; }
+
+void VaultManager::beginImportProgress(const QString &status, qint64 totalBytes)
+{
+    m_importInProgress = true; m_importTotalBytes = qMax<qint64>(0, totalBytes);
+    m_importCompletedBytes = 0; m_importStatus = status;
+    m_importProgress = m_importTotalBytes > 0 ? 0 : -1;
+    emit importProgressChanged(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+}
+void VaultManager::updateImportProgress(qint64 completedBytes, const QString &status)
+{
+    m_importCompletedBytes = qBound<qint64>(0, completedBytes, m_importTotalBytes);
+    if (!status.isEmpty()) m_importStatus = status;
+    m_importProgress = m_importTotalBytes > 0 ? int((m_importCompletedBytes * 100) / m_importTotalBytes) : -1;
+    emit importProgressChanged(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+}
+void VaultManager::endImportProgress()
+{
+    m_importInProgress = false; m_importProgress = -1; m_importTotalBytes = 0;
+    m_importCompletedBytes = 0; m_importStatus.clear(); emit importProgressChanged();
+    if (m_lockRequestedDuringImport) { m_lockRequestedDuringImport = false; lockVault(); }
+}
 QString VaultManager::externalVaultDirectory() const { return m_externalVaultDirectory; }
 QStringList VaultManager::availableExternalStorageLocations() const
 {
@@ -1646,6 +1672,7 @@ bool VaultManager::importFile(const QString &sourcePath,
                               const QString &folderId)
 {
     clearError();
+    if (m_importInProgress) { setError(QStringLiteral("Another import is already in progress.")); return false; }
     if (!ensureActiveStorageAvailable())
         return false;
     if (!isUnlocked() || !m_activeStorage) {
@@ -1672,17 +1699,22 @@ bool VaultManager::importFile(const QString &sourcePath,
     }
 
     const QString canonicalSource = sourceInfo.canonicalFilePath();
+    beginImportProgress(QStringLiteral("Encrypting %1").arg(displayName), sourceInfo.size());
+    struct ImportProgressCleanup { VaultManager *manager; ~ImportProgressCleanup() { manager->endImportProgress(); } } progressCleanup{this};
     QString fileId;
     QString error;
     if (!m_activeStorage->importFile(m_masterKey, canonicalSource,
                                      displayName.trimmed(), mimeType,
-                                     category, folderId, &fileId, &error)) {
+                                     category, folderId, &fileId, &error,
+                                     [this](qint64 bytes) { updateImportProgress(bytes); })) {
         setError(error);
         return false;
     }
 
     // Do not tell the UI that an import is complete until every encrypted
     // payload authenticates and the decrypted byte counts match the index.
+    m_importProgress = -1; m_importStatus = QStringLiteral("Verifying encrypted import…");
+    emit importProgressChanged(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     qint64 verifiedFiles = 0;
     qint64 verifiedBytes = 0;
     if (!m_activeStorage->verifyIntegrity(m_masterKey,
@@ -1717,6 +1749,7 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
                                     const QString &parentFolderId)
 {
     clearError();
+    if (m_importInProgress) { setError(QStringLiteral("Another import is already in progress.")); return false; }
     if (!ensureActiveStorageAvailable())
         return false;
     if (!isUnlocked() || !m_activeStorage) {
@@ -1776,6 +1809,8 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
         return reader;
     };
 
+    beginImportProgress(QStringLiteral("Scanning ZIP archive…"), 0);
+    struct ImportProgressCleanup { VaultManager *manager; ~ImportProgressCleanup() { manager->endImportProgress(); } } progressCleanup{this};
     QList<ZipMemberInfo> members;
     QSet<QString> seenPaths;
     QSet<QString> filePaths;
@@ -1904,6 +1939,12 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
         return false;
     }
 
+    qint64 totalImportBytes = 0;
+    for (const ZipMemberInfo &member : members) if (!member.directory && member.size > 0) totalImportBytes += member.size;
+    m_importTotalBytes = totalImportBytes; m_importCompletedBytes = 0;
+    m_importProgress = totalImportBytes > 0 ? 0 : -1;
+    m_importStatus = QStringLiteral("Importing %1 files…").arg(filePaths.size());
+    emit importProgressChanged(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     QStringList createdFolderIds;
     QStringList importedFileIds;
     QString rootFolderId;
@@ -1978,6 +2019,7 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
 
     QMimeDatabase mimeDatabase;
     int memberIndex = 0;
+    qint64 completedImportBytes = 0;
     bool importOk = true;
     archiveStatus = ARCHIVE_OK;
     while ((archiveStatus = archive_read_next_header(reader, &entry)) == ARCHIVE_OK) {
@@ -2066,7 +2108,10 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
         const bool fileStored = m_activeStorage->importFileFromDevice(
             m_masterKey, &memberDevice, member.size, fileName,
             mimeName, fileCategory, destinationFolderId,
-            &fileId, &operationError);
+            &fileId, &operationError,
+            [this, &completedImportBytes, &fileName](qint64 bytes) {
+                updateImportProgress(completedImportBytes + bytes, QStringLiteral("Encrypting %1").arg(fileName));
+            });
         if (fileStored)
             importedFileIds.append(fileId);
         bool memberComplete = fileStored && !memberDevice.failed() &&
@@ -2077,6 +2122,10 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
             char extraByte = 0;
             const la_ssize_t extraCount = archive_read_data(reader, &extraByte, 1);
             memberComplete = extraCount == 0;
+        }
+        if (memberComplete) {
+            completedImportBytes += member.size;
+            updateImportProgress(completedImportBytes, QStringLiteral("Imported %1 of %2 files").arg(importedFileIds.size()).arg(filePaths.size()));
         }
         if (!memberComplete) {
             if (operationError.isEmpty())
@@ -2093,6 +2142,8 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
     ::close(archiveFd);
 
     if (importOk) {
+        m_importProgress = -1; m_importStatus = QStringLiteral("Verifying imported files…");
+        emit importProgressChanged(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         qint64 verifiedFiles = 0;
         qint64 verifiedBytes = 0;
         importOk = m_activeStorage->verifyIntegrity(
@@ -2309,6 +2360,7 @@ void VaultManager::setExternalTransferActive(bool active)
 
 void VaultManager::lockVault()
 {
+    if (m_importInProgress) { m_lockRequestedDuringImport = true; return; }
     stopVideoPlayback();
     cancelVideoPreviews();
     if (m_externalTransferActive) {
