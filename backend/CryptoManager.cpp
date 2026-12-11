@@ -721,7 +721,8 @@ bool CryptoManager::encryptStream(const SecureKey &masterKey,
                                   const QByteArray &context,
                                   const QByteArray &associatedData,
                                   QIODevice *input, QIODevice *output,
-                                  QString *error)
+                                  QString *error,
+                                  const std::function<void(qint64)> &progress)
 {
     if (!masterKey.m_bytes || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         !input || !output || input == output ||
@@ -760,6 +761,7 @@ bool CryptoManager::encryptStream(const SecureKey &masterKey,
 
     QByteArray plaintext;
     QByteArray ciphertext;
+    qint64 processedBytes = 0;
     while (true) {
         if (!readPlainChunk(input, &plaintext)) {
             wipe(&plaintext);
@@ -768,6 +770,8 @@ bool CryptoManager::encryptStream(const SecureKey &masterKey,
         }
         if (plaintext.isEmpty())
             break;
+        processedBytes += plaintext.size();
+        if (progress) progress(processedBytes);
 
         ciphertext.resize(plaintext.size() +
                           crypto_secretstream_xchacha20poly1305_ABYTES);
