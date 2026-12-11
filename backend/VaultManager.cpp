@@ -480,7 +480,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // Give QML VideoOutput the documented QObject/mediaObject source interface.
     m_playbackVideoSource = new VideoOutputSource(m_playbackPlayer, this);
     // MediaHub needs a normal URL source. This server is bound exclusively to
-    // IPv4 loopback and serves only the active, authenticated in-memory video.
+    // IPv4 loopback and serves authenticated plaintext ranges on demand.
     m_playbackServer = new QTcpServer(this);
     m_playbackServer->setMaxPendingConnections(4);
     connect(m_playbackServer, &QTcpServer::newConnection, this, [this]() {
