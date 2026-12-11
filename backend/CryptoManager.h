@@ -115,12 +115,10 @@ public:
                               QString *error = nullptr);
 
     /**
-     * Encrypts a readable device as a bounded-memory authenticated stream.
-     * The SHS1 format contains a libsodium secretstream header followed by
-     * length-prefixed authenticated chunks and an empty FINAL chunk.
-     * The caller owns both devices and must discard partial output on failure.
-     * `context` must be exactly 8 bytes; associated data is visible
-     * but authenticated for every chunk. Devices are used synchronously.
+     * Encrypts a readable device as SHS2: independently authenticated 1 MiB
+     * chunks, authenticated size metadata and a terminal integrity tag.
+     * The input may be sequential; the output must support seeking so the
+     * authenticated size can be written into the header after streaming.
      */
     static bool encryptStream(const SecureKey &masterKey,
                               const QByteArray &context,
@@ -130,20 +128,24 @@ public:
                               QString *error = nullptr,
                               const std::function<void(qint64)> &progress = {});
 
-    /**
-     * Authenticates and decrypts an SHS1 stream using bounded memory.
-     * Plaintext chunks are written only after their individual tags verify.
-     * The caller MUST write to a temporary destination and publish it only
-     * after this function succeeds. The destination must be empty and at its
-     * beginning. On failure, file-backed and QBuffer destinations are cleared;
-     * sequential sinks must be discarded by their caller.
-     */
+    /** Authenticates and decrypts a complete SHS2 stream into an empty destination. */
     static bool decryptStream(const SecureKey &masterKey,
                               const QByteArray &context,
                               const QByteArray &associatedData,
                               QIODevice *input,
                               QIODevice *output,
                               QString *error = nullptr);
+
+    /** Authenticates and decrypts only the SHS2 chunks intersecting a plaintext range. */
+    static bool decryptStreamRange(const SecureKey &masterKey,
+                                   const QByteArray &context,
+                                   const QByteArray &associatedData,
+                                   QIODevice *input,
+                                   qint64 plaintextSize,
+                                   qint64 offset,
+                                   qint64 length,
+                                   QByteArray *plaintext,
+                                   QString *error = nullptr);
 };
 
 } // namespace Stronghold
