@@ -741,24 +741,27 @@ MainView {
                   ? i18n.tr("Create a folder inside") + " " + root.currentFolderName
                   : i18n.tr("Create a folder in the vault root.")
 
+            function submitFolder() {
+                if (folderNameField.text.trim().length === 0)
+                    return
+                root.createFolder(folderNameField.text.trim(), root.currentFolderId)
+                folderNameField.text = ""
+                root.folderCreationDialogObject = null
+                PopupUtils.close(folderCreationDialog)
+            }
+
             TextField {
                 id: folderNameField
                 width: parent.width
                 placeholderText: i18n.tr("Folder name")
                 maximumLength: 255
-                onAccepted: createFolderButton.clicked()
+                onAccepted: folderCreationDialog.submitFolder()
             }
             Button {
-                id: createFolderButton
                 width: parent.width
                 text: i18n.tr("Create")
                 enabled: folderNameField.text.trim().length > 0
-                onClicked: {
-                    root.createFolder(folderNameField.text.trim(), root.currentFolderId)
-                    folderNameField.text = ""
-                    root.folderCreationDialogObject = null
-                    PopupUtils.close(folderCreationDialog)
-                }
+                onClicked: folderCreationDialog.submitFolder()
             }
             Button {
                 width: parent.width
