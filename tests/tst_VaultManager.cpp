@@ -31,6 +31,7 @@ private slots:
     void deletesImportedFileOnlyAfterExplicitRequest();
     void createsNestedFoldersAndOrganisesImportedFiles();
     void foldersRemainInTheirLibraryCategory();
+    void allFoldersCanContainMixedCategories();
 };
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
@@ -478,6 +479,80 @@ void VaultManagerTests::foldersRemainInTheirLibraryCategory()
         }
     }
     QVERIFY(photoCategorySurvived);
+}
+
+
+void VaultManagerTests::allFoldersCanContainMixedCategories()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("All Folder Test"),
+                                 QStringLiteral("all folder test password"),
+                                 QStringLiteral("all folder test password")),
+             qPrintable(manager.lastError()));
+
+    QVERIFY2(manager.createFolder(QStringLiteral("Shared"), QString(),
+                                  QStringLiteral("All")),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.folders().size(), 1);
+    const QString sharedFolderId = manager.folders().first().toMap()
+                                       .value(QStringLiteral("id")).toString();
+    QCOMPARE(manager.folders().first().toMap()
+                 .value(QStringLiteral("category")).toString(),
+             QStringLiteral("All"));
+
+    const QString photoPath = temporary.filePath(QStringLiteral("photo.jpg"));
+    QFile photo(photoPath);
+    QVERIFY(photo.open(QIODevice::WriteOnly));
+    QCOMPARE(photo.write("photo"), qint64(5));
+    photo.close();
+    QVERIFY2(manager.importFile(photoPath, QStringLiteral("photo.jpg"),
+                                QStringLiteral("image/jpeg"),
+                                QStringLiteral("Photos"), sharedFolderId),
+             qPrintable(manager.lastError()));
+
+    const QString videoPath = temporary.filePath(QStringLiteral("clip.mp4"));
+    QFile video(videoPath);
+    QVERIFY(video.open(QIODevice::WriteOnly));
+    QCOMPARE(video.write("video"), qint64(5));
+    video.close();
+    QVERIFY2(manager.importFile(videoPath, QStringLiteral("clip.mp4"),
+                                QStringLiteral("video/mp4"),
+                                QStringLiteral("Videos"), sharedFolderId),
+             qPrintable(manager.lastError()));
+
+    const QString documentPath = temporary.filePath(QStringLiteral("notes.pdf"));
+    QFile document(documentPath);
+    QVERIFY(document.open(QIODevice::WriteOnly));
+    QCOMPARE(document.write("document"), qint64(8));
+    document.close();
+    QVERIFY2(manager.importFile(documentPath, QStringLiteral("notes.pdf"),
+                                QStringLiteral("application/pdf"),
+                                QStringLiteral("Documents"), sharedFolderId),
+             qPrintable(manager.lastError()));
+
+    QCOMPARE(manager.files().size(), 3);
+    for (const QVariant &value : manager.files()) {
+        const QVariantMap entry = value.toMap();
+        QCOMPARE(entry.value(QStringLiteral("folderId")).toString(), sharedFolderId);
+    }
+
+    QVERIFY2(manager.createFolder(QStringLiteral("Nested"), sharedFolderId,
+                                  QStringLiteral("All")),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.folders().last().toMap()
+                 .value(QStringLiteral("category")).toString(),
+             QStringLiteral("All"));
+
+    const QString vaultId = manager.activeVaultId();
+    manager.lockVault();
+    QVERIFY2(manager.unlockVaultWithPassword(vaultId,
+                                             QStringLiteral("all folder test password")),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.files().size(), 3);
+    QCOMPARE(manager.folders().size(), 2);
 }
 
 QTEST_APPLESS_MAIN(VaultManagerTests)
