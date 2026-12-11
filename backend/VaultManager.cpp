@@ -293,7 +293,7 @@ bool safeArchivePath(const char *rawPath, QString *normalisedPath)
         path.contains(QChar::Null))
         return false;
 
-    QStringList components = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QStringList components = path.split(QLatin1Char('/'), QString::SkipEmptyParts);
     if (components.isEmpty())
         return false;
     for (const QString &component : components) {
