@@ -537,6 +537,9 @@ MainView {
             root.processingTransferItems = false
             root.transferCollectedPending = false
             VaultManager.setExternalTransferActive(false)
+            // Aborted transfers are terminal too; finalize releases any
+            // provider-side temporary resources before a replacement starts.
+            transfer.finalize()
             if (root.pendingImportRestart) {
                 root.pendingImportRestart = false
                 Qt.callLater(function() { root.requestImport() })
