@@ -811,7 +811,8 @@ MainView {
                 return
             if (root.activeTransfer.state === ContentTransfer.Collected) {
                 root.activeTransfer.finalize()
-                VaultManager.setExternalTransferActive(false)
+                // Keep the foreground exception until main.cpp observes
+                // Stronghold returning to Active after Content Hub closes.
             } else if (root.activeTransfer.state === ContentTransfer.Charged) {
                 var imported = 0
                 var items = root.activeTransfer.items
@@ -826,7 +827,6 @@ MainView {
                         imported++
                     }
                 }
-                VaultManager.setExternalTransferActive(false)
                 root.importFolderId = ""
                 root.importMessage = imported > 0
                     ? i18n.tr("Successfully imported") + " " + imported
@@ -834,7 +834,8 @@ MainView {
                     : VaultManager.lastError
                 root.activeTransfer = null
             } else if (root.activeTransfer.state === ContentTransfer.Aborted) {
-                VaultManager.setExternalTransferActive(false)
+                // The lifecycle controller clears the exception on return
+                // to the foreground (or after its bounded timeout).
                 root.importFolderId = ""
                 root.importMessage = i18n.tr("Import cancelled.")
                 root.activeTransfer = null
