@@ -1231,6 +1231,406 @@ bool VaultManager::importFile(const QString &sourcePath,
 }
 
 /**
+ * Import a ZIP archive as a folder tree. ZIP members are streamed straight
+ * into authenticated vault payloads; no extracted plaintext files are created.
+ */
+bool VaultManager::importZipArchive(const QString &sourcePath,
+                                    const QString &category,
+                                    const QString &parentFolderId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before importing a folder."));
+        return false;
+    }
+    if (category != QStringLiteral("Photos") &&
+        category != QStringLiteral("Videos") &&
+        category != QStringLiteral("Documents") &&
+        category != QStringLiteral("All")) {
+        setError(QStringLiteral("The destination category is invalid."));
+        return false;
+    }
+
+    const QUrl sourceUrl = QUrl::fromUserInput(sourcePath);
+    const QString localPath = sourceUrl.isLocalFile()
+        ? sourceUrl.toLocalFile() : sourcePath;
+    const QFileInfo sourceInfo(localPath);
+    const QString canonicalPath = sourceInfo.canonicalFilePath();
+    const qint64 MaximumArchiveBytes = 512LL * 1024 * 1024;
+    const qint64 MaximumArchiveEntryBytes = 256LL * 1024 * 1024;
+    const qint64 MaximumExpandedBytes = 512LL * 1024 * 1024;
+    const int MaximumArchiveEntries = 10000;
+
+    if (localPath.isEmpty() || sourceInfo.isSymLink() ||
+        !sourceInfo.isFile() || !sourceInfo.isReadable() ||
+        canonicalPath.isEmpty() || sourceInfo.size() <= 0 ||
+        sourceInfo.size() > MaximumArchiveBytes) {
+        setError(QStringLiteral("Choose a readable ZIP archive no larger than 512 MiB."));
+        return false;
+    }
+
+    const QByteArray encodedPath = QFile::encodeName(canonicalPath);
+    const int archiveFd = ::open(encodedPath.constData(),
+                                 O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (archiveFd < 0) {
+        setError(QStringLiteral("Could not safely open the ZIP archive."));
+        return false;
+    }
+
+    struct stat archiveStat {};
+    if (::fstat(archiveFd, &archiveStat) != 0 ||
+        !S_ISREG(archiveStat.st_mode) ||
+        archiveStat.st_size <= 0 ||
+        archiveStat.st_size > MaximumArchiveBytes) {
+        ::close(archiveFd);
+        setError(QStringLiteral("The selected archive is not a valid regular file."));
+        return false;
+    }
+
+    auto newZipReader = [archiveFd]() -> struct archive * {
+        struct archive *reader = archive_read_new();
+        if (!reader)
+            return nullptr;
+        archive_read_support_filter_none(reader);
+        archive_read_support_format_zip(reader);
+        if (archive_read_open_fd(reader, archiveFd, 64 * 1024) != ARCHIVE_OK) {
+            archive_read_free(reader);
+            return nullptr;
+        }
+        return reader;
+    };
+
+    QList<ZipMemberInfo> members;
+    QSet<QString> seenPaths;
+    QSet<QString> filePaths;
+    qint64 expandedBytes = 0;
+    QString archiveError;
+    struct archive *reader = newZipReader();
+    if (!reader) {
+        ::close(archiveFd);
+        setError(QStringLiteral("The selected file could not be opened as a ZIP archive."));
+        return false;
+    }
+
+    bool scanOk = true;
+    bool formatChecked = false;
+    struct archive_entry *entry = nullptr;
+    int archiveStatus = ARCHIVE_OK;
+    while ((archiveStatus = archive_read_next_header(reader, &entry)) == ARCHIVE_OK) {
+        if (!formatChecked) {
+            formatChecked = true;
+            if ((archive_format(reader) & ARCHIVE_FORMAT_BASE_MASK) != ARCHIVE_FORMAT_ZIP) {
+                archiveError = QStringLiteral("Only standard ZIP archives are supported.");
+                scanOk = false;
+                break;
+            }
+        }
+
+        const char *rawName = archive_entry_pathname_utf8(entry);
+        QString memberPath;
+        const mode_t fileType = archive_entry_filetype(entry);
+        const bool isDirectory = fileType == AE_IFDIR;
+        if (!safeArchivePath(rawName, &memberPath) ||
+            (fileType != AE_IFDIR && fileType != AE_IFREG) ||
+            archive_entry_symlink(entry) || archive_entry_hardlink(entry) ||
+            seenPaths.contains(memberPath)) {
+            archiveError = QStringLiteral("The ZIP contains an unsafe, unsupported, or duplicate path.");
+            scanOk = false;
+            break;
+        }
+
+        const qint64 memberSize = isDirectory ? 0 : archive_entry_size(entry);
+        if (memberSize < 0 || memberSize > MaximumArchiveEntryBytes ||
+            expandedBytes > MaximumExpandedBytes - memberSize ||
+            members.size() >= MaximumArchiveEntries) {
+            archiveError = QStringLiteral("The ZIP exceeds the safe folder-import limits.");
+            scanOk = false;
+            break;
+        }
+
+        seenPaths.insert(memberPath);
+        if (!isDirectory) {
+            filePaths.insert(memberPath);
+            expandedBytes += memberSize;
+        }
+        ZipMemberInfo member;
+        member.path = memberPath;
+        member.directory = isDirectory;
+        member.size = memberSize;
+        members.append(member);
+
+        if (archive_read_data_skip(reader) != ARCHIVE_OK) {
+            archiveError = QStringLiteral("The ZIP archive could not be read completely.");
+            scanOk = false;
+            break;
+        }
+    }
+    if (scanOk && archiveStatus != ARCHIVE_EOF) {
+        archiveError = QStringLiteral("The ZIP archive is damaged or incomplete.");
+        scanOk = false;
+    }
+    if (scanOk && !formatChecked) {
+        archiveError = QStringLiteral("The ZIP archive is empty or invalid.");
+        scanOk = false;
+    }
+    archive_read_free(reader);
+    reader = nullptr;
+
+    // A regular file cannot also be a parent directory of another member.
+    if (scanOk) {
+        for (const ZipMemberInfo &member : members) {
+            const QStringList components = member.path.split(QLatin1Char('/'));
+            QString parentPath;
+            for (int i = 0; i < components.size() - 1; ++i) {
+                parentPath = parentPath.isEmpty()
+                    ? components.at(i)
+                    : parentPath + QLatin1Char('/') + components.at(i);
+                if (filePaths.contains(parentPath)) {
+                    archiveError = QStringLiteral("The ZIP contains conflicting file and folder paths.");
+                    scanOk = false;
+                    break;
+                }
+            }
+            if (!scanOk)
+                break;
+        }
+    }
+
+    if (!scanOk) {
+        ::close(archiveFd);
+        setError(archiveError);
+        return false;
+    }
+
+    // If every member is wrapped in one top-level directory, use that name
+    // for the imported folder and remove the redundant archive path prefix.
+    QString wrapperName;
+    bool hasSingleWrapper = !members.isEmpty();
+    for (const ZipMemberInfo &member : members) {
+        const QStringList components = member.path.split(QLatin1Char('/'));
+        if (components.isEmpty() ||
+            (components.size() == 1 && !member.directory)) {
+            hasSingleWrapper = false;
+            break;
+        }
+        if (wrapperName.isEmpty())
+            wrapperName = components.first();
+        else if (wrapperName != components.first()) {
+            hasSingleWrapper = false;
+            break;
+        }
+    }
+
+    QString rootFolderName = QFileInfo(canonicalPath).completeBaseName().trimmed();
+    if (hasSingleWrapper && !wrapperName.isEmpty())
+        rootFolderName = wrapperName;
+    if (rootFolderName.isEmpty())
+        rootFolderName = QStringLiteral("Imported folder");
+    if (rootFolderName.size() > 255) {
+        ::close(archiveFd);
+        setError(QStringLiteral("The archive's folder name is too long."));
+        return false;
+    }
+
+    QStringList createdFolderIds;
+    QStringList importedFileIds;
+    QString rootFolderId;
+    QString operationError;
+
+    auto rollbackImport = [&]() {
+        bool rollbackOk = true;
+        for (auto it = importedFileIds.crbegin(); it != importedFileIds.crend(); ++it) {
+            QString rollbackError;
+            if (!m_activeStorage->removeFile(m_masterKey, *it, &rollbackError))
+                rollbackOk = false;
+        }
+        for (auto it = createdFolderIds.crbegin(); it != createdFolderIds.crend(); ++it) {
+            QString rollbackError;
+            if (!m_activeStorage->removeFolder(m_masterKey, *it, &rollbackError))
+                rollbackOk = false;
+        }
+        return rollbackOk;
+    };
+
+    if (!m_activeStorage->createFolder(m_masterKey, rootFolderName,
+                                       parentFolderId, category,
+                                       &rootFolderId, &operationError)) {
+        ::close(archiveFd);
+        setError(operationError);
+        return false;
+    }
+    createdFolderIds.append(rootFolderId);
+
+    QHash<QString, QString> folderIds;
+    folderIds.insert(QString(), rootFolderId);
+    auto ensureFolder = [&](const QString &relativePath, QString *folderId) -> bool {
+        if (folderIds.contains(relativePath)) {
+            *folderId = folderIds.value(relativePath);
+            return true;
+        }
+        const QStringList components = relativePath.split(QLatin1Char('/'));
+        QString parentPath;
+        for (int i = 0; i < components.size(); ++i) {
+            const QString currentPath = parentPath.isEmpty()
+                ? components.at(i)
+                : parentPath + QLatin1Char('/') + components.at(i);
+            if (!folderIds.contains(currentPath)) {
+                QString newId;
+                const QString parentId = folderIds.value(parentPath);
+                if (!m_activeStorage->createFolder(m_masterKey, components.at(i),
+                                                   parentId, category,
+                                                   &newId, &operationError))
+                    return false;
+                folderIds.insert(currentPath, newId);
+                createdFolderIds.append(newId);
+            }
+            parentPath = currentPath;
+        }
+        *folderId = folderIds.value(relativePath);
+        return !folderId->isEmpty();
+    };
+
+    if (::lseek(archiveFd, 0, SEEK_SET) < 0) {
+        rollbackImport();
+        ::close(archiveFd);
+        setError(QStringLiteral("Could not rewind the ZIP archive for import."));
+        return false;
+    }
+    reader = newZipReader();
+    if (!reader) {
+        rollbackImport();
+        ::close(archiveFd);
+        setError(QStringLiteral("Could not reopen the ZIP archive for import."));
+        return false;
+    }
+
+    QMimeDatabase mimeDatabase;
+    int memberIndex = 0;
+    bool importOk = true;
+    archiveStatus = ARCHIVE_OK;
+    while ((archiveStatus = archive_read_next_header(reader, &entry)) == ARCHIVE_OK) {
+        if (memberIndex >= members.size()) {
+            operationError = QStringLiteral("The ZIP archive changed while it was being imported.");
+            importOk = false;
+            break;
+        }
+        const ZipMemberInfo &member = members.at(memberIndex++);
+        QString currentPath;
+        if (!safeArchivePath(archive_entry_pathname_utf8(entry), &currentPath) ||
+            currentPath != member.path ||
+            (archive_entry_filetype(entry) == AE_IFDIR) != member.directory) {
+            operationError = QStringLiteral("The ZIP archive changed while it was being imported.");
+            importOk = false;
+            break;
+        }
+
+        QString relativePath = member.path;
+        if (hasSingleWrapper) {
+            if (relativePath == wrapperName) {
+                if (archive_read_data_skip(reader) != ARCHIVE_OK) {
+                    operationError = QStringLiteral("Could not read a ZIP folder entry.");
+                    importOk = false;
+                    break;
+                }
+                continue;
+            }
+            relativePath.remove(0, wrapperName.size() + 1);
+        }
+        if (relativePath.isEmpty()) {
+            if (archive_read_data_skip(reader) != ARCHIVE_OK) {
+                operationError = QStringLiteral("Could not read a ZIP folder entry.");
+                importOk = false;
+                break;
+            }
+            continue;
+        }
+
+        if (member.directory) {
+            QString ignoredFolderId;
+            if (!ensureFolder(relativePath, &ignoredFolderId)) {
+                importOk = false;
+                break;
+            }
+            if (archive_read_data_skip(reader) != ARCHIVE_OK) {
+                operationError = QStringLiteral("Could not read a ZIP folder entry.");
+                importOk = false;
+                break;
+            }
+            continue;
+        }
+
+        const int separator = relativePath.lastIndexOf(QLatin1Char('/'));
+        const QString parentPath = separator >= 0
+            ? relativePath.left(separator) : QString();
+        const QString fileName = separator >= 0
+            ? relativePath.mid(separator + 1) : relativePath;
+        QString destinationFolderId = rootFolderId;
+        if (!parentPath.isEmpty() &&
+            !ensureFolder(parentPath, &destinationFolderId)) {
+            importOk = false;
+            break;
+        }
+
+        const QMimeType mimeType = mimeDatabase.mimeTypeForFile(
+            fileName, QMimeDatabase::MatchExtension);
+        const QString mimeName = mimeType.isValid()
+            ? mimeType.name() : QStringLiteral("application/octet-stream");
+        QString fileCategory = category;
+        if (category == QStringLiteral("All")) {
+            if (mimeName.startsWith(QStringLiteral("image/")))
+                fileCategory = QStringLiteral("Photos");
+            else if (mimeName.startsWith(QStringLiteral("video/")))
+                fileCategory = QStringLiteral("Videos");
+            else
+                fileCategory = QStringLiteral("Documents");
+        }
+
+        ArchiveMemberDevice memberDevice(reader, member.size);
+        QString fileId;
+        if (!m_activeStorage->importFileFromDevice(
+                m_masterKey, &memberDevice, member.size, fileName,
+                mimeName, fileCategory, destinationFolderId,
+                &fileId, &operationError) ||
+            memberDevice.failed() ||
+            memberDevice.bytesConsumed() != member.size) {
+            if (operationError.isEmpty())
+                operationError = QStringLiteral("A ZIP file could not be read completely.");
+            importOk = false;
+            break;
+        }
+        importedFileIds.append(fileId);
+    }
+    if (importOk && (archiveStatus != ARCHIVE_EOF || memberIndex != members.size())) {
+        operationError = QStringLiteral("The ZIP archive ended unexpectedly.");
+        importOk = false;
+    }
+    archive_read_free(reader);
+    ::close(archiveFd);
+
+    if (importOk) {
+        qint64 verifiedFiles = 0;
+        qint64 verifiedBytes = 0;
+        importOk = m_activeStorage->verifyIntegrity(
+            m_masterKey, &verifiedFiles, &verifiedBytes, &operationError);
+    }
+
+    if (!importOk) {
+        const bool rollbackOk = rollbackImport();
+        if (!rollbackOk)
+            operationError += QStringLiteral(" Some imported items could not be rolled back; refresh the vault to inspect them.");
+        setError(operationError.isEmpty()
+                 ? QStringLiteral("The folder could not be imported.")
+                 : operationError);
+        refreshFiles();
+        return false;
+    }
+
+    if (!refreshFiles())
+        return true;
+    return true;
+}
+
+/**
  * Remove a single encrypted item from the active vault. The storage layer
  * updates the authenticated encrypted index before removing its payload;
  * refresh the visible metadata only after the operation succeeds.
