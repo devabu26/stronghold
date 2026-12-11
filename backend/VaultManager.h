@@ -343,6 +343,10 @@ private:
     int m_playbackFrameWidth = 0;
     int m_playbackFrameHeight = 0;
     int m_playbackPixelFormat = -1;
+    // Last decoded frame's storage/presentation metadata; sampled without mapping it.
+    int m_playbackFrameHandleType = -1;
+    int m_playbackFrameFieldType = -1;
+    bool m_playbackFrameMapped = false;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     QByteArray m_playbackToken;
