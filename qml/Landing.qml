@@ -425,6 +425,8 @@ MainView {
      */
     function startContentTransfer(peer) {
         contentPickerVisible = false
+        if (peer)
+            peer.selectionType = ContentTransfer.Single
         activeTransferHandled = false
         processingTransferItems = false
         transferCollectedPending = false
