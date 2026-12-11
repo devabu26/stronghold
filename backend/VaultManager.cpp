@@ -1352,6 +1352,176 @@ QString VaultManager::previewImage(const QString &fileId)
     return dataUrl;
 }
 
+
+/**
+ * Render a small first-page preview for PDFs and supported text documents.
+ *
+ * The source is decrypted only into memory, parser resources are short-lived,
+ * and the resulting thumbnail is deliberately small for the file grid.
+ * HTML is rendered through SafeTextDocument, which blocks external resources.
+ */
+QString VaultManager::previewDocument(const QString &fileId)
+{
+    if (!ensureActiveStorageAvailable() || !isUnlocked() ||
+        !m_activeStorage || fileId.isEmpty())
+        return QString();
+
+    QString fileName;
+    QString mimeType;
+    qint64 sourceSize = -1;
+    bool found = false;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() != fileId)
+            continue;
+        found = true;
+        fileName = item.value(QStringLiteral("name")).toString();
+        mimeType = item.value(QStringLiteral("mimeType")).toString();
+        sourceSize = item.value(QStringLiteral("size")).toLongLong();
+        break;
+    }
+    if (!found)
+        return QString();
+
+    const QString suffix = QFileInfo(fileName).suffix().toLower();
+    const bool isPdf = mimeType.compare(QStringLiteral("application/pdf"),
+                                        Qt::CaseInsensitive) == 0 ||
+                       suffix == QStringLiteral("pdf");
+    static const QSet<QString> textSuffixes = {
+        QStringLiteral("txt"), QStringLiteral("text"), QStringLiteral("log"),
+        QStringLiteral("md"), QStringLiteral("markdown"), QStringLiteral("csv"),
+        QStringLiteral("tsv"), QStringLiteral("json"), QStringLiteral("xml"),
+        QStringLiteral("yaml"), QStringLiteral("yml"), QStringLiteral("ini"),
+        QStringLiteral("conf"), QStringLiteral("cfg"), QStringLiteral("html"),
+        QStringLiteral("htm"), QStringLiteral("css"), QStringLiteral("js"),
+        QStringLiteral("qml"), QStringLiteral("sh"), QStringLiteral("py"),
+        QStringLiteral("c"), QStringLiteral("h"), QStringLiteral("cpp"),
+        QStringLiteral("hpp"), QStringLiteral("rs"), QStringLiteral("sql"),
+        QStringLiteral("toml")
+    };
+    const bool isText = mimeType.startsWith(QStringLiteral("text/"),
+                                             Qt::CaseInsensitive) ||
+        mimeType.compare(QStringLiteral("application/json"), Qt::CaseInsensitive) == 0 ||
+        mimeType.compare(QStringLiteral("application/xml"), Qt::CaseInsensitive) == 0 ||
+        mimeType.compare(QStringLiteral("application/javascript"), Qt::CaseInsensitive) == 0 ||
+        textSuffixes.contains(suffix);
+    if (!isPdf && !isText)
+        return QString();
+
+    const qint64 maximumSize = isPdf ? MaximumPdfBytes : MaximumTextDocumentBytes;
+    if (sourceSize <= 0 || sourceSize > maximumSize)
+        return QString();
+
+    QByteArray plaintext;
+    QString error;
+    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId, &plaintext, &error)) {
+        qWarning() << "Stronghold: document preview decryption failed:" << error;
+        return QString();
+    }
+
+    QImage thumbnail;
+    if (isPdf) {
+        // Do not hand arbitrary content to Poppler unless its PDF signature is present.
+        if (plaintext.left(1024).indexOf("%PDF-") >= 0) {
+            std::unique_ptr<Poppler::Document> document(
+                Poppler::Document::loadFromData(plaintext));
+            if (document && !document->isLocked() && document->numPages() > 0) {
+                std::unique_ptr<Poppler::Page> page(document->page(0));
+                if (page) {
+                    const QSizeF points = page->pageSizeF();
+                    if (std::isfinite(points.width()) && std::isfinite(points.height()) &&
+                        points.width() > 0.0 && points.height() > 0.0) {
+                        double dpi = 48.0;
+                        const double longest = qMax(points.width(), points.height());
+                        dpi = qMin(dpi, 1024.0 * 72.0 / longest);
+                        const double pixelBudgetDpi = std::sqrt(
+                            2.0 * 1024.0 * 1024.0 * 72.0 * 72.0 /
+                            (points.width() * points.height()));
+                        dpi = qMin(dpi, pixelBudgetDpi);
+                        if (dpi >= 12.0) {
+                            QImage pageImage = page->renderToImage(dpi, dpi);
+                            if (!pageImage.isNull())
+                                thumbnail = pageImage.scaled(
+                                    320, 400, Qt::KeepAspectRatio,
+                                    Qt::SmoothTransformation);
+                            if (!pageImage.isNull())
+                                sodium_memzero(pageImage.bits(),
+                                    static_cast<size_t>(pageImage.sizeInBytes()));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        QString decoded;
+        const bool hasUtf16Bom = plaintext.size() >= 2 &&
+            ((static_cast<unsigned char>(plaintext.at(0)) == 0xFF &&
+              static_cast<unsigned char>(plaintext.at(1)) == 0xFE) ||
+             (static_cast<unsigned char>(plaintext.at(0)) == 0xFE &&
+              static_cast<unsigned char>(plaintext.at(1)) == 0xFF));
+        if (hasUtf16Bom) {
+            QTextCodec *utf16 = QTextCodec::codecForName("UTF-16");
+            decoded = utf16 ? utf16->toUnicode(plaintext) :
+                QString::fromUtf8(plaintext.constData(), plaintext.size());
+        } else {
+            decoded = QString::fromUtf8(plaintext.constData(), plaintext.size());
+            if (!decoded.isEmpty() && decoded.at(0) == QChar(0xFEFF))
+                decoded.remove(0, 1);
+        }
+
+        SafeTextDocument document;
+        document.setDocumentMargin(28.0);
+        QFont documentFont(QStringLiteral("Noto Sans"));
+        documentFont.setPointSize(10);
+        document.setDefaultFont(documentFont);
+        document.setPageSize(QSizeF(TextDocumentPageWidth, TextDocumentPageHeight));
+        if (suffix == QStringLiteral("html") || suffix == QStringLiteral("htm") ||
+            mimeType.compare(QStringLiteral("text/html"), Qt::CaseInsensitive) == 0)
+            document.setHtml(decoded);
+        else
+            document.setPlainText(decoded);
+        decoded.fill(QChar(0));
+        decoded.clear();
+
+        QImage pageImage(TextDocumentPageWidth, TextDocumentPageHeight,
+                         QImage::Format_ARGB32_Premultiplied);
+        if (!pageImage.isNull()) {
+            pageImage.fill(Qt::white);
+            QPainter painter(&pageImage);
+            painter.setRenderHint(QPainter::TextAntialiasing, true);
+            document.drawContents(&painter, QRectF(0, 0,
+                TextDocumentPageWidth, TextDocumentPageHeight));
+            painter.end();
+            thumbnail = pageImage.scaled(320, 400, Qt::KeepAspectRatio,
+                                         Qt::SmoothTransformation);
+            sodium_memzero(pageImage.bits(),
+                           static_cast<size_t>(pageImage.sizeInBytes()));
+        }
+        document.clear();
+    }
+
+    if (!plaintext.isEmpty())
+        sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+    plaintext.clear();
+
+    if (thumbnail.isNull())
+        return QString();
+
+    QByteArray encoded;
+    QBuffer output(&encoded);
+    if (!output.open(QIODevice::WriteOnly) || !thumbnail.save(&output, "JPG", 72))
+        return QString();
+    sodium_memzero(thumbnail.bits(), static_cast<size_t>(thumbnail.sizeInBytes()));
+    thumbnail = QImage();
+
+    const QString dataUrl = QStringLiteral("data:image/jpeg;base64,")
+        + QString::fromLatin1(encoded.toBase64());
+    if (!encoded.isEmpty())
+        sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+    encoded.clear();
+    return dataUrl;
+}
+
 QString VaultManager::viewImage(const QString &fileId)
 {
     clearError();
