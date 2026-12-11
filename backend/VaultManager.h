@@ -288,6 +288,11 @@ private:
         qint64 bytesWritten = 0;
         qint64 lastReportedBytes = 0;
         qint64 lastReportMs = 0;
+        // Measure gaps between successive plaintext batches handed to the local socket.
+        qint64 lastDataWriteMs = -1;
+        qint64 dataWriteGapTotalMs = 0;
+        qint64 dataWriteGapMaxMs = 0;
+        qint64 dataWriteGapCount = 0;
         // Per-report-window timings help separate storage/decryption cost from
         // socket back-pressure without logging every media chunk.
         qint64 decryptTimeMs = 0;
