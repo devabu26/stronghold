@@ -165,6 +165,9 @@ private:
     void setError(const QString &message);
     void clearError();
     QString vaultPathForId(const QString &vaultId) const;
+    bool externalStorageMounted() const;
+    bool ensureActiveStorageAvailable();
+    void checkExternalStorageState();
     void startNextVideoPreview();
     void finishVideoPreview(const QString &dataUrl = QString());
     void cancelVideoPreviews();
@@ -177,6 +180,11 @@ private:
     QStringList m_availableVaultNames;
     QString m_activeVaultId;
     QString m_activeVaultName;
+    QString m_activeVaultPath;
+    quint64 m_activeStorageDevice = 0;
+    bool m_activeVaultUsesExternalStorage = false;
+    bool m_externalStorageAvailable = false;
+    QTimer *m_externalStorageMonitor = nullptr;
     QString m_recoveryKey;
     QString m_deletionPin;
     QString m_pendingDeletionVaultId;
