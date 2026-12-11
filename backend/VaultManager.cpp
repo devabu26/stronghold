@@ -234,8 +234,23 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         if (m_activeVideoPreviewId.isEmpty())
             return;
 
-        // Convert only the first available frame; stop playback immediately.
-        const QImage decoded = frame.image();
+        // Qt 5.12 does not expose QVideoFrame::image(). Map compatible
+        // RGB frames and copy their pixels before releasing decoder memory.
+        QVideoFrame mappedFrame(frame);
+        QImage decoded;
+        if (mappedFrame.map(QAbstractVideoBuffer::ReadOnly)) {
+            const QImage::Format imageFormat =
+                QVideoFrame::imageFormatFromPixelFormat(mappedFrame.pixelFormat());
+            if (imageFormat != QImage::Format_Invalid) {
+                const QImage frameView(mappedFrame.bits(),
+                                       mappedFrame.width(),
+                                       mappedFrame.height(),
+                                       mappedFrame.bytesPerLine(),
+                                       imageFormat);
+                decoded = frameView.copy();
+            }
+            mappedFrame.unmap();
+        }
         if (decoded.isNull())
             return;
 
