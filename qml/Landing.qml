@@ -1614,6 +1614,32 @@ MainView {
                        : theme.palette.normal.negative
             }
 
+            Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: i18n.tr("External vault folder (must be inside the SD card's Documents directory). New vaults will be created there.")
+            }
+            TextField {
+                id: externalVaultPathField
+                width: parent.width
+                text: VaultManager.externalVaultDirectory
+                placeholderText: "/media/phablet/VIT/Documents/Stronghold"
+                inputMethodHints: Qt.ImhNoPredictiveText
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Save external vault location")
+                onClicked: {
+                    if (VaultManager.configureExternalVaultDirectory(externalVaultPathField.text)) {
+                        aboutDialog.externalTestResult =
+                                externalVaultPathField.text.trim().length > 0
+                                ? i18n.tr("External vault location saved. New vaults will be stored there.")
+                                : i18n.tr("External vault storage disabled. Existing external vaults remain on the card.")
+                    } else {
+                        aboutDialog.externalTestResult = VaultManager.lastError
+                    }
+                }
+            }
             Button {
                 width: parent.width
                 text: i18n.tr("Test SD card access")
