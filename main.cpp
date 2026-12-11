@@ -43,22 +43,26 @@ int main(int argc, char *argv[])
 
     QObject::connect(&transferReturnTimeout, &QTimer::timeout,
                      &vaultManager, [&vaultManager]() {
-        if (vaultManager.externalTransferActive()) {
-            vaultManager.setExternalTransferActive(false);
+        // An abandoned Content Hub hand-off must not leave the vault unlocked.
+        // lockVault() also clears externalTransferActive and its UI notification.
+        if (vaultManager.externalTransferActive())
             vaultManager.lockVault();
-        }
     });
 
     QObject::connect(&app, &QGuiApplication::applicationStateChanged,
                      &vaultManager, [&app, &vaultManager, &transferReturnTimeout]
                      (Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive) {
+            // Returning from the provider does not mean the import has finished.
+            // Keep the grace flag until QML finalizes/cancels the transfer; this
+            // prevents a second focus transition during encryption from locking
+            // the vault underneath the import.
             transferReturnTimeout.stop();
-            // The import is complete (or cancelled) and Stronghold is back
-            // in the foreground. Future backgrounding locks normally.
-            if (vaultManager.externalTransferActive())
-                vaultManager.setExternalTransferActive(false);
-        } else if (!vaultManager.externalTransferActive()) {
+        } else if (vaultManager.externalTransferActive()) {
+            // If Stronghold is backgrounded again before the transfer completes,
+            // resume the bounded grace period for the outstanding hand-off.
+            transferReturnTimeout.start();
+        } else {
             vaultManager.lockVault();
         }
     });
