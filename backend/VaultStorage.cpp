@@ -574,7 +574,8 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
                               const QString &category,
                               const QString &folderId,
                               QString *fileId,
-                              QString *error)
+                              QString *error,
+                              const std::function<void(qint64)> &progress)
 {
     QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
     lock.setStaleLockTime(30000);
@@ -656,7 +657,7 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
     }
 
     if (!CryptoManager::encryptStream(masterKey, QByteArray(FileContext, 8),
-                                      id.toUtf8(), &source, &encryptedFile, error)) {
+                                      id.toUtf8(), &source, &encryptedFile, error, progress)) {
         encryptedFile.cancelWriting();
         return false;
     }
@@ -697,7 +698,8 @@ bool VaultStorage::importFileFromDevice(const SecureKey &masterKey,
                                         const QString &category,
                                         const QString &folderId,
                                         QString *fileId,
-                                        QString *error)
+                                        QString *error,
+                                        const std::function<void(qint64)> &progress)
 {
     QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
     lock.setStaleLockTime(30000);
@@ -706,17 +708,15 @@ bool VaultStorage::importFileFromDevice(const SecureKey &masterKey,
         return false;
     }
 
-    // Archive metadata is untrusted. Keep each entry and its display metadata bounded.
-    const qint64 MaximumArchiveEntryBytes = 512LL * 1024 * 1024;
+    // Validate untrusted archive sizes without imposing an arbitrary ceiling.
     if (!masterKey.isValid() || !source || !source->isOpen() ||
-        !source->isReadable() || sourceSize < 0 ||
-        sourceSize > MaximumArchiveEntryBytes || !fileId ||
+        !source->isReadable() || sourceSize < 0 || !fileId ||
         displayName.trimmed().isEmpty() ||
         displayName.size() > MaximumFileNameChars ||
         mimeType.size() > MaximumMimeTypeChars ||
         category.size() > MaximumCategoryChars ||
         folderId.size() > MaximumFolderIdChars) {
-        setError(error, QStringLiteral("The archive entry or its metadata is invalid or exceeds the import limit."));
+        setError(error, QStringLiteral("The archive entry or its metadata is invalid."));
         return false;
     }
 
@@ -757,7 +757,7 @@ bool VaultStorage::importFileFromDevice(const SecureKey &masterKey,
     }
 
     if (!CryptoManager::encryptStream(masterKey, QByteArray(FileContext, 8),
-                                      id.toUtf8(), source, &encryptedFile, error)) {
+                                      id.toUtf8(), source, &encryptedFile, error, progress)) {
         encryptedFile.cancelWriting();
         return false;
     }
