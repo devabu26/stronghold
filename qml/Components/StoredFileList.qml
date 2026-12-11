@@ -70,7 +70,7 @@ ColumnLayout {
                     Layout.preferredWidth: units.gu(6)
                     Layout.fillHeight: true
                     text: "×"
-                    accessibility.name: i18n.tr("Delete folder") + " " + modelData.name
+                    Accessible.name: i18n.tr("Delete folder") + " " + modelData.name
                     color: theme.palette.normal.negative
                     onClicked: root.deleteFolderRequested(modelData.id, modelData.name)
                 }
