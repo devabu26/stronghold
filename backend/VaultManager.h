@@ -57,6 +57,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(QMediaPlayer* playbackPlayer READ playbackPlayer CONSTANT)
+    Q_PROPERTY(QMediaPlayer* previewPlayer READ previewPlayer CONSTANT)
 
 public:
     explicit VaultManager(const QString &dataDirectory = QString(),
@@ -80,6 +81,7 @@ public:
     QVariantList folders() const;
     QString lastError() const;
     QMediaPlayer *playbackPlayer() const;
+    QMediaPlayer *previewPlayer() const;
 
     /** Probe read/write access to the removable Documents directory and remove the test data. */
     Q_INVOKABLE bool testExternalStorageAccess();
