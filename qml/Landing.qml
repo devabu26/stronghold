@@ -1311,7 +1311,13 @@ MainView {
                     folderNameField.text = ""
                     root.folderCreationDialogObject = null
                     PopupUtils.close(folderCreationDialog)
-                    root.requestFolderImport()
+
+                    // Let the folder dialog finish closing before launching
+                    // Content Hub. Opening a second system surface directly
+                    // from a popup click can be ignored by Lomiri.
+                    Qt.callLater(function() {
+                        root.requestFolderImport()
+                    })
                 }
             }
             Button {
