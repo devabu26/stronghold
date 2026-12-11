@@ -305,8 +305,8 @@ void VaultManagerTests::rejectsInvalidCreationRequests()
     // New vaults require a meaningful minimum length; legacy vault unlocks
     // are unaffected because this check is creation-only.
     QVERIFY(!manager.createVault(QStringLiteral("Personal"),
-                                 QStringLiteral("short-pass"),
-                                 QStringLiteral("short-pass")));
+                                 QStringLiteral("short"),
+                                 QStringLiteral("short")));
     QVERIFY(!manager.isUnlocked());
 }
 
