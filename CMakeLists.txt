@@ -53,6 +53,16 @@ add_executable(${PROJECT_NAME}
 target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR} ${ARCHIVE_INCLUDE_DIR})
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
 target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 Qt5::Multimedia ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY})
+
+# Keep the About dialog version synchronised with manifest.json.in.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json.in" MANIFEST_VERSION_LINE
+    REGEX "\"version\"")
+string(REGEX MATCH "\"version\"[ \t]*:[ \t]*\"([^\"]+)\"" _ "${MANIFEST_VERSION_LINE}")
+set(STRONGHOLD_VERSION "${CMAKE_MATCH_1}")
+if(NOT STRONGHOLD_VERSION)
+    message(FATAL_ERROR "Could not determine Stronghold version from manifest.json.in")
+endif()
+target_compile_definitions(${PROJECT_NAME} PRIVATE STRONGHOLD_VERSION="${STRONGHOLD_VERSION}")
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_PREFIX})
 
 # Optional unit tests. Keep them out of production app builds unless requested.
