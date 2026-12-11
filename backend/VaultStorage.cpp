@@ -665,11 +665,13 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
     };
     if (!CryptoManager::encryptStream(masterKey, QByteArray(FileContext, 8),
                                       id.toUtf8(), &source, &encryptedFile, error,
-                                      reportProgress) ||
-        encryptedPlaintextBytes != expectedSourceSize) {
+                                      reportProgress)) {
         encryptedFile.cancelWriting();
-        if (error && error->isEmpty())
-            setError(error, QStringLiteral("The source file changed while it was being encrypted."));
+        return false;
+    }
+    if (encryptedPlaintextBytes != expectedSourceSize) {
+        encryptedFile.cancelWriting();
+        setError(error, QStringLiteral("The source file changed while it was being encrypted."));
         return false;
     }
     if (!encryptedFile.commit()) {
@@ -775,11 +777,13 @@ bool VaultStorage::importFileFromDevice(const SecureKey &masterKey,
     };
     if (!CryptoManager::encryptStream(masterKey, QByteArray(FileContext, 8),
                                       id.toUtf8(), source, &encryptedFile, error,
-                                      reportProgress) ||
-        encryptedPlaintextBytes != sourceSize) {
+                                      reportProgress)) {
         encryptedFile.cancelWriting();
-        if (error && error->isEmpty())
-            setError(error, QStringLiteral("The imported stream size does not match its declared size."));
+        return false;
+    }
+    if (encryptedPlaintextBytes != sourceSize) {
+        encryptedFile.cancelWriting();
+        setError(error, QStringLiteral("The imported stream size does not match its declared size."));
         return false;
     }
     if (!encryptedFile.commit()) {
