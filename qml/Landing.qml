@@ -586,6 +586,12 @@ MainView {
                     }
                 },
                 Action {
+                    iconName: "settings"
+                    text: i18n.tr("Settings")
+                    visible: root.screen === "vaults"
+                    onTriggered: PopupUtils.open(settingsDialogComponent)
+                },
+                Action {
                     iconName: "info"
                     text: i18n.tr("About Stronghold")
                     visible: root.screen === "vaults"
@@ -1593,7 +1599,14 @@ MainView {
         }
     }
 
-    // Display the application version from the version embedded at build time.
+    // Settings is maintained in its own QML file so storage controls stay
+    // separate from the landing-page navigation and About information.
+    Component {
+        id: settingsDialogComponent
+        Pages.Settings {}
+    }
+
+    // About contains application identity and version information only.
     Component {
         id: aboutDialogComponent
 
@@ -1602,61 +1615,9 @@ MainView {
             title: i18n.tr("About Stronghold")
             text: i18n.tr("Version %1").arg(Qt.application.version)
 
-            property string externalTestResult: ""
-
-            Label {
-                width: parent.width
-                visible: aboutDialog.externalTestResult.length > 0
-                wrapMode: Text.WordWrap
-                text: aboutDialog.externalTestResult
-                color: aboutDialog.externalTestResult.indexOf(i18n.tr("succeeded")) >= 0
-                       ? theme.palette.normal.positive
-                       : theme.palette.normal.negative
-            }
-
-            Label {
-                width: parent.width
-                wrapMode: Text.WordWrap
-                text: i18n.tr("External vault folder (must be inside the SD card's Documents directory). New vaults will be created there.")
-            }
-            TextField {
-                id: externalVaultPathField
-                width: parent.width
-                text: VaultManager.externalVaultDirectory
-                placeholderText: "/media/phablet/VIT/Documents/Stronghold"
-                inputMethodHints: Qt.ImhNoPredictiveText
-            }
             Button {
                 width: parent.width
-                text: i18n.tr("Save external vault location")
-                onClicked: {
-                    if (VaultManager.configureExternalVaultDirectory(externalVaultPathField.text)) {
-                        aboutDialog.externalTestResult =
-                                externalVaultPathField.text.trim().length > 0
-                                ? i18n.tr("External vault location saved. New vaults will be stored there.")
-                                : i18n.tr("External vault storage disabled. Existing external vaults remain on the card.")
-                    } else {
-                        aboutDialog.externalTestResult = VaultManager.lastError
-                    }
-                }
-            }
-            Button {
-                width: parent.width
-                text: i18n.tr("Test SD card access")
-                onClicked: {
-                    aboutDialog.externalTestResult = ""
-                    if (VaultManager.testExternalStorageAccess()) {
-                        aboutDialog.externalTestResult =
-                                i18n.tr("SD card read/write test succeeded. Temporary test data was removed.")
-                    } else {
-                        aboutDialog.externalTestResult = VaultManager.lastError
-                    }
-                }
-            }
-
-            Button {
-                width: parent.width
-                text: i18n.tr("OK")
+                text: i18n.tr("Close")
                 onClicked: PopupUtils.close(aboutDialog)
             }
         }
