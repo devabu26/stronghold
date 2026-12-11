@@ -878,6 +878,7 @@ QVariantList VaultManager::files() const { return m_files; }
 QVariantList VaultManager::folders() const { return m_folders; }
 QString VaultManager::lastError() const { return m_lastError; }
 QMediaPlayer *VaultManager::playbackPlayer() const { return m_playbackPlayer; }
+QMediaPlayer *VaultManager::previewPlayer() const { return m_videoPlayer; }
 
 void VaultManager::setError(const QString &message)
 {
