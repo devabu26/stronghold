@@ -21,6 +21,8 @@
 #include <QQuickView>
 #include <QQmlContext>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QDebug>
 
 #include "backend/VaultManager.h"
 
@@ -83,6 +85,59 @@ int main(int argc, char *argv[])
     view.setSource(QUrl("qrc:/Landing.qml"));
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.show();
+
+    // Measure completed Qt Quick window frames independently of the video
+    // decoder. frameSwapped is emitted after the scene graph submits a frame,
+    // so this gives us the UI/render-loop cadence without touching video data.
+    QElapsedTimer renderClock;
+    QElapsedTimer renderReportClock;
+    qint64 renderedFrames = 0;
+    qint64 totalFrameGapMs = 0;
+    qint64 maximumFrameGapMs = 0;
+    qint64 lastFrameMs = -1;
+    renderClock.start();
+    renderReportClock.start();
+
+    QObject::connect(&view, &QQuickWindow::frameSwapped, &view, [&]() {
+        const qint64 now = renderClock.elapsed();
+        if (lastFrameMs >= 0) {
+            const qint64 gap = now - lastFrameMs;
+            totalFrameGapMs += gap;
+            maximumFrameGapMs = qMax(maximumFrameGapMs, gap);
+        }
+        lastFrameMs = now;
+        ++renderedFrames;
+    });
+
+    // Report once per second, keeping diagnostics out of the per-frame path.
+    QTimer renderReportTimer;
+    renderReportTimer.setInterval(1000);
+    QObject::connect(&renderReportTimer, &QTimer::timeout, &view, [&]() {
+        if (!view.isVisible())
+            return;
+
+        const qint64 elapsed = qMax<qint64>(1, renderReportClock.elapsed());
+        const qint64 averageGap = renderedFrames > 1
+            ? totalFrameGapMs / (renderedFrames - 1) : 0;
+        const qreal dpr = view.devicePixelRatio();
+
+        qInfo() << "Stronghold render: Qt Quick frames"
+                << renderedFrames
+                << "fps" << (renderedFrames * 1000 / elapsed)
+                << "gap avg/max ms" << averageGap << maximumFrameGapMs
+                << "window" << view.width() << "x" << view.height()
+                << "device pixels" << qRound(view.width() * dpr)
+                << "x" << qRound(view.height() * dpr)
+                << "dpr" << dpr
+                << "exposed" << view.isExposed()
+                << "render loop" << qgetenv("QSG_RENDER_LOOP");
+
+        renderedFrames = 0;
+        totalFrameGapMs = 0;
+        maximumFrameGapMs = 0;
+        renderReportClock.restart();
+    });
+    renderReportTimer.start();
 
     return app.exec();
 }
