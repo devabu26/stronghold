@@ -36,23 +36,45 @@ Item {
             VaultManager.stopVideoPlayback()
     }
 
-    // Keep the native video surface attached and visible even while the
-    // viewer is closed. MediaHub can otherwise start before Lomiri has
-    // created a usable surface, leaving AalMediaPlayer with a null m_surface.
-    VideoOutput {
-        id: videoOutput
+    // A dedicated viewport makes the video drawing area explicit. Keep the
+    // VideoOutput attached while the viewer is closed so MediaHub has a
+    // surface ready when playback starts; show the black backing only while
+    // the viewer is open.
+    Item {
+        id: videoViewport
         anchors.fill: parent
-        source: VaultManager.playbackPlayer
-        fillMode: VideoOutput.PreserveAspectFit
-        visible: true
         z: 0
-        Component.onCompleted: console.log(
-            "Stronghold video UI: VideoOutput created; source =", source,
-            "visible =", visible, "size =", width, "x", height)
-        onSourceChanged: console.log(
-            "Stronghold video UI: VideoOutput source changed; source =", source)
-        onVisibleChanged: console.log(
-            "Stronghold video UI: VideoOutput visible =", visible)
+
+        Rectangle {
+            anchors.fill: parent
+            color: "black"
+            visible: root.opened
+        }
+
+        VideoOutput {
+            id: videoOutput
+            anchors.fill: parent
+            source: VaultManager.playbackPlayer
+            fillMode: VideoOutput.PreserveAspectFit
+            visible: true
+            Component.onCompleted: console.log(
+                "Stronghold video UI: VideoOutput created; source =", source,
+                "visible =", visible, "size =", width, "x", height)
+            onSourceChanged: console.log(
+                "Stronghold video UI: VideoOutput source changed; source =", source)
+            onVisibleChanged: console.log(
+                "Stronghold video UI: VideoOutput visible =", visible)
+        }
+
+        // Temporary diagnostic outline: confirms the intended video viewport
+        // on screen independently of whether decoded frames are arriving.
+        Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+            border.color: "#00E676"
+            border.width: units.gu(0.5)
+            visible: root.opened
+        }
     }
 
     Rectangle {
