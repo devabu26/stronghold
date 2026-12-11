@@ -289,6 +289,18 @@ private:
         qint64 bytesWritten = 0;
         qint64 lastReportedBytes = 0;
         qint64 lastReportMs = 0;
+        // Per-report-window timings help separate storage/decryption cost from
+        // socket back-pressure without logging every media chunk.
+        qint64 decryptTimeMs = 0;
+        qint64 decryptMaxMs = 0;
+        qint64 decryptCalls = 0;
+        qint64 writeTimeMs = 0;
+        qint64 writeMaxMs = 0;
+        qint64 pumpTimeMs = 0;
+        qint64 pumpMaxMs = 0;
+        qint64 queueHighWaterMs = 0;
+        qint64 lastPumpMs = 0;
+        bool lastQueueHigh = false;
         QElapsedTimer transferTimer;
         bool headersSent = false;
     };
