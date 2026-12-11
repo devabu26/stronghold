@@ -521,6 +521,42 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             message = QStringLiteral("The device media backend could not play this video.");
         setError(QStringLiteral("Video playback failed: %1").arg(message));
     });
+    // Observe the full-screen player independently of the UI controls. These
+    // signals distinguish source/network failures from missing decoded frames.
+    m_playbackProbe = new QVideoProbe(this);
+    if (!m_playbackProbe->setSource(m_playbackPlayer))
+        qWarning() << "Stronghold video: could not attach playback frame probe";
+    connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
+            this, [this](const QVideoFrame &frame) {
+        static bool firstFrameLogged = false;
+        if (!firstFrameLogged) {
+            qInfo() << "Stronghold video: first decoded playback frame"
+                    << frame.width() << "x" << frame.height()
+                    << "pixel format" << frame.pixelFormat();
+            firstFrameLogged = true;
+        }
+    });
+    connect(m_playbackPlayer, &QMediaPlayer::stateChanged,
+            this, [](QMediaPlayer::State state) {
+        qInfo() << "Stronghold video: player state" << state;
+    });
+    connect(m_playbackPlayer, &QMediaPlayer::mediaStatusChanged,
+            this, [](QMediaPlayer::MediaStatus status) {
+        qInfo() << "Stronghold video: media status" << status;
+    });
+    connect(m_playbackPlayer, &QMediaPlayer::durationChanged,
+            this, [](qint64 duration) {
+        qInfo() << "Stronghold video: duration" << duration;
+    });
+    connect(m_playbackPlayer, &QMediaPlayer::positionChanged,
+            this, [](qint64 position) {
+        static qint64 lastLoggedSecond = -1;
+        const qint64 second = position / 1000;
+        if (second != lastLoggedSecond) {
+            lastLoggedSecond = second;
+            qInfo() << "Stronghold video: position" << position;
+        }
+    });
     m_videoProbe = new QVideoProbe(this);
     m_videoBuffer = new QBuffer(this);
     m_videoPreviewTimeout = new QTimer(this);
@@ -1870,7 +1906,11 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
         clearVideoPlayback();
         return false;
     }
-    qInfo() << "Stronghold: private video endpoint listening on loopback";
+    qInfo() << "Stronghold video: endpoint ready"
+            << "bytes" << m_playbackPlaintext.size()
+            << "mime" << m_playbackMimeType
+            << "extension" << m_playbackExtension
+            << "port" << m_playbackServer->serverPort();
 
     QUrl playbackUrl;
     playbackUrl.setScheme(QStringLiteral("http"));
@@ -1881,6 +1921,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
 
     m_playbackPlayer->setMuted(false);
     m_playbackPlayer->setVolume(100);
+    qInfo() << "Stronghold video: assigning media URL" << playbackUrl.toString();
     m_playbackPlayer->setMedia(QMediaContent(playbackUrl));
     m_playbackPlayer->play();
     return true;
@@ -1962,7 +2003,7 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
     const QByteArray requestLine = it->request.left(it->request.indexOf("\r\n"));
     const QList<QByteArray> requestParts = requestLine.split(' ');
-    qInfo() << "Stronghold: received a private video HTTP request";
+    qInfo() << "Stronghold video: HTTP request" << requestLine;
     if (requestParts.size() != 3 ||
         (requestParts.at(0) != "GET" && requestParts.at(0) != "HEAD")) {
         socket->write("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -2055,6 +2096,10 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
             + QByteArray::number(totalSize) + "\r\n";
     }
     response += "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+    qInfo() << "Stronghold video: HTTP response"
+            << (partial ? 206 : 200)
+            << "offset" << firstByte << "bytes" << contentLength
+            << "total" << totalSize;
     socket->write(response);
 
     it->headersSent = true;
