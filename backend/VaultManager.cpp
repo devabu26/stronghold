@@ -491,9 +491,16 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
     clearError();
     const QString requested = QDir::cleanPath(directory.trimmed());
     if (requested.isEmpty()) {
+        QSettings settings;
+        settings.remove(QStringLiteral("storage/externalVaultDirectory"));
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            setError(QStringLiteral("Could not save the external storage setting."));
+            return false;
+        }
         m_externalVaultDirectory.clear();
-        QSettings().remove(QStringLiteral("storage/externalVaultDirectory"));
         emit externalVaultDirectoryChanged();
+        refreshVaults();
         return true;
     }
     static const QRegularExpression documentsPath(
@@ -537,8 +544,18 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
         return false;
     }
 
+    // Flush the selected path to the application's persistent settings
+    // before reporting success. QSettings stores this outside the app process,
+    // so the choice is restored when Stronghold starts after a reboot.
+    QSettings settings;
+    settings.setValue(QStringLiteral("storage/externalVaultDirectory"), canonical);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        setError(QStringLiteral("Could not save the external storage setting."));
+        return false;
+    }
+
     m_externalVaultDirectory = canonical;
-    QSettings().setValue(QStringLiteral("storage/externalVaultDirectory"), canonical);
     emit externalVaultDirectoryChanged();
     refreshVaults();
     return true;
