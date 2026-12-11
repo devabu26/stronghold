@@ -26,6 +26,7 @@ ColumnLayout {
     signal folderOpened(string folderId, string folderName)
     signal createFolderRequested(string folderName, string parentFolderId)
     signal moveRequested(string fileId)
+    signal deleteFolderRequested(string folderId, string folderName)
 
     spacing: units.gu(2)
 
@@ -51,11 +52,29 @@ ColumnLayout {
         cellWidth: Math.max(1, width / 2)
         cellHeight: units.gu(7)
         model: root.folders
-        delegate: Button {
+        delegate: Item {
             width: folderGrid.cellWidth - units.gu(1)
             height: units.gu(6)
-            text: "▰  " + modelData.name
-            onClicked: root.folderOpened(modelData.id, modelData.name)
+
+            RowLayout {
+                anchors.fill: parent
+                spacing: units.gu(0.5)
+
+                Button {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    text: "▰  " + modelData.name
+                    onClicked: root.folderOpened(modelData.id, modelData.name)
+                }
+                Button {
+                    Layout.preferredWidth: units.gu(6)
+                    Layout.fillHeight: true
+                    text: "×"
+                    accessibility.name: i18n.tr("Delete folder") + " " + modelData.name
+                    color: theme.palette.normal.negative
+                    onClicked: root.deleteFolderRequested(modelData.id, modelData.name)
+                }
+            }
         }
     }
 
