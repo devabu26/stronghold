@@ -835,6 +835,9 @@ void VaultManager::stopVideoPlayback()
 
 void VaultManager::clearVideoPlayback()
 {
+    // Clear the active identifier before resetting media: Qt may report an
+    // InvalidMedia status while the old source is being detached.
+    m_activePlaybackFileId.clear();
     if (m_playbackPlayer) {
         m_playbackPlayer->stop();
         m_playbackPlayer->setMedia(QMediaContent());
@@ -847,7 +850,6 @@ void VaultManager::clearVideoPlayback()
         sodium_memzero(m_playbackPlaintext.data(),
                        static_cast<size_t>(m_playbackPlaintext.size()));
     m_playbackPlaintext.clear();
-    m_activePlaybackFileId.clear();
 }
 
 void VaultManager::requestVideoPreview(const QString &fileId)
