@@ -36,6 +36,7 @@ MainView {
     property string pendingDeleteFileId: ""
     property string pendingDeleteFileName: ""
     property var fileDeletionDialogObject: null
+    property var folderCreationDialogObject: null
 
     function showVaults() {
         screen = "vaults"
@@ -102,6 +103,10 @@ MainView {
             root.importMessage = i18n.tr("Folder created.")
         else
             root.importMessage = VaultManager.lastError
+    }
+
+    function requestFolderCreation() {
+        root.folderCreationDialogObject = PopupUtils.open(folderCreationDialogComponent)
     }
 
     function folderPath(folderId) {
@@ -225,6 +230,13 @@ MainView {
                           : i18n.tr("Add file")
                     visible: root.screen === "photos" || root.screen === "videos" || root.screen === "files"
                     onTriggered: root.requestImport()
+                },
+                Action {
+                    // The folder-new symbolic icon includes a small plus mark.
+                    iconName: "folder-new"
+                    text: i18n.tr("Create folder")
+                    visible: root.screen === "photos" || root.screen === "videos" || root.screen === "files"
+                    onTriggered: root.requestFolderCreation()
                 },
                 Action {
                     iconName: "lock"
@@ -715,6 +727,50 @@ MainView {
                 root.importMessage = i18n.tr("Import cancelled.")
                 root.activeTransfer = null
             }
+        }
+    }
+
+    // Folder creation is launched from the header folder-plus action.
+    Component {
+        id: folderCreationDialogComponent
+
+        Dialog {
+            id: folderCreationDialog
+            title: i18n.tr("Create folder")
+            text: root.currentFolderName.length > 0
+                  ? i18n.tr("Create a folder inside") + " " + root.currentFolderName
+                  : i18n.tr("Create a folder in the vault root.")
+
+            TextField {
+                id: folderNameField
+                width: parent.width
+                placeholderText: i18n.tr("Folder name")
+                maximumLength: 255
+                onAccepted: createFolderButton.clicked()
+            }
+            Button {
+                id: createFolderButton
+                width: parent.width
+                text: i18n.tr("Create")
+                enabled: folderNameField.text.trim().length > 0
+                onClicked: {
+                    root.createFolder(folderNameField.text.trim(), root.currentFolderId)
+                    folderNameField.text = ""
+                    root.folderCreationDialogObject = null
+                    PopupUtils.close(folderCreationDialog)
+                }
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    folderNameField.text = ""
+                    root.folderCreationDialogObject = null
+                    PopupUtils.close(folderCreationDialog)
+                }
+            }
+            Component.onCompleted: folderNameField.forceActiveFocus()
+            Component.onDestruction: root.folderCreationDialogObject = null
         }
     }
 
