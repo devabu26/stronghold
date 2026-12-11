@@ -363,6 +363,10 @@ void VaultManagerTests::createsNestedFoldersAndOrganisesImportedFiles()
     QCOMPARE(manager.files().first().toMap()
                  .value(QStringLiteral("folderId")).toString(), childId);
 
+    // A folder containing a file must not be removable.
+    QVERIFY(!manager.removeFolder(childId));
+    QVERIFY(!manager.lastError().isEmpty());
+
     const QString fileId = manager.files().first().toMap()
                                .value(QStringLiteral("id")).toString();
     QVERIFY2(manager.moveFileToFolder(fileId, QString()),
