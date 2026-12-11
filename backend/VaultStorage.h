@@ -10,6 +10,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QString>
+#include <functional>
 
 namespace Stronghold {
 
@@ -67,7 +68,8 @@ public:
                     const QString &category,
                     const QString &folderId,
                     QString *fileId,
-                    QString *error = nullptr);
+                    QString *error = nullptr,
+                    const std::function<void(qint64)> &progress = {});
 
     /** Encrypt a sequential input stream directly into the vault without plaintext staging files. */
     bool importFileFromDevice(const SecureKey &masterKey,
@@ -78,7 +80,8 @@ public:
                               const QString &category,
                               const QString &folderId,
                               QString *fileId,
-                              QString *error = nullptr);
+                              QString *error = nullptr,
+                              const std::function<void(qint64)> &progress = {});
 
     /** Decrypt one payload into a caller-owned memory buffer for transient preview decoding. */
     bool readFileToMemory(const SecureKey &masterKey, const QString &fileId,
