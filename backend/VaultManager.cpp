@@ -25,6 +25,8 @@
 #include <QIODevice>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QSettings>
+#include <QStorageInfo>
 #include <QVariantMap>
 #include <QUrl>
 #include <QUuid>
@@ -324,6 +326,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
 {
     // A single muted decoder processes queued video previews one at a time.
     // Its input remains a QBuffer backed by memory owned by this manager.
+    m_externalVaultDirectory = QSettings().value(
+        QStringLiteral("storage/externalVaultDirectory")).toString();
     m_videoPlayer = new QMediaPlayer(this);
     m_playbackPlayer = new QMediaPlayer(this);
     m_playbackBuffer = new QBuffer(this);
@@ -398,6 +402,66 @@ VaultManager::~VaultManager()
 }
 
 bool VaultManager::externalTransferActive() const { return m_externalTransferActive; }
+QString VaultManager::externalVaultDirectory() const { return m_externalVaultDirectory; }
+
+QString VaultManager::vaultPathForId(const QString &vaultId) const
+{
+    return m_vaultPaths.value(vaultId);
+}
+
+/**
+ * Accept only a real directory beneath a mounted removable-media Documents
+ * folder. Every existing component is checked to reject symlink traversal.
+ */
+bool VaultManager::configureExternalVaultDirectory(const QString &directory)
+{
+    clearError();
+    const QString requested = QDir::cleanPath(directory.trimmed());
+    if (requested.isEmpty()) {
+        m_externalVaultDirectory.clear();
+        QSettings().remove(QStringLiteral("storage/externalVaultDirectory"));
+        emit externalVaultDirectoryChanged();
+        return true;
+    }
+    if (!requested.startsWith(QStringLiteral("/media/")) ||
+        !requested.contains(QStringLiteral("/Documents"))) {
+        setError(QStringLiteral("Choose a folder inside the SD card's Documents directory."));
+        return false;
+    }
+
+    QString current = QStringLiteral("/");
+    const QStringList parts = requested.mid(1).split(QLatin1Char('/'), QString::SkipEmptyParts);
+    for (const QString &part : parts) {
+        current = QDir(current).filePath(part);
+        const QFileInfo info(current);
+        if (info.exists() && info.isSymLink()) {
+            setError(QStringLiteral("External vault paths cannot contain symbolic links."));
+            return false;
+        }
+    }
+
+    QStorageInfo storage(requested);
+    if (!storage.isValid() || !storage.isReady() ||
+        !storage.rootPath().startsWith(QStringLiteral("/media/"))) {
+        setError(QStringLiteral("The selected SD card is not mounted or ready."));
+        return false;
+    }
+    if (!QDir().mkpath(requested) || !QFileInfo(requested).isDir()) {
+        setError(QStringLiteral("Could not create the external vault folder."));
+        return false;
+    }
+    const QString canonical = QFileInfo(requested).canonicalFilePath();
+    if (canonical.isEmpty() || !canonical.startsWith(storage.rootPath())) {
+        setError(QStringLiteral("The external vault folder is not on the selected mounted storage."));
+        return false;
+    }
+
+    m_externalVaultDirectory = canonical;
+    QSettings().setValue(QStringLiteral("storage/externalVaultDirectory"), canonical);
+    emit externalVaultDirectoryChanged();
+    refreshVaults();
+    return true;
+}
 
 bool VaultManager::isUnlocked() const
 {
@@ -436,32 +500,39 @@ bool VaultManager::refreshVaults()
         return false;
     }
 
-    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
-    const QFileInfo rootInfo(vaultsPath);
     QStringList discovered;
     QStringList discoveredNames;
+    QHash<QString, QString> paths;
+    QStringList roots;
+    roots.append(QDir(m_dataDirectory).filePath(QStringLiteral("vaults")));
 
-    // A missing vault directory is a normal first-run state, not an error.
-    if (rootInfo.exists()) {
-        if (rootInfo.isSymLink() || !rootInfo.isDir()) {
-            setError(QStringLiteral("The vault storage directory is invalid."));
-            return false;
-        }
+    // An unavailable removable volume is skipped, never replaced by an
+    // internal path. Its saved location remains configured for reconnection.
+    if (!m_externalVaultDirectory.isEmpty()) {
+        QStorageInfo storage(m_externalVaultDirectory);
+        if (storage.isValid() && storage.isReady() &&
+            QFileInfo(m_externalVaultDirectory).isDir() &&
+            !QFileInfo(m_externalVaultDirectory).isSymLink())
+            roots.append(QDir(m_externalVaultDirectory).filePath(QStringLiteral("vaults")));
+    }
+
+    for (const QString &vaultsPath : roots) {
+        const QFileInfo rootInfo(vaultsPath);
+        if (!rootInfo.exists())
+            continue;
+        if (rootInfo.isSymLink() || !rootInfo.isDir())
+            continue;
 
         const QDir directory(vaultsPath);
         const QStringList names = directory.entryList(
             QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden | QDir::NoSymLinks,
             QDir::Name);
         for (const QString &name : names) {
-            if (!isValidVaultId(name))
+            if (!isValidVaultId(name) || paths.contains(name))
                 continue;
-
             const QFileInfo vaultInfo(directory.filePath(name));
             if (vaultInfo.isSymLink() || !vaultInfo.isDir())
                 continue;
-
-            // Discovery checks the envelope and public display metadata only.
-            // Authentication and encrypted-index validation happen on unlock.
             const QFileInfo envelopeInfo(directory.filePath(
                 name + QStringLiteral("/vault.envelope")));
             if (envelopeInfo.isSymLink() || !envelopeInfo.isFile() ||
@@ -472,12 +543,13 @@ bool VaultManager::refreshVaults()
             if (!readVaultInfo(directory.filePath(
                     name + QLatin1Char('/') + VaultInfoFileName), &displayName))
                 displayName = QStringLiteral("Unnamed vault");
-
             discovered.append(name);
             discoveredNames.append(displayName);
+            paths.insert(name, directory.filePath(name));
         }
     }
 
+    m_vaultPaths = paths;
     if (m_availableVaultIds != discovered ||
         m_availableVaultNames != discoveredNames) {
         m_availableVaultIds = discovered;
@@ -517,11 +589,9 @@ bool VaultManager::unlockVault(const QString &vaultId, QString credential,
         return false;
     }
 
-    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
-    const QString vaultPath = QDir(vaultsPath).filePath(vaultId);
+    const QString vaultPath = vaultPathForId(vaultId);
     const QFileInfo vaultInfo(vaultPath);
-    if (QFileInfo(vaultsPath).isSymLink() ||
-        vaultInfo.isSymLink() || !vaultInfo.isDir()) {
+    if (vaultPath.isEmpty() || vaultInfo.isSymLink() || !vaultInfo.isDir()) {
         setError(QStringLiteral("The selected vault could not be found."));
         return false;
     }
@@ -623,9 +693,25 @@ bool VaultManager::createVault(const QString &name,
         return false;
     }
 
-    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
+    const bool useExternal = !m_externalVaultDirectory.isEmpty();
+    const QString vaultsPath = useExternal
+        ? QDir(m_externalVaultDirectory).filePath(QStringLiteral("vaults"))
+        : QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
+    if (useExternal) {
+        QStorageInfo storage(m_externalVaultDirectory);
+        if (!storage.isValid() || !storage.isReady() ||
+            !QFileInfo(m_externalVaultDirectory).isDir()) {
+            setError(QStringLiteral("The configured SD card is unavailable. Reconnect it or choose another location."));
+            return false;
+        }
+    }
     QString error;
-    if (!makePrivateDirectory(vaultsPath, &error)) {
+    if (useExternal) {
+        if (!QDir().mkpath(vaultsPath)) {
+            setError(QStringLiteral("Could not create the external vault directory."));
+            return false;
+        }
+    } else if (!makePrivateDirectory(vaultsPath, &error)) {
         setError(error);
         return false;
     }
@@ -1717,11 +1803,11 @@ bool VaultManager::beginVaultDeletion(const QString &vaultId)
         return false;
     }
 
-    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
-    const QString vaultPath = QDir(vaultsPath).filePath(vaultId);
+    const QString vaultPath = vaultPathForId(vaultId);
+    const QString vaultsPath = QFileInfo(vaultPath).absolutePath();
     const QFileInfo rootInfo(vaultsPath);
     const QFileInfo vaultInfo(vaultPath);
-    if (rootInfo.isSymLink() || !rootInfo.isDir() ||
+    if (vaultPath.isEmpty() || rootInfo.isSymLink() || !rootInfo.isDir() ||
         vaultInfo.isSymLink() || !vaultInfo.isDir()) {
         setError(QStringLiteral("The selected vault storage path is invalid."));
         return false;
@@ -1792,11 +1878,11 @@ bool VaultManager::confirmVaultDeletion(const QString &vaultId, const QString &p
         return false;
     }
 
-    const QString vaultsPath = QDir(m_dataDirectory).filePath(QStringLiteral("vaults"));
-    const QString vaultPath = QDir(vaultsPath).filePath(vaultId);
+    const QString vaultPath = vaultPathForId(vaultId);
+    const QString vaultsPath = QFileInfo(vaultPath).absolutePath();
     const QFileInfo rootInfo(vaultsPath);
     const QFileInfo vaultInfo(vaultPath);
-    if (rootInfo.isSymLink() || !rootInfo.isDir() ||
+    if (vaultPath.isEmpty() || rootInfo.isSymLink() || !rootInfo.isDir() ||
         vaultInfo.isSymLink() || !vaultInfo.isDir()) {
         setError(QStringLiteral("The selected vault storage path is invalid."));
         return false;
