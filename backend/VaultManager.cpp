@@ -408,7 +408,7 @@ bool safeArchivePath(const char *rawPath, QString *normalisedPath)
         path.contains(QChar::Null))
         return false;
 
-    QStringList components = path.split(QLatin1Char('/'), QString::SkipEmptyParts);
+    QStringList components = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
     if (components.isEmpty())
         return false;
     for (const QString &component : components) {
@@ -806,7 +806,7 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
     }
 
     QString current = QStringLiteral("/");
-    const QStringList parts = requested.mid(1).split(QLatin1Char('/'), QString::SkipEmptyParts);
+    const QStringList parts = requested.mid(1).split(QLatin1Char('/'), Qt::SkipEmptyParts);
     QString existingParent;
     for (const QString &part : parts) {
         current = QDir(current).filePath(part);
@@ -1539,7 +1539,7 @@ QString VaultManager::renderPdfPage(int pageNumber)
     QBuffer output(&encoded);
     if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG")) {
         if (!image.isNull())
-            sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+            sodium_memzero(image.bits(), static_cast<size_t>(image.sizeInBytes()));
         if (!encoded.isEmpty())
             sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
         encoded.clear();
@@ -1551,7 +1551,7 @@ QString VaultManager::renderPdfPage(int pageNumber)
     // provider and Qt may retain their own transient copies until the viewer
     // releases the data URL.
     if (!image.isNull())
-        sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+        sodium_memzero(image.bits(), static_cast<size_t>(image.sizeInBytes()));
     image = QImage();
     QByteArray base64 = encoded.toBase64();
     const QString dataUrl = QStringLiteral("data:image/png;base64,")
@@ -1738,7 +1738,7 @@ QString VaultManager::renderTextPage(int pageNumber)
     QByteArray encoded;
     QBuffer output(&encoded);
     if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG")) {
-        sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+        sodium_memzero(image.bits(), static_cast<size_t>(image.sizeInBytes()));
         if (!encoded.isEmpty())
             sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
         encoded.clear();
@@ -1746,7 +1746,7 @@ QString VaultManager::renderTextPage(int pageNumber)
         return QString();
     }
 
-    sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+    sodium_memzero(image.bits(), static_cast<size_t>(image.sizeInBytes()));
     image = QImage();
     QByteArray base64 = encoded.toBase64();
     const QString dataUrl = QStringLiteral("data:image/png;base64,")
