@@ -44,6 +44,8 @@ const qint64 MaximumEnvelopeBytes = 64 * 1024;
 const qint64 MaximumVaultInfoBytes = 4096;
 // Avoid loading arbitrarily large media files into RAM just to make a poster.
 const qint64 MaximumVideoPreviewBytes = 64 * 1024 * 1024;
+// Video playback is fully buffered in RAM; enforce a conservative mobile limit.
+const qint64 MaximumVideoPlaybackBytes = 256 * 1024 * 1024;
 // Full-resolution image viewing is bounded to avoid excessive mobile memory use.
 const qint64 MaximumImageViewBytes = 32 * 1024 * 1024;
 const QString VaultInfoFileName = QStringLiteral("vault.info");
@@ -223,6 +225,17 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // A single muted decoder processes queued video previews one at a time.
     // Its input remains a QBuffer backed by memory owned by this manager.
     m_videoPlayer = new QMediaPlayer(this);
+    m_playbackPlayer = new QMediaPlayer(this);
+    m_playbackBuffer = new QBuffer(this);
+    m_playbackPlayer->setVolume(100);
+    m_playbackPlayer->setMuted(false);
+    connect(m_playbackPlayer, &QMediaPlayer::mediaStatusChanged,
+            this, [this](QMediaPlayer::MediaStatus status) {
+        if (status == QMediaPlayer::InvalidMedia && !m_activePlaybackFileId.isEmpty()) {
+            setError(QStringLiteral("This video could not be decoded by the device media backend."));
+            clearVideoPlayback();
+        }
+    });
     m_videoProbe = new QVideoProbe(this);
     m_videoBuffer = new QBuffer(this);
     m_videoPreviewTimeout = new QTimer(this);
@@ -300,6 +313,7 @@ QString VaultManager::deletionPin() const { return m_deletionPin; }
 QVariantList VaultManager::files() const { return m_files; }
 QVariantList VaultManager::folders() const { return m_folders; }
 QString VaultManager::lastError() const { return m_lastError; }
+QMediaPlayer *VaultManager::playbackPlayer() const { return m_playbackPlayer; }
 
 void VaultManager::setError(const QString &message)
 {
@@ -730,6 +744,110 @@ QString VaultManager::viewImage(const QString &fileId)
         sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
     encoded.clear();
     return dataUrl;
+}
+
+bool VaultManager::startVideoPlayback(const QString &fileId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
+        setError(QStringLiteral("Unlock a vault before playing videos."));
+        return false;
+    }
+
+    qint64 sourceSize = -1;
+    bool found = false;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() != fileId)
+            continue;
+        found = true;
+        const QString category = item.value(QStringLiteral("category")).toString();
+        const QString mimeType = item.value(QStringLiteral("mimeType")).toString();
+        if (category.compare(QStringLiteral("Videos"), Qt::CaseInsensitive) != 0 &&
+                !mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive)) {
+            setError(QStringLiteral("The selected item is not a video."));
+            return false;
+        }
+        sourceSize = item.value(QStringLiteral("size")).toLongLong();
+        break;
+    }
+
+    if (!found) {
+        setError(QStringLiteral("The selected video is not in this vault."));
+        return false;
+    }
+    if (sourceSize <= 0 || sourceSize > MaximumVideoPlaybackBytes) {
+        setError(QStringLiteral("This video is empty or exceeds the 256 MiB in-memory playback limit."));
+        return false;
+    }
+
+    // Do not let poster extraction and playback compete for the decoder or RAM.
+    cancelVideoPreviews();
+    clearVideoPlayback();
+
+    QString error;
+    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId,
+                                           &m_playbackPlaintext, &error)) {
+        setError(error);
+        return false;
+    }
+
+    m_activePlaybackFileId = fileId;
+    m_playbackBuffer->setBuffer(&m_playbackPlaintext);
+    if (!m_playbackBuffer->open(QIODevice::ReadOnly)) {
+        setError(QStringLiteral("Could not open the decrypted video buffer."));
+        clearVideoPlayback();
+        return false;
+    }
+
+    // QMediaPlayer reads directly from this private QBuffer. No temporary
+    // plaintext file or externally addressable media URL is created.
+    m_playbackPlayer->setMuted(false);
+    m_playbackPlayer->setVolume(100);
+    m_playbackPlayer->setMedia(QMediaContent(), m_playbackBuffer);
+    m_playbackPlayer->play();
+    return true;
+}
+
+void VaultManager::toggleVideoPlayback()
+{
+    if (!isUnlocked() || m_activePlaybackFileId.isEmpty())
+        return;
+    if (m_playbackPlayer->state() == QMediaPlayer::PlayingState)
+        m_playbackPlayer->pause();
+    else
+        m_playbackPlayer->play();
+}
+
+void VaultManager::seekVideoPlayback(qint64 positionMs)
+{
+    if (!isUnlocked() || m_activePlaybackFileId.isEmpty())
+        return;
+    const qint64 bounded = qBound<qint64>(0, positionMs,
+                                          m_playbackPlayer->duration());
+    m_playbackPlayer->setPosition(bounded);
+}
+
+void VaultManager::stopVideoPlayback()
+{
+    clearVideoPlayback();
+}
+
+void VaultManager::clearVideoPlayback()
+{
+    if (m_playbackPlayer) {
+        m_playbackPlayer->stop();
+        m_playbackPlayer->setMedia(QMediaContent());
+    }
+    if (m_playbackBuffer) {
+        m_playbackBuffer->close();
+        m_playbackBuffer->setBuffer(nullptr);
+    }
+    if (!m_playbackPlaintext.isEmpty())
+        sodium_memzero(m_playbackPlaintext.data(),
+                       static_cast<size_t>(m_playbackPlaintext.size()));
+    m_playbackPlaintext.clear();
+    m_activePlaybackFileId.clear();
 }
 
 void VaultManager::requestVideoPreview(const QString &fileId)
@@ -1206,6 +1324,7 @@ void VaultManager::setExternalTransferActive(bool active)
 
 void VaultManager::lockVault()
 {
+    stopVideoPlayback();
     cancelVideoPreviews();
     if (m_externalTransferActive) {
         m_externalTransferActive = false;
