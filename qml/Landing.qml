@@ -28,6 +28,10 @@ MainView {
     property var activeTransfer: null
     property bool activeTransferHandled: false
     property bool pendingImportRestart: false
+    // Prevent the Collected state signal from finalizing files while the
+    // synchronous VaultManager import is still reading Content Hub's cache.
+    property bool processingTransferItems: false
+    property bool transferCollectedPending: false
     property bool contentPickerVisible: false
     property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
@@ -361,62 +365,44 @@ MainView {
         VaultManager.setExternalTransferActive(true)
     }
 
-    /** Open the appropriate Content Hub provider chooser for this page. */
+    /**
+     * Open the system provider chooser for a normal single-file import.
+     * ContentPeer.request() alone only contacts the default provider and does
+     * not show a chooser, so all '+' imports use ContentPeerPicker.
+     */
     function requestImport() {
-        // Treat a second '+' tap as a restart. Ask Content Hub to abort the
-        // previous hand-off, then wait for its state notification before
-        // creating another transfer so the two requests cannot overlap.
         if (activeTransfer !== null && activeTransfer !== undefined) {
+            // A second '+' tap aborts the current hand-off. The replacement
+            // picker is opened only after Content Hub confirms cancellation.
             pendingImportRestart = true
             if (activeTransfer.state === ContentTransfer.Collected) {
-                // The provider has already handed over the item; finalize
-                // this completed transfer before opening the replacement.
-                activeTransfer.finalize()
-            } else if (activeTransfer.state === ContentTransfer.Aborted) {
-                activeTransfer.finalize()
-                activeTransfer = null
-                activeTransferHandled = false
-                pendingImportRestart = false
-                Qt.callLater(function() { root.requestImport() })
-            } else if (activeTransfer.state === ContentTransfer.Finalized) {
-                activeTransfer = null
-                activeTransferHandled = false
-                pendingImportRestart = false
-                Qt.callLater(function() { root.requestImport() })
-            } else {
-                activeTransfer.state = ContentTransfer.Aborted
+                if (!processingTransferItems)
+                    finishContentTransfer(activeTransfer)
+                return
             }
+            if (activeTransfer.state === ContentTransfer.Finalized) {
+                activeTransfer = null
+                activeTransferHandled = false
+                pendingImportRestart = false
+                Qt.callLater(function() { root.requestImport() })
+                return
+            }
+            activeTransfer.state = ContentTransfer.Aborted
             return
         }
+
         importFolderId = currentFolderId
         folderArchiveImport = false
-        VaultManager.setExternalTransferActive(true)
-
-        // Keep the original single-file ContentPeer flow for the traditional
-        // '+' action. The provider-picker flow was introduced for ZIP folder
-        // imports; routing ordinary imports through it changed the source
-        // hand-off and caused valid provider URLs to fail secure file opening.
-        var source = null
         if (screen === "photos") {
             importCategory = "Photos"
-            source = photoSource
+            openContentPicker(ContentType.Pictures)
         } else if (screen === "videos") {
             importCategory = "Videos"
-            source = videoSource
-        } else if (screen === "files") {
+            openContentPicker(ContentType.Videos)
+        } else {
             importCategory = "Documents"
-            source = documentSource
+            openContentPicker(ContentType.Documents)
         }
-
-        activeTransferHandled = false
-        activeTransfer = source ? source.request() : null
-        if (!activeTransfer) {
-            importFolderId = ""
-            VaultManager.setExternalTransferActive(false)
-            showImportMessage(i18n.tr("Could not open the document picker."))
-            return
-        }
-        handleContentTransferState(activeTransfer)
     }
 
     /** Request a ZIP archive through Content Hub for folder-tree import. */
@@ -434,16 +420,15 @@ MainView {
     }
 
     /**
-     * Start the selected provider's transfer.
-     *
-     * Some Content Hub providers can finish the hand-off before QML has
-     * installed the Connections target. Inspect the returned transfer
-     * immediately as well as listening for later state changes.
+     * Start a transfer from the provider selected in ContentPeerPicker.
+     * The picker exposes the selected ContentPeer through its peer property.
      */
     function startContentTransfer(peer) {
         contentPickerVisible = false
         activeTransferHandled = false
-        activeTransfer = peer.request()
+        processingTransferItems = false
+        transferCollectedPending = false
+        activeTransfer = peer ? peer.request() : null
         if (!activeTransfer) {
             folderArchiveImport = false
             importFolderId = ""
@@ -451,38 +436,47 @@ MainView {
             showImportMessage(i18n.tr("Could not start the Content Hub transfer."))
             return
         }
-        // Inspect completed hand-offs after request() has returned, but do not
-        // interpret the transfer's initial state as a cancellation.
         handleContentTransferState(activeTransfer, false)
     }
 
     /**
-     * Process a Content Hub state transition exactly once where appropriate.
-     * This also handles a transfer that is already Charged when request()
-     * returns, avoiding a lost onStateChanged notification.
+     * Finalize only after VaultManager has finished reading the provider's
+     * temporary file. Clear the QML reference before finalize() emits another
+     * stateChanged signal, preventing re-entrant cleanup.
+     */
+    function finishContentTransfer(transfer) {
+        if (!transfer || transfer !== activeTransfer)
+            return
+        activeTransfer = null
+        activeTransferHandled = false
+        processingTransferItems = false
+        transferCollectedPending = false
+        importFolderId = ""
+        folderArchiveImport = false
+        VaultManager.setExternalTransferActive(false)
+        if (transfer.state !== ContentTransfer.Finalized)
+            transfer.finalize()
+        if (pendingImportRestart) {
+            pendingImportRestart = false
+            Qt.callLater(function() { root.requestImport() })
+        }
+    }
+
+    /**
+     * Process each completed transfer once. Reading transfer.items changes
+     * the state to Collected; defer finalization until every item has been
+     * encrypted so the Content Hub cache remains readable throughout import.
      */
     function handleContentTransferState(transfer, stateChanged) {
         if (!transfer || transfer !== activeTransfer)
             return
 
         if (transfer.state === ContentTransfer.Collected) {
-            // Reading transfer.items in the Charged handler collects the
-            // provider's files. Keep the transfer alive until this state so
-            // Content Hub can complete its documented collect/finalize cycle.
-            transfer.finalize()
-            if (transfer === activeTransfer) {
-                activeTransfer = null
-                activeTransferHandled = false
-                importFolderId = ""
-                folderArchiveImport = false
-                VaultManager.setExternalTransferActive(false)
+            if (processingTransferItems) {
+                transferCollectedPending = true
+                return
             }
-            // A second '+' tap requests cancellation of the old transfer;
-            // only launch its replacement after Content Hub has finalized it.
-            if (pendingImportRestart) {
-                pendingImportRestart = false
-                Qt.callLater(function() { root.requestImport() })
-            }
+            finishContentTransfer(transfer)
             return
         }
 
@@ -490,6 +484,7 @@ MainView {
             if (activeTransferHandled)
                 return
             activeTransferHandled = true
+            processingTransferItems = true
 
             var imported = 0
             var items = transfer.items
@@ -500,7 +495,6 @@ MainView {
                                                       root.importFolderId)) {
                     imported = 1
                 }
-                root.folderArchiveImport = false
                 root.showImportMessage(imported > 0
                     ? i18n.tr("Folder imported successfully. The original ZIP was left unchanged.")
                     : (items.length === 1 ? VaultManager.lastError
@@ -523,37 +517,44 @@ MainView {
                     : (items.length > 0 ? VaultManager.lastError
                                         : i18n.tr("The provider returned no files.")))
             }
-            // Do not clear activeTransfer here. Accessing transfer.items
-            // moves Content Hub to Collected; that state must remain observed
-            // so we can finalize the hand-off and release the transfer hint.
+
+            processingTransferItems = false
+            if (transferCollectedPending ||
+                    transfer.state === ContentTransfer.Collected) {
+                finishContentTransfer(transfer)
+            }
         } else if (transfer.state === ContentTransfer.Aborted) {
-            // A newly returned ContentTransfer can briefly report Aborted as
-            // its default state before the provider has actually been opened.
-            // Only treat Aborted as cancellation after a real stateChanged
-            // notification, never during the immediate post-request check.
+            // Aborted may follow Charged when the user taps '+' again; it
+            // must still release the hint and restart the requested picker.
             if (!stateChanged)
                 return
-            if (activeTransferHandled)
-                return
-            activeTransferHandled = true
             root.importFolderId = ""
             root.folderArchiveImport = false
             root.activeTransfer = null
             root.activeTransferHandled = false
+            root.processingTransferItems = false
+            root.transferCollectedPending = false
             VaultManager.setExternalTransferActive(false)
             if (root.pendingImportRestart) {
-                // Start the replacement only after Content Hub confirms the
-                // previous request is aborted, avoiding overlapping transfers.
                 root.pendingImportRestart = false
                 Qt.callLater(function() { root.requestImport() })
             } else {
                 root.showImportMessage(i18n.tr("Import cancelled."))
             }
-        } else if (transfer.state === ContentTransfer.Finalized &&
-                   pendingImportRestart) {
-            activeTransfer = null
-            pendingImportRestart = false
-            Qt.callLater(function() { root.requestImport() })
+        } else if (transfer.state === ContentTransfer.Finalized) {
+            if (transfer === activeTransfer) {
+                activeTransfer = null
+                activeTransferHandled = false
+                processingTransferItems = false
+                transferCollectedPending = false
+                importFolderId = ""
+                folderArchiveImport = false
+                VaultManager.setExternalTransferActive(false)
+            }
+            if (pendingImportRestart) {
+                pendingImportRestart = false
+                Qt.callLater(function() { root.requestImport() })
+            }
         }
     }
 
@@ -1524,7 +1525,7 @@ MainView {
         contentType: root.requestedContentType
         handler: ContentHandler.Source
 
-        onPeerSelected: root.startContentTransfer(peer)
+        onPeerSelected: root.startContentTransfer(contentPeerPicker.peer)
         onCancelPressed: root.cancelContentPicker()
     }
 
