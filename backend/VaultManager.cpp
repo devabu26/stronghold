@@ -1941,7 +1941,7 @@ bool VaultManager::testExternalStorageAccess()
     }
 
     const QString testFilePath = QDir(testDirectoryPath).filePath(QStringLiteral("access-test.txt"));
-    const QByteArray expected = QByteArrayLiteral("Stronghold external storage access test.\\n");
+    const QByteArray expected = QByteArrayLiteral("Stronghold external storage access test.\n");
     bool writeOk = false;
     {
         QFile output(testFilePath);
