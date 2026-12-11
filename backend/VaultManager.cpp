@@ -33,7 +33,6 @@
 #include <QUuid>
 #include <QMimeDatabase>
 #include <QMimeType>
-#include <QImageWriter>
 #include <cmath>
 
 #include <poppler-qt5.h>
@@ -1434,7 +1433,9 @@ QString VaultManager::renderPdfPage(int pageNumber)
     }
 
     const QSizeF pagePoints = page->pageSizeF();
-    if (pagePoints.width() <= 0.0 || pagePoints.height() <= 0.0) {
+    if (!std::isfinite(pagePoints.width()) ||
+        !std::isfinite(pagePoints.height()) ||
+        pagePoints.width() <= 0.0 || pagePoints.height() <= 0.0) {
         setError(QStringLiteral("This PDF page has invalid dimensions."));
         return QString();
     }
@@ -1464,6 +1465,9 @@ QString VaultManager::renderPdfPage(int pageNumber)
     if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG")) {
         if (!image.isNull())
             sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+        if (!encoded.isEmpty())
+            sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+        encoded.clear();
         setError(QStringLiteral("Could not encode the rendered PDF page."));
         return QString();
     }
@@ -1474,8 +1478,12 @@ QString VaultManager::renderPdfPage(int pageNumber)
     if (!image.isNull())
         sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
     image = QImage();
+    QByteArray base64 = encoded.toBase64();
     const QString dataUrl = QStringLiteral("data:image/png;base64,")
-        + QString::fromLatin1(encoded.toBase64());
+        + QString::fromLatin1(base64);
+    if (!base64.isEmpty())
+        sodium_memzero(base64.data(), static_cast<size_t>(base64.size()));
+    base64.clear();
     if (!encoded.isEmpty())
         sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
     encoded.clear();
