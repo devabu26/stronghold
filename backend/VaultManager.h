@@ -65,6 +65,9 @@ public:
     QString lastError() const;
     QMediaPlayer *playbackPlayer() const;
 
+    /** Probe read/write access to the removable Documents directory and remove the test data. */
+    Q_INVOKABLE bool testExternalStorageAccess();
+
     /** Scan vault metadata without opening or decrypting vault contents. */
     Q_INVOKABLE bool refreshVaults();
 
