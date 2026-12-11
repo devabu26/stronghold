@@ -521,6 +521,7 @@ bool VaultManager::refreshVaults()
     if (!m_externalVaultDirectory.isEmpty()) {
         QStorageInfo storage(m_externalVaultDirectory);
         if (storage.isValid() && storage.isReady() &&
+            storage.rootPath().startsWith(QStringLiteral("/media/")) &&
             QFileInfo(m_externalVaultDirectory).isDir() &&
             !QFileInfo(m_externalVaultDirectory).isSymLink())
             roots.append(QDir(m_externalVaultDirectory).filePath(QStringLiteral("vaults")));
@@ -602,8 +603,18 @@ bool VaultManager::unlockVault(const QString &vaultId, QString credential,
     const QString vaultPath = vaultPathForId(vaultId);
     const QFileInfo vaultInfo(vaultPath);
     if (vaultPath.isEmpty() || vaultInfo.isSymLink() || !vaultInfo.isDir()) {
-        setError(QStringLiteral("The selected vault could not be found."));
+        setError(QStringLiteral("The selected vault could not be found. Reconnect its storage device and refresh the vault list."));
         return false;
+    }
+    if (!m_externalVaultDirectory.isEmpty() &&
+        vaultPath.startsWith(QDir(m_externalVaultDirectory).filePath(QStringLiteral("vaults")) +
+                             QLatin1Char('/'))) {
+        QStorageInfo storage(m_externalVaultDirectory);
+        if (!storage.isValid() || !storage.isReady() ||
+            !storage.rootPath().startsWith(QStringLiteral("/media/"))) {
+            setError(QStringLiteral("The SD card containing this vault is unavailable. Reconnect it before unlocking."));
+            return false;
+        }
     }
 
     QJsonObject envelope;
@@ -710,6 +721,7 @@ bool VaultManager::createVault(const QString &name,
     if (useExternal) {
         QStorageInfo storage(m_externalVaultDirectory);
         if (!storage.isValid() || !storage.isReady() ||
+            !storage.rootPath().startsWith(QStringLiteral("/media/")) ||
             !QFileInfo(m_externalVaultDirectory).isDir()) {
             setError(QStringLiteral("The configured SD card is unavailable. Reconnect it or choose another location."));
             return false;
