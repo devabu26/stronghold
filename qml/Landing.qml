@@ -26,6 +26,8 @@ MainView {
     property string pendingDeleteVaultId: ""
     property var deletionDialogObject: null
     property var activeTransfer: null
+    property bool contentPickerVisible: false
+    property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
     property string importMessage: ""
     property string currentFolderId: ""
@@ -237,22 +239,32 @@ MainView {
         return names.join(" / ")
     }
 
-    /** Open the appropriate Ubuntu Touch Content Hub source for this page. */
+    /**
+     * Show the system Content Hub provider chooser.
+     *
+     * ContentPeer.request() only requests the default provider. The picker is
+     * required when the user must choose an app such as File Manager.
+     */
+    function openContentPicker(contentType) {
+        requestedContentType = contentType
+        contentPickerVisible = true
+        VaultManager.setExternalTransferActive(true)
+    }
+
+    /** Open the appropriate Content Hub provider chooser for this page. */
     function requestImport() {
         importFolderId = currentFolderId
-        VaultManager.setExternalTransferActive(true)
+        folderArchiveImport = false
         if (screen === "photos") {
             importCategory = "Photos"
-            activeTransfer = photoSource.request()
+            openContentPicker(ContentType.Pictures)
         } else if (screen === "videos") {
             importCategory = "Videos"
-            activeTransfer = videoSource.request()
+            openContentPicker(ContentType.Videos)
         } else if (screen === "files") {
             importCategory = "Documents"
-            activeTransfer = documentSource.request()
+            openContentPicker(ContentType.Documents)
         }
-        if (!activeTransfer)
-            VaultManager.setExternalTransferActive(false)
     }
 
     /** Request a ZIP archive through Content Hub for folder-tree import. */
@@ -262,14 +274,27 @@ MainView {
                 ? categoryForFolder(currentFolderId)
                 : categoryForPage(screen)
         folderArchiveImport = true
-        VaultManager.setExternalTransferActive(true)
-        activeTransfer = documentSource.request()
+        openContentPicker(ContentType.Documents)
+    }
+
+    /** Start the selected provider's transfer and restore state on failure. */
+    function startContentTransfer(peer) {
+        contentPickerVisible = false
+        activeTransfer = peer.request()
         if (!activeTransfer) {
             folderArchiveImport = false
             importFolderId = ""
             VaultManager.setExternalTransferActive(false)
-            showImportMessage(i18n.tr("Could not open the document picker."))
+            showImportMessage(i18n.tr("Could not start the Content Hub transfer."))
         }
+    }
+
+    /** Handle cancellation from the Content Hub provider chooser. */
+    function cancelContentPicker() {
+        contentPickerVisible = false
+        folderArchiveImport = false
+        importFolderId = ""
+        VaultManager.setExternalTransferActive(false)
     }
 
     function openLibraryPage(page) {
@@ -1163,6 +1188,27 @@ MainView {
 
     // Full-screen image viewer adapted from Astro's gesture-based viewer.
     // Its source is a transient in-memory data URL, never a plaintext disk path.
+    // The provider chooser is distinct from ContentPeer.request(), which
+    // only contacts the default provider and does not display this screen.
+    ContentPeerPicker {
+        id: contentPeerPicker
+        anchors.fill: parent
+        z: 999
+        visible: root.contentPickerVisible
+        showTitle: false
+        contentType: root.requestedContentType
+        handler: ContentHandler.Source
+
+        onPeerSelected: root.startContentTransfer(peer)
+        onCancelPressed: root.cancelContentPicker()
+    }
+
+    ContentTransferHint {
+        anchors.fill: parent
+        z: 1000
+        activeTransfer: root.activeTransfer
+    }
+
     Components.ImageViewer {
         id: imageViewer
         anchors.fill: parent
@@ -1209,26 +1255,7 @@ MainView {
     // Content Hub is the supported way to receive files from other
     // confined Ubuntu Touch applications. Each peer requests one item;
     // Stronghold copies it into encrypted storage and never deletes the source.
-    ContentPeer {
-        id: photoSource
-        contentType: ContentType.Pictures
-        handler: ContentHandler.Source
-        selectionType: ContentTransfer.Single
-    }
-    ContentPeer {
-        id: videoSource
-        contentType: ContentType.Videos
-        handler: ContentHandler.Source
-        selectionType: ContentTransfer.Single
-    }
-    ContentPeer {
-        id: documentSource
-        contentType: ContentType.Documents
-        handler: ContentHandler.Source
-        selectionType: ContentTransfer.Single
-    }
-
-    Connections {
+     Connections {
         target: root.activeTransfer
         onStateChanged: {
             if (!root.activeTransfer)
