@@ -106,8 +106,16 @@ if(STRONGHOLD_BUILD_TESTS)
         backend/VaultStorage.cpp
         backend/VaultManager.cpp
     )
-    target_include_directories(tst_VaultManager PRIVATE ${SODIUM_INCLUDE_DIR} ${ARCHIVE_INCLUDE_DIR})
-    target_link_libraries(tst_VaultManager Qt5::Core Qt5::Gui Qt5::Multimedia Qt5::Test ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY})
+    target_include_directories(tst_VaultManager PRIVATE
+        ${SODIUM_INCLUDE_DIR}
+        ${ARCHIVE_INCLUDE_DIR}
+        ${POPPLER_QT5_INCLUDE_DIR}
+    )
+    target_link_libraries(tst_VaultManager
+        Qt5::Core Qt5::Gui Qt5::Multimedia Qt5::Test
+        ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY}
+        ${POPPLER_QT5_LIBRARY} ${POPPLER_LIBRARY}
+    )
     add_test(NAME VaultManagerTests COMMAND tst_VaultManager)
 endif()
 
