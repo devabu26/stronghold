@@ -83,6 +83,11 @@ public:
                               QString *error = nullptr,
                               const std::function<void(qint64)> &progress = {});
 
+    /** Decrypt an authenticated range directly from an encrypted payload. */
+    bool readFileRange(const SecureKey &masterKey, const QString &fileId,
+                       qint64 offset, qint64 length, QByteArray *plaintext,
+                       QString *error = nullptr) const;
+
     /** Decrypt one payload into a caller-owned memory buffer for transient preview decoding. */
     bool readFileToMemory(const SecureKey &masterKey, const QString &fileId,
                           QByteArray *plaintext, QString *error = nullptr) const;
