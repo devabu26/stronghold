@@ -375,10 +375,12 @@ void VaultStorageTests::createsNestedFoldersAndMovesFiles()
 
     QString parentId;
     QVERIFY2(storage.createFolder(key, QStringLiteral("Trips"), QString(),
-                                  &parentId, &error), qPrintable(error));
+                                  QStringLiteral("All"), &parentId, &error),
+             qPrintable(error));
     QString childId;
     QVERIFY2(storage.createFolder(key, QStringLiteral("2026"), parentId,
-                                  &childId, &error), qPrintable(error));
+                                  QStringLiteral("All"), &childId, &error),
+             qPrintable(error));
     QVERIFY(!parentId.isEmpty());
     QVERIFY(!childId.isEmpty());
     QVERIFY(parentId != childId);
