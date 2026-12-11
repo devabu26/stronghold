@@ -850,6 +850,22 @@ bool VaultManager::moveFileToFolder(const QString &fileId, const QString &folder
     return refreshFiles();
 }
 
+/** Move a folder together with all descendants by updating encrypted hierarchy metadata. */
+bool VaultManager::moveFolderToFolder(const QString &folderId, const QString &parentId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before organising folders."));
+        return false;
+    }
+    QString error;
+    if (!m_activeStorage->moveFolderToFolder(m_masterKey, folderId, parentId, &error)) {
+        setError(error);
+        return false;
+    }
+    return refreshFiles();
+}
+
 /** Remove only an empty folder; contents must be moved or deleted first. */
 bool VaultManager::removeFolder(const QString &folderId)
 {
