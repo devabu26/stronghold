@@ -315,6 +315,14 @@ private:
     qint64 m_playbackFrameGapTotalMs = 0;
     qint64 m_playbackFrameGapMaxMs = 0;
     qint64 m_playbackFrameCount = 0;
+    // Compare frame presentation timestamps with wall-clock probe arrival gaps.
+    // QVideoFrame timestamps are expressed in microseconds; -1 means unavailable.
+    qint64 m_playbackLastFramePtsUs = -1;
+    qint64 m_playbackPtsGapTotalUs = 0;
+    qint64 m_playbackPtsGapMaxUs = 0;
+    qint64 m_playbackPtsFrameCount = 0;
+    qint64 m_playbackInvalidPtsCount = 0;
+    qint64 m_playbackPtsDiscontinuities = 0;
     int m_playbackFrameWidth = 0;
     int m_playbackFrameHeight = 0;
     int m_playbackPixelFormat = -1;
