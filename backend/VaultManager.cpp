@@ -27,6 +27,15 @@
 #include <QVariantMap>
 #include <QUrl>
 #include <QUuid>
+#include <QMimeDatabase>
+#include <QSet>
+
+#include <archive.h>
+#include <archive_entry.h>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <sodium.h>
 
@@ -213,6 +222,86 @@ bool readEnvelope(const QString &path, QJsonObject *envelope, QString *error)
     *envelope = document.object();
     return true;
 }
+
+/**
+ * A read-only QIODevice facade over the current libarchive member. It lets the
+ * vault encrypt ZIP contents incrementally, without a plaintext temp file.
+ */
+class ArchiveMemberDevice final : public QIODevice
+{
+public:
+    ArchiveMemberDevice(struct archive *reader, qint64 expectedSize)
+        : m_reader(reader), m_expectedSize(expectedSize)
+    {
+        open(QIODevice::ReadOnly);
+    }
+
+    qint64 bytesConsumed() const { return m_bytesConsumed; }
+    bool failed() const { return m_failed; }
+    bool isSequential() const override { return true; }
+    qint64 size() const override { return m_expectedSize; }
+
+protected:
+    qint64 readData(char *data, qint64 maximumSize) override
+    {
+        if (m_failed || !m_reader || maximumSize <= 0)
+            return m_failed ? -1 : 0;
+        if (m_bytesConsumed >= m_expectedSize)
+            return 0;
+
+        const qint64 remaining = m_expectedSize - m_bytesConsumed;
+        const size_t requestSize = static_cast<size_t>(
+            qMin(maximumSize, remaining));
+        const la_ssize_t count = archive_read_data(m_reader, data, requestSize);
+        if (count < 0) {
+            m_failed = true;
+            return -1;
+        }
+        m_bytesConsumed += count;
+        return static_cast<qint64>(count);
+    }
+
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    struct archive *m_reader = nullptr;
+    qint64 m_expectedSize = 0;
+    qint64 m_bytesConsumed = 0;
+    bool m_failed = false;
+};
+
+/** Reject absolute paths, traversal, platform separators and unsafe components. */
+bool safeArchivePath(const char *rawPath, QString *normalisedPath)
+{
+    if (!rawPath || !normalisedPath)
+        return false;
+    const QString path = QString::fromUtf8(rawPath);
+    if (path.isEmpty() || path.size() > 4096 ||
+        path.startsWith(QLatin1Char('/')) ||
+        path.contains(QLatin1Char('\\')) ||
+        path.contains(QLatin1Char(':')) ||
+        path.contains(QChar::Null))
+        return false;
+
+    QStringList components = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (components.isEmpty())
+        return false;
+    for (const QString &component : components) {
+        if (component == QStringLiteral(".") ||
+            component == QStringLiteral("..") ||
+            component.size() > 255)
+            return false;
+    }
+    *normalisedPath = components.join(QLatin1Char('/'));
+    return true;
+}
+
+struct ZipMemberInfo
+{
+    QString path;
+    bool directory = false;
+    qint64 size = 0;
+};
 
 } // namespace
 
