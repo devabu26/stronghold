@@ -58,7 +58,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         visible: root.opened
-        color: "#F0000000"
+        // Keep this overlay transparent: the VideoOutput is a sibling
+        // behind it and must remain visible through the viewer controls.
+        color: "#00000000"
         z: 1
 
         Rectangle {
