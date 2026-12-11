@@ -509,11 +509,6 @@ bool VaultManager::externalStorageMounted() const
 }
 
 /**
- * Validate the exact mounted filesystem holding the active external vault.
- * A mount at the same pathname is not sufficient: its device ID must match
- * the filesystem captured when the vault was opened.
- */
-/**
  * Refuse operations on a discovered external vault when its removable volume
  * is absent. This also protects locked-vault deletion from stale picker entries.
  */
@@ -900,7 +895,7 @@ bool VaultManager::unlockVault(const QString &vaultId, QString credential,
     emit unlockedChanged();
     emit activeVaultChanged();
     refreshFiles();
-    return true;
+    return isUnlocked();
 }
 
 bool VaultManager::createVault(const QString &name,
@@ -1059,6 +1054,8 @@ bool VaultManager::createVault(const QString &name,
     emit activeVaultChanged();
     emit recoveryKeyChanged();
     refreshFiles();
+    if (!isUnlocked())
+        return false;
     emit vaultCreated();
     return true;
 }
@@ -1612,8 +1609,10 @@ bool VaultManager::importFile(const QString &sourcePath,
 
     if (!refreshFiles()) {
         // The import itself is verified. Keep it stored if only the UI refresh
-        // failed; a later refresh can recover the visible list.
-        return true;
+        // failed; a later refresh can recover the visible list. If the SD card
+        // disappeared, refreshFiles() locks the vault and this import is not
+        // reported as a successful live operation.
+        return isUnlocked();
     }
     return true;
 }
@@ -2029,7 +2028,7 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
     }
 
     if (!refreshFiles())
-        return true;
+        return isUnlocked();
     return true;
 }
 
