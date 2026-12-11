@@ -474,6 +474,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // QML VideoOutput can bind to the player object but MediaHub keeps its
     // native video surface null and silently drops decoded frames.
     m_playbackPlayer = new QMediaPlayer(this, QMediaPlayer::VideoSurface);
+    // Give QML VideoOutput the documented QObject/mediaObject source interface.
+    m_playbackVideoSource = new VideoOutputSource(m_playbackPlayer, this);
     // MediaHub needs a normal URL source. This server is bound exclusively to
     // IPv4 loopback and serves only the active, authenticated in-memory video.
     m_playbackServer = new QTcpServer(this);
@@ -918,6 +920,7 @@ QVariantList VaultManager::files() const { return m_files; }
 QVariantList VaultManager::folders() const { return m_folders; }
 QString VaultManager::lastError() const { return m_lastError; }
 QMediaPlayer *VaultManager::playbackPlayer() const { return m_playbackPlayer; }
+QObject *VaultManager::playbackVideoSource() const { return m_playbackVideoSource; }
 QMediaPlayer *VaultManager::previewPlayer() const { return m_videoPlayer; }
 
 void VaultManager::setError(const QString &message)
