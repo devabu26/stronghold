@@ -446,7 +446,7 @@ QStringList VaultManager::probeExternalStorage()
 
     for (const QString &mountName : mounts) {
         const QString documentsPath = QDir(mediaRoot).filePath(
-            mountName + QStringLiteral("/Documents"));
+            mountName + QStringLiteral("/Pictures"));
         const QFileInfo info(documentsPath);
         if (!info.exists() || !info.isDir() || info.isSymLink())
             continue;
@@ -464,7 +464,7 @@ QStringList VaultManager::probeExternalStorage()
     }
 
     if (candidates.isEmpty()) {
-        setError(QStringLiteral("No writable external Documents folder was found. Connect or mount a drive, create its Documents folder, and try again."));
+        setError(QStringLiteral("No writable external Pictures folder was found. Connect or mount a drive, create its Pictures folder, and try again."));
     }
     return candidates;
 }
