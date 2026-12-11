@@ -469,7 +469,11 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // A single muted decoder processes queued video previews one at a time.
     // Its input remains a QBuffer backed by memory owned by this manager.
     m_videoPlayer = new QMediaPlayer(this);
-    m_playbackPlayer = new QMediaPlayer(this);
+    // The Ubuntu Touch MediaHub backend only exposes a video renderer when
+    // the player is created with VideoSurface enabled. Without this flag,
+    // QML VideoOutput can bind to the player object but MediaHub keeps its
+    // native video surface null and silently drops decoded frames.
+    m_playbackPlayer = new QMediaPlayer(this, QMediaPlayer::VideoSurface);
     // MediaHub needs a normal URL source. This server is bound exclusively to
     // IPv4 loopback and serves only the active, authenticated in-memory video.
     m_playbackServer = new QTcpServer(this);
