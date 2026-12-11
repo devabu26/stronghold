@@ -1526,9 +1526,13 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
         }
         const ZipMemberInfo &member = members.at(memberIndex++);
         QString currentPath;
+        const mode_t currentType = archive_entry_filetype(entry);
         if (!safeArchivePath(archive_entry_pathname_utf8(entry), &currentPath) ||
             currentPath != member.path ||
-            (archive_entry_filetype(entry) == AE_IFDIR) != member.directory) {
+            currentType != (member.directory ? AE_IFDIR : AE_IFREG) ||
+            archive_entry_symlink(entry) || archive_entry_hardlink(entry) ||
+            archive_entry_is_encrypted(entry) != 0 ||
+            (!member.directory && archive_entry_size(entry) != member.size)) {
             operationError = QStringLiteral("The ZIP archive changed while it was being imported.");
             importOk = false;
             break;
