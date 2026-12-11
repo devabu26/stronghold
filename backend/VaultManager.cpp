@@ -1090,7 +1090,9 @@ QString VaultManager::previewImage(const QString &fileId)
 QString VaultManager::viewImage(const QString &fileId)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
+    if (!ensureActiveStorageAvailable())
+        return QString();
+    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
         setError(QStringLiteral("Unlock a vault before viewing images."));
         return QString();
     }
@@ -1175,7 +1177,9 @@ QString VaultManager::viewImage(const QString &fileId)
 bool VaultManager::startVideoPlayback(const QString &fileId)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
         setError(QStringLiteral("Unlock a vault before playing videos."));
         return false;
     }
@@ -1457,7 +1461,9 @@ bool VaultManager::createFolder(const QString &name, const QString &parentId,
                                 const QString &category)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before creating folders.")); return false; }
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before creating folders.")); return false; }
     QString folderId, error;
     if (!m_activeStorage->createFolder(m_masterKey, name, parentId, category,
                                        &folderId, &error)) { setError(error); return false; }
@@ -1468,7 +1474,9 @@ bool VaultManager::createFolder(const QString &name, const QString &parentId,
 bool VaultManager::moveFileToFolder(const QString &fileId, const QString &folderId)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before organising files.")); return false; }
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before organising files.")); return false; }
     QString error;
     if (!m_activeStorage->moveFileToFolder(m_masterKey, fileId, folderId, &error)) { setError(error); return false; }
     return refreshFiles();
@@ -1478,7 +1486,9 @@ bool VaultManager::moveFileToFolder(const QString &fileId, const QString &folder
 bool VaultManager::moveFolderToFolder(const QString &folderId, const QString &parentId)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before organising folders."));
         return false;
     }
@@ -1494,7 +1504,9 @@ bool VaultManager::moveFolderToFolder(const QString &folderId, const QString &pa
 bool VaultManager::removeFolder(const QString &folderId)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before deleting folders.")); return false; }
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before deleting folders.")); return false; }
     QString error;
     if (!m_activeStorage->removeFolder(m_masterKey, folderId, &error)) { setError(error); return false; }
     return refreshFiles();
@@ -1512,7 +1524,9 @@ bool VaultManager::importFile(const QString &sourcePath,
                               const QString &folderId)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before importing files."));
         return false;
     }
@@ -1579,7 +1593,9 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
                                     const QString &parentFolderId)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before importing a folder."));
         return false;
     }
@@ -1991,7 +2007,9 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
 bool VaultManager::removeImportedFile(const QString &fileId)
 {
     clearError();
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before deleting files."));
         return false;
     }
