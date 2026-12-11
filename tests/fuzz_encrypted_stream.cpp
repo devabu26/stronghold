@@ -67,7 +67,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
         const QByteArray raw(reinterpret_cast<const char *>(data), static_cast<int>(size));
         tryStream(fuzz, raw);
     }
-    // Mutate a process-local valid two-chunk stream to exercise authenticated
+    // Mutate a process-local valid multi-chunk stream to exercise authenticated
     // chunk processing, truncation, final-tag handling and trailing-data paths.
     QByteArray mutated = fuzz.validStream;
     const std::size_t mutations = size < 4096 ? size : 4096;
