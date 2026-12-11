@@ -78,6 +78,21 @@ MainView {
         })
     }
 
+    /** Identify videos using the vault's authenticated category as well as MIME metadata.
+     * Older imports may have a generic MIME type even though their stored category
+     * is Videos; routing those items to the image viewer prevents playback starting.
+     */
+    function isVideoFile(fileId, mimeType) {
+        if (mimeType && mimeType.toLowerCase().indexOf("video/") === 0)
+            return true
+        for (var i = 0; i < VaultManager.files.length; ++i) {
+            var item = VaultManager.files[i]
+            if (item.id === fileId)
+                return String(item.category || "").toLowerCase() === "videos"
+        }
+        return false
+    }
+
     function openImage(fileId, fileName, mimeType) {
         if (!VaultManager.unlocked || imageViewer.opened)
             return
@@ -1315,7 +1330,7 @@ MainView {
                             root.openPdf(fileId, fileName)
                         else if (root.isTextDocument(fileName, mimeType))
                             root.openTextFile(fileId, fileName)
-                        else if (mimeType && mimeType.indexOf("video/") === 0)
+                        else if (root.isVideoFile(fileId, mimeType))
                             root.openVideo(fileId, fileName)
                         else
                             root.openImage(fileId, fileName, mimeType)
@@ -1345,7 +1360,7 @@ MainView {
                             root.openPdf(fileId, fileName)
                         else if (root.isTextDocument(fileName, mimeType))
                             root.openTextFile(fileId, fileName)
-                        else if (mimeType && mimeType.indexOf("video/") === 0)
+                        else if (root.isVideoFile(fileId, mimeType))
                             root.openVideo(fileId, fileName)
                         else
                             root.openImage(fileId, fileName, mimeType)
@@ -1375,7 +1390,7 @@ MainView {
                             root.openPdf(fileId, fileName)
                         else if (root.isTextDocument(fileName, mimeType))
                             root.openTextFile(fileId, fileName)
-                        else if (mimeType && mimeType.indexOf("video/") === 0)
+                        else if (root.isVideoFile(fileId, mimeType))
                             root.openVideo(fileId, fileName)
                         else
                             root.openImage(fileId, fileName, mimeType)
@@ -1405,7 +1420,7 @@ MainView {
                             root.openPdf(fileId, fileName)
                         else if (root.isTextDocument(fileName, mimeType))
                             root.openTextFile(fileId, fileName)
-                        else if (mimeType && mimeType.indexOf("video/") === 0)
+                        else if (root.isVideoFile(fileId, mimeType))
                             root.openVideo(fileId, fileName)
                         else
                             root.openImage(fileId, fileName, mimeType)
