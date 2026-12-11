@@ -258,6 +258,7 @@ private:
         bool headersSent = false;
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
+    QVideoProbe *m_playbackProbe = nullptr;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     QByteArray m_playbackToken;
