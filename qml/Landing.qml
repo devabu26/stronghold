@@ -493,6 +493,8 @@ MainView {
                         visible: !root.useRecoveryKey
                         placeholderText: i18n.tr("Vault password")
                         echoMode: TextInput.Password
+                        // Treat the keyboard's Enter/Done key like tapping Unlock.
+                        onAccepted: root.unlockSelectedVault()
                     }
                     TextField {
                         id: recoveryField
@@ -500,6 +502,7 @@ MainView {
                         visible: root.useRecoveryKey
                         placeholderText: i18n.tr("64-character recovery key")
                         inputMethodHints: Qt.ImhNoPredictiveText
+                        onAccepted: root.unlockSelectedVault()
                     }
                     Button {
                         Layout.fillWidth: true
