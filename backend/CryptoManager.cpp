@@ -249,6 +249,10 @@ const int StreamTagBytes = crypto_aead_xchacha20poly1305_ietf_ABYTES;
 const int StreamHeaderPrefixBytes = 4 + StreamSaltBytes + 8;
 const int StreamHeaderBytes = StreamHeaderPrefixBytes + StreamTagBytes;
 
+/* Helpers are defined below; SHS2 header parsing uses them before their bodies. */
+void wipe(QByteArray *bytes);
+bool readExact(QIODevice *device, char *data, qint64 size, bool *cleanEof = nullptr);
+
 void putU64(quint64 value, unsigned char out[8])
 {
     for (int i = 7; i >= 0; --i) { out[i] = static_cast<unsigned char>(value & 0xff); value >>= 8; }
@@ -369,13 +373,6 @@ void wipe(QByteArray *bytes)
         sodium_memzero(bytes->data(), static_cast<size_t>(bytes->size()));
 }
 
-/** Wipes secretstream's internal key and nonce state when leaving a scope. */
-struct StreamStateWiper
-{
-    crypto_secretstream_xchacha20poly1305_state state;
-    ~StreamStateWiper() { sodium_memzero(&state, sizeof state); }
-};
-
 /**
  * Remove plaintext already written by a failed stream decryption. File-backed
  * and QBuffer devices can be truncated and rewound. Sequential sinks cannot
@@ -437,42 +434,6 @@ bool readExact(QIODevice *device, char *data, qint64 size, bool *cleanEof = null
         return false;
     }
     return true;
-}
-
-/** Reads up to one plaintext chunk, tolerating ordinary short reads. */
-bool readPlainChunk(QIODevice *device, QByteArray *chunk)
-{
-    chunk->clear();
-    while (chunk->size() < StreamChunkBytes) {
-        const qint64 remaining = StreamChunkBytes - chunk->size();
-        const QByteArray part = device->read(remaining);
-        if (!part.isEmpty()) {
-            chunk->append(part);
-            continue;
-        }
-        if (device->atEnd())
-            return true;
-        return false;
-    }
-    return true;
-}
-
-/** Encodes a chunk length as a four-byte unsigned big-endian integer. */
-void encodeLength(quint32 length, unsigned char output[4])
-{
-    output[0] = static_cast<unsigned char>((length >> 24) & 0xff);
-    output[1] = static_cast<unsigned char>((length >> 16) & 0xff);
-    output[2] = static_cast<unsigned char>((length >> 8) & 0xff);
-    output[3] = static_cast<unsigned char>(length & 0xff);
-}
-
-/** Decodes a four-byte unsigned big-endian chunk length. */
-quint32 decodeLength(const unsigned char input[4])
-{
-    return (static_cast<quint32>(input[0]) << 24) |
-           (static_cast<quint32>(input[1]) << 16) |
-           (static_cast<quint32>(input[2]) << 8) |
-            static_cast<quint32>(input[3]);
 }
 
 } // namespace
@@ -843,8 +804,7 @@ bool CryptoManager::encryptStream(const SecureKey &masterKey,
 {
     if (!masterKey.m_bytes || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         !input || !output || input == output || !input->isOpen() || !input->isReadable() ||
-        !output->isOpen() || !output->isWritable() || !output->isSequential() == false ||
-        sodium_init() < 0) {
+        !output->isOpen() || !output->isWritable() || sodium_init() < 0) {
         if (error) *error = QStringLiteral("Invalid key, context, or stream device.");
         return false;
     }
@@ -1024,7 +984,8 @@ bool CryptoManager::decryptStreamRange(const SecureKey &masterKey,
     if (!masterKey.m_bytes || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         !input || !input->isOpen() || !input->isReadable() || input->isSequential() ||
         !plaintext || plaintextSize < 0 || offset < 0 || length < 0 ||
-        offset > plaintextSize || length > plaintextSize - offset || sodium_init() < 0) {
+        offset > plaintextSize || length > plaintextSize - offset ||
+        length > std::numeric_limits<int>::max() || sodium_init() < 0) {
         if (error) *error = QStringLiteral("Invalid SHS2 range request.");
         return false;
     }
