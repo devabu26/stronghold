@@ -688,6 +688,12 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         m_playbackFrameWidth = frame.width();
         m_playbackFrameHeight = frame.height();
         m_playbackPixelFormat = int(frame.pixelFormat());
+        // Record the decoder's buffer type without mapping or copying the frame.
+        // NoHandle generally means CPU-accessible memory; GL/EGL handles indicate
+        // that the backend supplied a graphics-backed frame.
+        m_playbackFrameHandleType = int(frame.handleType());
+        m_playbackFrameFieldType = int(frame.fieldType());
+        m_playbackFrameMapped = frame.isMapped();
     });
 
     // Report once per second, including zero-frame windows, so a stalled
@@ -714,6 +720,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 << "PTS discontinuities" << m_playbackPtsDiscontinuities
                 << "size" << m_playbackFrameWidth << "x" << m_playbackFrameHeight
                 << "format" << m_playbackPixelFormat
+                << "handle type" << m_playbackFrameHandleType
+                << "field type" << m_playbackFrameFieldType
+                << "mapped" << m_playbackFrameMapped
                 << "position" << m_playbackPlayer->position()
                 << "buffer" << m_playbackPlayer->bufferStatus()
                 << "state" << m_playbackPlayer->state();
