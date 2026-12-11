@@ -66,23 +66,17 @@ Item {
                 "Stronghold video UI: VideoOutput visible =", visible)
         }
 
-        // Temporary diagnostic outline: confirms the intended video viewport
-        // on screen independently of whether decoded frames are arriving.
-        Rectangle {
-            anchors.fill: parent
-            color: "transparent"
-            border.color: "#00E676"
-            border.width: units.gu(0.5)
-            visible: root.opened
-        }
+        // Keep the video viewport free of diagnostic graphics. Even a
+        // transparent full-screen item adds another scene-graph node over
+        // the video and can complicate presentation on mobile GPUs.
     }
 
-    Rectangle {
+    // Controls are placed directly in an Item rather than a transparent
+    // full-screen Rectangle. Only the actual control backgrounds are blended
+    // over the video, reducing full-screen composition work.
+    Item {
         anchors.fill: parent
         visible: root.opened
-        // Keep this overlay transparent: the VideoOutput is a sibling
-        // behind it and must remain visible through the viewer controls.
-        color: "#00000000"
         z: 1
 
         Rectangle {
