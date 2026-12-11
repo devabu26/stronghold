@@ -1,0 +1,179 @@
+/*
+ * Full-screen encrypted video player.
+ * Copyright (C) 2026 madabu
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import QtQuick 2.7
+import QtMultimedia 5.0
+import Lomiri.Components 1.3
+
+Item {
+    id: root
+
+    property bool opened: false
+    property string fileName: ""
+
+    signal closeRequested()
+
+    function formatTime(milliseconds) {
+        var seconds = Math.floor(Math.max(0, milliseconds) / 1000)
+        var minutes = Math.floor(seconds / 60)
+        seconds = seconds % 60
+        var hours = Math.floor(minutes / 60)
+        minutes = minutes % 60
+        var pad = function(value) { return value < 10 ? "0" + value : value }
+        return hours > 0
+                ? hours + ":" + pad(minutes) + ":" + pad(seconds)
+                : minutes + ":" + pad(seconds)
+    }
+
+    onOpenedChanged: {
+        if (!opened)
+            VaultManager.stopVideoPlayback()
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: root.opened
+        color: "#F0000000"
+        z: 1001
+
+        VideoOutput {
+            id: videoOutput
+            anchors.fill: parent
+            anchors.bottomMargin: controls.height
+            source: VaultManager.playbackPlayer
+            fillMode: VideoOutput.PreserveAspectFit
+        }
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: closeButton.left
+            anchors.margins: units.gu(2)
+            height: units.gu(6)
+            color: "#AA101820"
+            radius: units.gu(1)
+
+            Label {
+                anchors.fill: parent
+                anchors.leftMargin: units.gu(2)
+                anchors.rightMargin: units.gu(1)
+                verticalAlignment: Text.AlignVCenter
+                text: root.fileName
+                color: "white"
+                elide: Text.ElideMiddle
+            }
+        }
+
+        Rectangle {
+            id: closeButton
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.margins: units.gu(2)
+            width: units.gu(6)
+            height: units.gu(6)
+            radius: width / 2
+            color: "#BB263744"
+            z: 3
+
+            Label {
+                anchors.centerIn: parent
+                text: "×"
+                color: "white"
+                fontSize: "x-large"
+            }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.closeRequested()
+            }
+        }
+
+        Rectangle {
+            id: controls
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: units.gu(15)
+            color: "#EE101820"
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: units.gu(2)
+                spacing: units.gu(1)
+
+                Item {
+                    width: parent.width
+                    height: units.gu(2)
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width
+                        height: units.gu(0.5)
+                        radius: height / 2
+                        color: "#667F8C99"
+                    }
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: VaultManager.playbackPlayer.duration > 0
+                               ? parent.width * Math.min(1,
+                                   VaultManager.playbackPlayer.position /
+                                   VaultManager.playbackPlayer.duration) : 0
+                        height: units.gu(0.5)
+                        radius: height / 2
+                        color: "#36A8FF"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (VaultManager.playbackPlayer.duration > 0)
+                                VaultManager.seekVideoPlayback(
+                                    VaultManager.playbackPlayer.duration *
+                                    Math.max(0, Math.min(1, mouse.x / width)))
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    height: units.gu(6)
+                    spacing: units.gu(2)
+
+                    Rectangle {
+                        width: units.gu(7)
+                        height: units.gu(6)
+                        radius: units.gu(1)
+                        color: "#334B6172"
+                        Label {
+                            anchors.centerIn: parent
+                            text: VaultManager.playbackPlayer.state === 1
+                                  ? "Ⅱ" : "▶"
+                            color: "white"
+                            fontSize: "large"
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                if (VaultManager.playbackPlayer.position >=
+                                        VaultManager.playbackPlayer.duration &&
+                                        VaultManager.playbackPlayer.duration > 0)
+                                    VaultManager.seekVideoPlayback(0)
+                                VaultManager.toggleVideoPlayback()
+                            }
+                        }
+                    }
+
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.formatTime(VaultManager.playbackPlayer.position)
+                              + " / " +
+                              root.formatTime(VaultManager.playbackPlayer.duration)
+                        color: "white"
+                        fontSize: "small"
+                    }
+                }
+            }
+        }
+    }
+}
