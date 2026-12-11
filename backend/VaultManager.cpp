@@ -526,7 +526,12 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                                 << client->writeTimeMs << client->writeMaxMs
                                 << "; pump total/max ms"
                                 << client->pumpTimeMs << client->pumpMaxMs
-                                << "; queue >=6MiB ms" << client->queueHighWaterMs;
+                                << "; queue >=6MiB ms" << client->queueHighWaterMs
+                                << "; local write gap avg/max ms"
+                                << (client->dataWriteGapCount
+                                    ? client->dataWriteGapTotalMs / client->dataWriteGapCount : 0)
+                                << client->dataWriteGapMaxMs
+                                << "samples" << client->dataWriteGapCount;
                         client->lastReportedBytes = client->bytesWritten;
                         client->lastReportMs = elapsed;
                         client->decryptTimeMs = 0;
@@ -537,6 +542,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                         client->pumpTimeMs = 0;
                         client->pumpMaxMs = 0;
                         client->queueHighWaterMs = 0;
+                        client->dataWriteGapTotalMs = 0;
+                        client->dataWriteGapMaxMs = 0;
+                        client->dataWriteGapCount = 0;
                     }
                 }
                 pumpPlaybackClient(socket);
@@ -555,6 +563,16 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     });
     m_playbackPlayer->setVolume(100);
     m_playbackPlayer->setMuted(false);
+    // Report MediaHub's buffering transitions separately from decoded-frame
+    // timing. This is observational only and does not alter playback policy.
+    connect(m_playbackPlayer, &QMediaPlayer::bufferStatusChanged,
+            this, [this](int percent) {
+        if (!m_activePlaybackFileId.isEmpty())
+            qInfo() << "Stronghold video: buffer status" << percent
+                    << "%; position" << m_playbackPlayer->position()
+                    << "ms; media status" << m_playbackPlayer->mediaStatus()
+                    << "; playback state" << m_playbackPlayer->state();
+    });
     connect(m_playbackPlayer, &QMediaPlayer::mediaStatusChanged,
             this, [this](QMediaPlayer::MediaStatus status) {
         if (status == QMediaPlayer::InvalidMedia && !m_activePlaybackFileId.isEmpty()) {
@@ -2673,6 +2691,16 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
             socket->abort();
             return;
         }
+        // Record spacing between plaintext batches handed to the local
+        // MediaHub socket. Large gaps can reveal producer-side starvation.
+        const qint64 dataWriteNowMs = it->transferTimer.elapsed();
+        if (it->lastDataWriteMs >= 0) {
+            const qint64 gap = dataWriteNowMs - it->lastDataWriteMs;
+            it->dataWriteGapTotalMs += gap;
+            it->dataWriteGapMaxMs = qMax(it->dataWriteGapMaxMs, gap);
+            ++it->dataWriteGapCount;
+        }
+        it->lastDataWriteMs = dataWriteNowMs;
         QElapsedTimer writeTimer;
         writeTimer.start();
         const qint64 written = socket->write(decrypted.constData(), decrypted.size());
