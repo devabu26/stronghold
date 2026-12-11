@@ -22,6 +22,7 @@ struct VaultFolderEntry
     QString id;
     QString name;
     QString parentId;
+    QString category;
     QString createdUtc;
 };
 
@@ -84,7 +85,8 @@ public:
     bool listFolders(const SecureKey &masterKey, QList<VaultFolderEntry> *folders,
                      QString *error = nullptr) const;
     bool createFolder(const SecureKey &masterKey, const QString &name,
-                      const QString &parentId, QString *folderId, QString *error = nullptr);
+                      const QString &parentId, const QString &category,
+                      QString *folderId, QString *error = nullptr);
     bool moveFileToFolder(const SecureKey &masterKey, const QString &fileId,
                           const QString &folderId, QString *error = nullptr);
     /** Move a folder and its entire subtree without changing file payloads. */
