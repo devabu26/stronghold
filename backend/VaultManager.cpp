@@ -2416,7 +2416,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // Keep a little more compressed media queued ahead to absorb short
     // scheduling hiccups, while retaining a strict memory ceiling.
     while (it->remaining > 0 && socket->bytesToWrite() < 8 * 1024 * 1024) {
-        const qint64 chunkSize = qMin<qint64>(512 * 1024, it->remaining);
+        const qint64 chunkSize = qMin<qint64>(1024 * 1024 - (it->offset % (1024 * 1024)), it->remaining);
         QByteArray decrypted;
         const bool previewActive = !m_activeVideoPreviewId.isEmpty();
         if (previewActive) {
