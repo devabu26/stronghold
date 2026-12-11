@@ -851,6 +851,54 @@ bool VaultStorage::readFileRange(const SecureKey &masterKey,
         fileId.toUtf8(), &encryptedFile, fileSize, offset, length, plaintext, error);
 }
 
+bool VaultStorage::readFileRangeKnownSize(const SecureKey &masterKey,
+                                          const QString &fileId,
+                                          qint64 plaintextSize,
+                                          qint64 offset, qint64 length,
+                                          QByteArray *plaintext,
+                                          QString *error) const
+{
+    // Wipe any previous result before handling a new request.
+    if (plaintext) {
+        if (!plaintext->isEmpty())
+            sodium_memzero(plaintext->data(), static_cast<size_t>(plaintext->size()));
+        plaintext->clear();
+    }
+    if (!plaintext || !masterKey.isValid() || !validFileId(fileId) ||
+        plaintextSize < 0 || offset < 0 || length < 0 ||
+        offset > plaintextSize || length > plaintextSize - offset) {
+        setError(error, QStringLiteral("Invalid key, file identifier, or playback range."));
+        return false;
+    }
+
+    // The caller's size comes from the already-authenticated, unlocked index.
+    // Retain the storage lock and reject symlinks, but do not decrypt the index
+    // or stat every other vault file for each 1 MiB media read.
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    const QString path = dataPath(fileId);
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink()) {
+        setError(error, QStringLiteral("The encrypted file is missing or invalid."));
+        return false;
+    }
+    QFile encryptedFile(path);
+    if (!encryptedFile.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("The encrypted file is missing or unreadable."));
+        return false;
+    }
+
+    // SHS2 authenticates the supplied size in its header and checks the exact
+    // encrypted length before returning any plaintext.
+    return CryptoManager::decryptStreamRange(masterKey, QByteArray(FileContext, 8),
+        fileId.toUtf8(), &encryptedFile, plaintextSize, offset, length, plaintext, error);
+}
+
 bool VaultStorage::readFileToMemory(const SecureKey &masterKey,
                                        const QString &fileId,
                                        QByteArray *plaintext,
