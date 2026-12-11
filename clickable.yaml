@@ -11,3 +11,7 @@ install_lib:
   - libsodium.so.*
   - libQt5Multimedia.so.*
   - libarchive.so.*
+  # Bundle libarchive's crypto/compression runtime dependencies as well.
+  - libnettle.so.*
+  - libhogweed.so.*
+  - libgmp.so.*
