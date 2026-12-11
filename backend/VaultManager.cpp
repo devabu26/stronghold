@@ -2430,19 +2430,49 @@ bool VaultManager::importFile(const QString &sourcePath,
         setError(QStringLiteral("Choose a readable, regular file. Symbolic links are not accepted."));
         return false;
     }
-    if (displayName.trimmed().isEmpty() || displayName.size() > 255 ||
-        mimeType.size() > 255 || category.size() > 80 || folderId.size() > 128) {
+    if (displayName.size() > 255 || mimeType.size() > 255 ||
+        category.size() > 80 || folderId.size() > 128) {
         setError(QStringLiteral("The file name or metadata is invalid."));
         return false;
     }
 
+    // Some Content Hub providers return a generic label such as "Imported
+    // video" instead of the original filename. Prefer the real source
+    // filename in those cases so the vault retains a useful title.
+    QString storedDisplayName = displayName.trimmed();
+    static const QSet<QString> genericImportNames = {
+        QStringLiteral("imported video"),
+        QStringLiteral("imported file"),
+        QStringLiteral("imported image"),
+        QStringLiteral("imported photo"),
+        QStringLiteral("imported document"),
+        QStringLiteral("video"),
+        QStringLiteral("file"),
+        QStringLiteral("image"),
+        QStringLiteral("photo"),
+        QStringLiteral("document")
+    };
+    if (storedDisplayName.isEmpty() ||
+        genericImportNames.contains(storedDisplayName.toLower())) {
+        const QString sourceFileName = sourceInfo.fileName().trimmed();
+        if (!sourceFileName.isEmpty() &&
+            !genericImportNames.contains(sourceFileName.toLower()) &&
+            sourceFileName.size() <= 255) {
+            storedDisplayName = sourceFileName;
+        }
+    }
+    if (storedDisplayName.isEmpty()) {
+        setError(QStringLiteral("The source file has no usable filename."));
+        return false;
+    }
+
     const QString canonicalSource = sourceInfo.canonicalFilePath();
-    beginImportProgress(QStringLiteral("Encrypting %1").arg(displayName), sourceInfo.size());
+    beginImportProgress(QStringLiteral("Encrypting %1").arg(storedDisplayName), sourceInfo.size());
     struct ImportProgressCleanup { VaultManager *manager; ~ImportProgressCleanup() { manager->endImportProgress(); } } progressCleanup{this};
     QString fileId;
     QString error;
     if (!m_activeStorage->importFile(m_masterKey, canonicalSource,
-                                     displayName.trimmed(), mimeType,
+                                     storedDisplayName, mimeType,
                                      category, folderId, &fileId, &error,
                                      [this](qint64 bytes) { updateImportProgress(bytes); })) {
         setError(error);
