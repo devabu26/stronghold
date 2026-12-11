@@ -508,7 +508,23 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 auto client = m_playbackClients.find(socket);
                 if (client != m_playbackClients.end()) {
                     client->bytesWritten += bytes;
+                    ++client->bytesWrittenSignalCount;
+                    client->bytesWrittenSignalBytes += bytes;
+                    client->bytesWrittenSignalMaxBytes =
+                        qMax(client->bytesWrittenSignalMaxBytes, bytes);
                     const qint64 elapsed = client->transferTimer.elapsed();
+                    if (client->lastBytesWrittenSignalMs >= 0) {
+                        const qint64 gap = elapsed - client->lastBytesWrittenSignalMs;
+                        client->bytesWrittenSignalGapTotalMs += gap;
+                        client->bytesWrittenSignalGapMaxMs =
+                            qMax(client->bytesWrittenSignalGapMaxMs, gap);
+                        ++client->bytesWrittenSignalGapCount;
+                    }
+                    client->lastBytesWrittenSignalMs = elapsed;
+                    const qint64 queued = socket->bytesToWrite();
+                    client->bytesToWriteMin = client->bytesToWriteMin < 0
+                        ? queued : qMin(client->bytesToWriteMin, queued);
+                    client->bytesToWriteMax = qMax(client->bytesToWriteMax, queued);
                     if (elapsed - client->lastReportMs >= 1000) {
                         const qint64 interval = elapsed - client->lastReportMs;
                         const qint64 intervalBytes =
@@ -527,6 +543,23 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                                 << "; pump total/max ms"
                                 << client->pumpTimeMs << client->pumpMaxMs
                                 << "; queue >=6MiB ms" << client->queueHighWaterMs
+                                << "; bytesWritten events" << client->bytesWrittenSignalCount
+                                << "bytes avg/max"
+                                << (client->bytesWrittenSignalCount
+                                    ? client->bytesWrittenSignalBytes /
+                                        client->bytesWrittenSignalCount : 0)
+                                << client->bytesWrittenSignalMaxBytes
+                                << "; event gap avg/max ms"
+                                << (client->bytesWrittenSignalGapCount
+                                    ? client->bytesWrittenSignalGapTotalMs /
+                                        client->bytesWrittenSignalGapCount : 0)
+                                << client->bytesWrittenSignalGapMaxMs
+                                << "samples" << client->bytesWrittenSignalGapCount
+                                << "; bytesToWrite min/max"
+                                << client->bytesToWriteMin << client->bytesToWriteMax
+                                << "; pump callbacks" << client->pumpCallbackCount
+                                << "; socket state/error"
+                                << socket->state() << socket->errorString()
                                 << "; local write gap avg/max ms"
                                 << (client->dataWriteGapCount
                                     ? client->dataWriteGapTotalMs / client->dataWriteGapCount : 0)
@@ -534,6 +567,15 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                                 << "samples" << client->dataWriteGapCount;
                         client->lastReportedBytes = client->bytesWritten;
                         client->lastReportMs = elapsed;
+                        client->bytesWrittenSignalCount = 0;
+                        client->bytesWrittenSignalBytes = 0;
+                        client->bytesWrittenSignalMaxBytes = 0;
+                        client->bytesWrittenSignalGapTotalMs = 0;
+                        client->bytesWrittenSignalGapMaxMs = 0;
+                        client->bytesWrittenSignalGapCount = 0;
+                        client->bytesToWriteMin = -1;
+                        client->bytesToWriteMax = 0;
+                        client->pumpCallbackCount = 0;
                         client->decryptTimeMs = 0;
                         client->decryptMaxMs = 0;
                         client->decryptCalls = 0;
@@ -550,6 +592,15 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 pumpPlaybackClient(socket);
             });
             connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
+                const auto client = m_playbackClients.constFind(socket);
+                if (client != m_playbackClients.constEnd()) {
+                    qInfo() << "Stronghold video: HTTP disconnect"
+                            << "offset" << client->offset
+                            << "remaining" << client->remaining
+                            << "Qt bytesWritten" << client->bytesWritten
+                            << "socket state/error" << socket->state()
+                            << socket->errorString();
+                }
                 m_playbackClients.remove(socket);
                 socket->deleteLater();
             });
@@ -2512,7 +2563,20 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
     const QByteArray requestLine = it->request.left(it->request.indexOf("\r\n"));
     const QList<QByteArray> requestParts = requestLine.split(' ');
-    qInfo() << "Stronghold video: HTTP request" << requestLine;
+    QByteArray rangeHeader;
+    const QList<QByteArray> requestHeaders =
+        it->request.left(headerEnd).split('\n');
+    for (const QByteArray &rawHeader : requestHeaders) {
+        const QByteArray header = rawHeader.trimmed();
+        if (header.toLower().startsWith("range:")) {
+            rangeHeader = header.mid(header.indexOf(':') + 1).trimmed();
+            break;
+        }
+    }
+    qInfo() << "Stronghold video: HTTP request" << requestLine
+            << "range" << (rangeHeader.isEmpty()
+                ? QByteArray("<none>") : rangeHeader)
+            << "socket" << socket->state() << "queued" << socket->bytesToWrite();
     if (requestParts.size() != 3 ||
         (requestParts.at(0) != "GET" && requestParts.at(0) != "HEAD")) {
         socket->write("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -2640,6 +2704,11 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // approximation between pump callbacks, but shows whether MediaHub is
     // applying sustained back-pressure to the producer.
     const qint64 pumpStartedMs = it->transferTimer.elapsed();
+    ++it->pumpCallbackCount;
+    const qint64 queuedAtPump = socket->bytesToWrite();
+    it->bytesToWriteMin = it->bytesToWriteMin < 0
+        ? queuedAtPump : qMin(it->bytesToWriteMin, queuedAtPump);
+    it->bytesToWriteMax = qMax(it->bytesToWriteMax, queuedAtPump);
     if (it->lastQueueHigh && it->lastPumpMs > 0)
         it->queueHighWaterMs += qMax<qint64>(0, pumpStartedMs - it->lastPumpMs);
     it->lastPumpMs = pumpStartedMs;
@@ -2703,7 +2772,14 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         it->lastDataWriteMs = dataWriteNowMs;
         QElapsedTimer writeTimer;
         writeTimer.start();
+        const qint64 queuedBeforeWrite = socket->bytesToWrite();
         const qint64 written = socket->write(decrypted.constData(), decrypted.size());
+        const qint64 queuedAfterWrite = socket->bytesToWrite();
+        it->bytesToWriteMin = it->bytesToWriteMin < 0
+            ? queuedBeforeWrite : qMin(it->bytesToWriteMin, queuedBeforeWrite);
+        it->bytesToWriteMin = qMin(it->bytesToWriteMin, queuedAfterWrite);
+        it->bytesToWriteMax = qMax(it->bytesToWriteMax,
+            qMax(queuedBeforeWrite, queuedAfterWrite));
         const qint64 writeElapsed = writeTimer.elapsed();
         it->writeTimeMs += writeElapsed;
         it->writeMaxMs = qMax(it->writeMaxMs, writeElapsed);
