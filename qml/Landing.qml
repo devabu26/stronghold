@@ -710,6 +710,15 @@ MainView {
                         text: i18n.tr("Select a vault to unlock it.")
                         opacity: 0.75
                     }
+                    // Show why an external vault may have been locked or
+                    // disappeared from the list after its card was removed.
+                    Label {
+                        Layout.fillWidth: true
+                        visible: VaultManager.lastError.length > 0
+                        wrapMode: Text.WordWrap
+                        text: VaultManager.lastError
+                        color: theme.palette.normal.negative
+                    }
                     Label {
                         Layout.fillWidth: true
                         visible: VaultManager.availableVaultIds.length === 0
