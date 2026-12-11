@@ -26,7 +26,7 @@ struct FuzzState {
                            static_cast<std::size_t>(recoveryKey.size() * sizeof(QChar)));
         recoveryKey.clear();
         if (ready) {
-            QByteArray sourceBytes(70000, 'F');
+            QByteArray sourceBytes(2 * 1024 * 1024 + 17, 'F');
             QBuffer source(&sourceBytes);
             QBuffer encrypted;
             ready = source.open(QIODevice::ReadOnly) &&
