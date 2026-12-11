@@ -2177,6 +2177,10 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     playbackUrl.setPath(QStringLiteral("/") + QString::fromLatin1(m_playbackToken)
                         + QStringLiteral("/media.") + extension);
 
+    // Reduce positionChanged traffic from MediaHub. The viewer only needs
+    // smooth-enough progress updates; frequent notifications can trigger
+    // avoidable QML binding and layout work on lower-powered devices.
+    m_playbackPlayer->setNotifyInterval(500);
     m_playbackPlayer->setMuted(false);
     m_playbackPlayer->setVolume(100);
     qInfo() << "Stronghold video: assigning media URL" << playbackUrl.toString();
@@ -2381,7 +2385,9 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // this still bounds Qt's queued plaintext while reducing write wakeups.
     // Keep several seconds of compressed media queued ahead where possible.
     // This is a bounded read-ahead queue, not a second copy of the whole file.
-    while (it->remaining > 0 && socket->bytesToWrite() < 4 * 1024 * 1024) {
+    // Keep a little more compressed media queued ahead to absorb short
+    // scheduling hiccups, while retaining a strict memory ceiling.
+    while (it->remaining > 0 && socket->bytesToWrite() < 8 * 1024 * 1024) {
         const qint64 chunkSize = qMin<qint64>(512 * 1024, it->remaining);
         const QByteArray &activeVideoData = !m_activeVideoPreviewId.isEmpty()
             ? m_videoPlaintext : m_playbackPlaintext;
