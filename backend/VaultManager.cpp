@@ -689,11 +689,8 @@ QString VaultManager::viewImage(const QString &fileId)
         if (item.value(QStringLiteral("id")).toString() != fileId)
             continue;
         found = true;
-        if (item.value(QStringLiteral("category")).toString()
-                .compare(QStringLiteral("Photos"), Qt::CaseInsensitive) != 0) {
-            setError(QStringLiteral("The selected item is not an image."));
-            return QString();
-        }
+        // Image viewing is based on the authenticated file MIME type, not
+        // the folder/category in which the user has organised the file.
         mimeType = item.value(QStringLiteral("mimeType")).toString().toLower();
         sourceSize = item.value(QStringLiteral("size")).toLongLong();
         break;
