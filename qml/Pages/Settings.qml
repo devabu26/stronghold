@@ -40,12 +40,31 @@ Dialog {
             text: i18n.tr("External vault folder (must be inside the SD card's Documents directory). New vaults will be created there.")
         }
 
-        TextField {
-            id: externalVaultPathField
+        // Overlay a darker example path because Lomiri's TextField does not
+        // expose a placeholder colour property. It remains a hint, not a
+        // pre-filled value, and disappears while the user edits the field.
+        Item {
             width: parent.width
-            text: VaultManager.externalVaultDirectory
-            placeholderText: "/media/phablet/VIT/Documents/Stronghold"
-            inputMethodHints: Qt.ImhNoPredictiveText
+            height: externalVaultPathField.height
+
+            TextField {
+                id: externalVaultPathField
+                anchors.fill: parent
+                text: VaultManager.externalVaultDirectory
+                placeholderText: ""
+                inputMethodHints: Qt.ImhNoPredictiveText
+            }
+
+            Label {
+                anchors.left: parent.left
+                anchors.leftMargin: units.gu(1)
+                anchors.verticalCenter: parent.verticalCenter
+                visible: externalVaultPathField.text.length === 0 &&
+                         !externalVaultPathField.activeFocus
+                text: "/media/phablet"
+                color: "#555555"
+                enabled: false
+            }
         }
 
         Button {
