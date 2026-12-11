@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QBuffer>
 #include <QMediaPlayer>
+#include <QMediaObject>
 #include <QVideoProbe>
 #include <QTimer>
 #include <QQueue>
@@ -28,6 +29,28 @@ namespace Poppler { class Document; }
 namespace Stronghold {
 
 class VaultStorage;
+
+/**
+ * Adapter for Qt Quick VideoOutput.
+ *
+ * VideoOutput does not consume a bare C++ QMediaPlayer pointer as its source.
+ * It expects a QObject exposing a mediaObject property that returns the
+ * underlying QMediaObject. This adapter provides that documented interface.
+ */
+class VideoOutputSource final : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QMediaObject* mediaObject READ mediaObject CONSTANT)
+
+public:
+    explicit VideoOutputSource(QMediaObject *mediaObject, QObject *parent = nullptr)
+        : QObject(parent), m_mediaObject(mediaObject) {}
+
+    QMediaObject *mediaObject() const { return m_mediaObject; }
+
+private:
+    QMediaObject *m_mediaObject = nullptr;
+};
 
 /**
  * Manages discovery, creation, unlocking, and locking of independent vaults.
@@ -57,6 +80,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(QMediaPlayer* playbackPlayer READ playbackPlayer CONSTANT)
+    Q_PROPERTY(QObject* playbackVideoSource READ playbackVideoSource CONSTANT)
     Q_PROPERTY(QMediaPlayer* previewPlayer READ previewPlayer CONSTANT)
 
 public:
@@ -81,6 +105,7 @@ public:
     QVariantList folders() const;
     QString lastError() const;
     QMediaPlayer *playbackPlayer() const;
+    QObject *playbackVideoSource() const;
     QMediaPlayer *previewPlayer() const;
 
     /** Probe read/write access to the removable Documents directory and remove the test data. */
@@ -260,6 +285,7 @@ private:
         bool headersSent = false;
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
+    VideoOutputSource *m_playbackVideoSource = nullptr;
     QVideoProbe *m_playbackProbe = nullptr;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
