@@ -691,13 +691,6 @@ MainView {
                     importMessage: root.importMessage
                     onDeleteRequested: root.requestFileDeletion(fileId, fileName)
                 }
-                Label {
-                    Layout.fillWidth: true
-                    visible: VaultManager.lastError.length > 0
-                    wrapMode: Text.WordWrap
-                    text: VaultManager.lastError
-                    color: theme.palette.normal.negative
-                }
             }
         }
 
