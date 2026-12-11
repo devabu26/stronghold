@@ -18,6 +18,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <QTextDocument>
 #include <memory>
 
 namespace Stronghold {
@@ -122,6 +123,13 @@ public:
     /** Close the active PDF and release its renderer resources. */
     Q_INVOKABLE void closePdf();
 
+    /** Open a supported text or HTML file and return its rendered page count. */
+    Q_INVOKABLE int openTextDocument(const QString &fileId);
+    /** Render one page of the active text or HTML document. */
+    Q_INVOKABLE QString renderTextPage(int pageNumber);
+    /** Close the active text document and release its contents. */
+    Q_INVOKABLE void closeTextDocument();
+
     /** Queue an authenticated, in-memory video poster-frame extraction. */
     Q_INVOKABLE void requestVideoPreview(const QString &fileId);
 
@@ -194,6 +202,7 @@ private:
     void cancelVideoPreviews();
     void clearVideoPlayback();
     void closePdfDocument();
+    void closeTextDocumentInternal();
     void beginImportProgress(const QString &status, qint64 totalBytes);
     void updateImportProgress(qint64 completedBytes, const QString &status = QString());
     void endImportProgress();
@@ -241,6 +250,8 @@ private:
     QString m_activePlaybackFileId;
     Poppler::Document *m_pdfDocument = nullptr;
     QString m_activePdfFileId;
+    QTextDocument *m_textDocument = nullptr;
+    QString m_activeTextFileId;
 };
 
 } // namespace Stronghold
