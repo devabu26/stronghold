@@ -255,13 +255,20 @@ protected:
         const qint64 remaining = m_expectedSize - m_bytesConsumed;
         const size_t requestSize = static_cast<size_t>(
             qMin(maximumSize, remaining));
-        const la_ssize_t count = archive_read_data(m_reader, data, requestSize);
-        if (count < 0) {
-            m_failed = true;
-            return -1;
+        size_t totalRead = 0;
+        while (totalRead < requestSize) {
+            const la_ssize_t count = archive_read_data(
+                m_reader, data + totalRead, requestSize - totalRead);
+            if (count < 0) {
+                m_failed = true;
+                return -1;
+            }
+            if (count == 0)
+                break;
+            totalRead += static_cast<size_t>(count);
         }
-        m_bytesConsumed += count;
-        return static_cast<qint64>(count);
+        m_bytesConsumed += static_cast<qint64>(totalRead);
+        return static_cast<qint64>(totalRead);
     }
 
     qint64 writeData(const char *, qint64) override { return -1; }
@@ -279,7 +286,7 @@ bool safeArchivePath(const char *rawPath, QString *normalisedPath)
     if (!rawPath || !normalisedPath)
         return false;
     const QString path = QString::fromUtf8(rawPath);
-    if (path.isEmpty() || path.size() > 4096 ||
+    if (path.isEmpty() || path.size() > 1024 ||
         path.startsWith(QLatin1Char('/')) ||
         path.contains(QLatin1Char('\\')) ||
         path.contains(QLatin1Char(':')) ||
