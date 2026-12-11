@@ -159,7 +159,7 @@ QString removableMountRoot(const QString &path)
         QString mountPoint = QString::fromUtf8(fields.at(4));
         mountPoint.replace(QStringLiteral("\\040"), QStringLiteral(" "));
         mountPoint.replace(QStringLiteral("\\011"), QStringLiteral("\\t"));
-        mountPoint.replace(QStringLiteral("\\012"), QStringLiteral("\\n"));
+        mountPoint.replace(QStringLiteral("\\012"), QStringLiteral("\n"));
         mountPoint.replace(QStringLiteral("\\134"), QStringLiteral("\\\\"));
         mountPoint = QDir::cleanPath(mountPoint);
 
@@ -1918,20 +1918,20 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
     it->request.append(socket->readAll());
     if (it->request.size() > 16384) {
-        socket->write("HTTP/1.1 400 Bad Request\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
+        socket->write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         socket->disconnectFromHost();
         return;
     }
 
-    const int headerEnd = it->request.indexOf("\\r\\n\\r\\n");
+    const int headerEnd = it->request.indexOf("\r\n\r\n");
     if (headerEnd < 0)
         return;
 
-    const QByteArray requestLine = it->request.left(it->request.indexOf("\\r\\n"));
+    const QByteArray requestLine = it->request.left(it->request.indexOf("\r\n"));
     const QList<QByteArray> requestParts = requestLine.split(' ');
     if (requestParts.size() != 3 ||
         (requestParts.at(0) != "GET" && requestParts.at(0) != "HEAD")) {
-        socket->write("HTTP/1.1 405 Method Not Allowed\\r\\nAllow: GET, HEAD\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
+        socket->write("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         socket->disconnectFromHost();
         return;
     }
@@ -1940,7 +1940,7 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
         + m_playbackExtension.toLatin1();
     if (requestParts.at(1) != expectedPath || m_playbackToken.isEmpty() ||
         m_playbackPlaintext.isEmpty()) {
-        socket->write("HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
+        socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         socket->disconnectFromHost();
         return;
     }
@@ -1951,7 +1951,7 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
     bool partial = false;
     bool invalidRange = false;
     const QList<QByteArray> headerLines =
-        it->request.left(headerEnd).split('\\n');
+        it->request.left(headerEnd).split('\n');
     for (const QByteArray &rawLine : headerLines) {
         const QByteArray line = rawLine.trimmed();
         if (!line.toLower().startsWith("range:"))
@@ -1998,9 +1998,9 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
     if (invalidRange) {
         const QByteArray response =
-            "HTTP/1.1 416 Range Not Satisfiable\\r\\nContent-Range: bytes */"
+            "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */"
             + QByteArray::number(totalSize)
-            + "\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n";
+            + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         socket->write(response);
         socket->disconnectFromHost();
         return;
@@ -2008,17 +2008,17 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
     const qint64 contentLength = lastByte - firstByte + 1;
     QByteArray response = partial
-        ? QByteArray("HTTP/1.1 206 Partial Content\\r\\n")
-        : QByteArray("HTTP/1.1 200 OK\\r\\n");
-    response += "Content-Type: " + m_playbackMimeType.toLatin1() + "\\r\\n";
-    response += "Content-Length: " + QByteArray::number(contentLength) + "\\r\\n";
-    response += "Accept-Ranges: bytes\\r\\n";
+        ? QByteArray("HTTP/1.1 206 Partial Content\r\n")
+        : QByteArray("HTTP/1.1 200 OK\r\n");
+    response += "Content-Type: " + m_playbackMimeType.toLatin1() + "\r\n";
+    response += "Content-Length: " + QByteArray::number(contentLength) + "\r\n";
+    response += "Accept-Ranges: bytes\r\n";
     if (partial) {
         response += "Content-Range: bytes " + QByteArray::number(firstByte)
             + "-" + QByteArray::number(lastByte) + "/"
-            + QByteArray::number(totalSize) + "\\r\\n";
+            + QByteArray::number(totalSize) + "\r\n";
     }
-    response += "Cache-Control: no-store\\r\\nConnection: close\\r\\n\\r\\n";
+    response += "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
     socket->write(response);
 
     it->headersSent = true;
