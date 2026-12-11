@@ -15,6 +15,9 @@
 #include <QTemporaryDir>
 #include <QVariantMap>
 
+#include <archive.h>
+#include <archive_entry.h>
+
 using namespace Stronghold;
 
 class VaultManagerTests final : public QObject
@@ -35,7 +38,84 @@ private slots:
     void allFoldersCanContainMixedCategories();
     void opensPhotoAsTransientDataUrl();
     void rejectsPlaybackForPhoto();
+    void importsZipFolderTreeDirectlyIntoVault();
 };
+
+void VaultManagerTests::importsZipFolderTreeDirectlyIntoVault()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    const QString zipPath = temporary.filePath(QStringLiteral("Imported.zip"));
+    const QByteArray encodedZipPath = QFile::encodeName(zipPath);
+    struct archive *writer = archive_write_new();
+    QVERIFY(writer != nullptr);
+    QVERIFY(archive_write_set_format_zip(writer) == ARCHIVE_OK);
+    QVERIFY(archive_write_open_filename(writer, encodedZipPath.constData()) == ARCHIVE_OK);
+
+    auto addDirectory = [writer](const char *path) {
+        struct archive_entry *entry = archive_entry_new();
+        archive_entry_set_pathname(entry, path);
+        archive_entry_set_filetype(entry, AE_IFDIR);
+        archive_entry_set_perm(entry, 0700);
+        archive_entry_set_size(entry, 0);
+        const int status = archive_write_header(writer, entry);
+        archive_entry_free(entry);
+        return status == ARCHIVE_OK;
+    };
+    QVERIFY(addDirectory("Imported/"));
+    QVERIFY(addDirectory("Imported/Nested/"));
+
+    const QByteArray contents("folder import test");
+    struct archive_entry *fileEntry = archive_entry_new();
+    archive_entry_set_pathname(fileEntry, "Imported/Nested/hello.txt");
+    archive_entry_set_filetype(fileEntry, AE_IFREG);
+    archive_entry_set_perm(fileEntry, 0600);
+    archive_entry_set_size(fileEntry, contents.size());
+    QVERIFY(archive_write_header(writer, fileEntry) == ARCHIVE_OK);
+    QCOMPARE(archive_write_data(writer, contents.constData(),
+                                static_cast<size_t>(contents.size())),
+             static_cast<la_ssize_t>(contents.size()));
+    archive_entry_free(fileEntry);
+    QVERIFY(archive_write_close(writer) == ARCHIVE_OK);
+    QVERIFY(archive_write_free(writer) == ARCHIVE_OK);
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("ZIP test vault"),
+                                 QStringLiteral("zip-test-password"),
+                                 QStringLiteral("zip-test-password")),
+             qPrintable(manager.lastError()));
+    QVERIFY2(manager.importZipArchive(zipPath, QStringLiteral("Documents")),
+             qPrintable(manager.lastError()));
+
+    const QVariantList folders = manager.folders();
+    QCOMPARE(folders.size(), 2);
+    bool foundRoot = false;
+    bool foundNested = false;
+    QString rootId;
+    for (const QVariant &folderValue : folders) {
+        const QVariantMap folder = folderValue.toMap();
+        if (folder.value(QStringLiteral("name")).toString() == QStringLiteral("Imported")) {
+            foundRoot = true;
+            rootId = folder.value(QStringLiteral("id")).toString();
+        }
+        if (folder.value(QStringLiteral("name")).toString() == QStringLiteral("Nested") &&
+            !folder.value(QStringLiteral("parentId")).toString().isEmpty())
+            foundNested = true;
+    }
+    QVERIFY(foundRoot);
+    QVERIFY(foundNested);
+    QVERIFY(!rootId.isEmpty());
+
+    const QVariantList files = manager.files();
+    QCOMPARE(files.size(), 1);
+    const QVariantMap importedFile = files.first().toMap();
+    QCOMPARE(importedFile.value(QStringLiteral("name")).toString(),
+             QStringLiteral("hello.txt"));
+    QCOMPARE(importedFile.value(QStringLiteral("category")).toString(),
+             QStringLiteral("Documents"));
+    QVERIFY(QFileInfo::exists(zipPath));
+}
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
 {
