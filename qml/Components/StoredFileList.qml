@@ -48,6 +48,16 @@ ColumnLayout {
                (file.name && file.name.toLowerCase().slice(-4) === ".pdf")
     }
 
+    function isTextFile(file) {
+        var suffix = file.name ? file.name.toLowerCase().split(".").pop() : ""
+        var supported = ["txt", "text", "log", "md", "markdown", "csv", "tsv",
+                         "json", "xml", "yaml", "yml", "ini", "conf", "cfg",
+                         "html", "htm", "css", "js", "qml", "sh", "py", "c",
+                         "h", "cpp", "hpp", "rs", "sql", "toml"]
+        return (file.mimeType && file.mimeType.toLowerCase().indexOf("text/") === 0) ||
+               supported.indexOf(suffix) >= 0
+    }
+
     function isSelected(objectType, objectId) {
         for (var i = 0; i < root.selectedObjects.length; ++i) {
             if (root.selectedObjects[i].type === objectType &&
@@ -284,6 +294,7 @@ ColumnLayout {
                             text: root.isVideoFile(modelData)
                                   ? i18n.tr("Video preview")
                                   : root.isPdfFile(modelData) ? i18n.tr("PDF document")
+                                  : root.isTextFile(modelData) ? i18n.tr("Text document")
                                   : i18n.tr("Preview unavailable")
                             opacity: 0.7
                             fontSize: "small"
