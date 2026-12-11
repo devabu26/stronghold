@@ -75,16 +75,16 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             contentWidth: width
-            contentHeight: Math.max(height, pageImage.implicitHeight)
+            contentHeight: Math.max(height, pageImage.height)
             clip: true
             flickableDirection: Flickable.VerticalFlick
 
             Image {
                 id: pageImage
                 width: pageArea.width
-                height: Math.min(pageArea.height * 2.5,
-                                 pageArea.width * (sourceSize.height > 0
-                                     ? sourceSize.height / sourceSize.width : 1.414))
+                height: sourceSize.width > 0
+                        ? width * sourceSize.height / sourceSize.width
+                        : pageArea.height
                 anchors.horizontalCenter: parent.horizontalCenter
                 source: root.opened ? root.pageImageUrl : ""
                 fillMode: Image.PreserveAspectFit
