@@ -1838,14 +1838,6 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
         mimeType = QStringLiteral("application/octet-stream");
 
     QString extension = QFileInfo(displayName).suffix().toLower();
-        mimeType = QStringLiteral("application/octet-stream");
-
-    QString extension = QFileInfo(displayName).suffix().toLower();^_.+-]+$"));
-    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive) ||
-        !mimePattern.match(mimeType).hasMatch())
-        mimeType = QStringLiteral("application/octet-stream");
-
-    QString extension = QFileInfo(displayName).suffix().toLower();
     if (!QRegularExpression(QStringLiteral("^[a-z0-9]{1,8}$")).match(extension).hasMatch())
         extension = QStringLiteral("bin");
 
