@@ -399,6 +399,7 @@ void VaultManagerTests::createsNestedFoldersAndOrganisesImportedFiles()
 
     QVERIFY2(manager.removeFolder(childId), qPrintable(manager.lastError()));
     QVERIFY2(manager.removeFolder(parentId), qPrintable(manager.lastError()));
+    QVERIFY2(manager.removeFolder(archiveId), qPrintable(manager.lastError()));
     QVERIFY(manager.folders().isEmpty());
     QVERIFY(QFileInfo::exists(sourcePath));
 }
