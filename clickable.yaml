@@ -5,7 +5,9 @@ kill: stronghold
 dependencies_target:
   - libsodium-dev
   - qtmultimedia5-dev
+  - libarchive-dev
 
 install_lib:
   - libsodium.so.*
   - libQt5Multimedia.so.*
+  - libarchive.so.*
