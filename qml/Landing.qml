@@ -26,6 +26,7 @@ MainView {
     property string pendingDeleteVaultId: ""
     property var deletionDialogObject: null
     property var activeTransfer: null
+    property bool activeTransferHandled: false
     property bool contentPickerVisible: false
     property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
@@ -385,7 +386,13 @@ MainView {
         openContentPicker(ContentType.Documents)
     }
 
-    /** Start the selected provider's transfer and restore state on failure. */
+    /**
+     * Start the selected provider's transfer.
+     *
+     * Some Content Hub providers can finish the hand-off before QML has
+     * installed the Connections target. Inspect the returned transfer
+     * immediately as well as listening for later state changes.
+     */
     function startContentTransfer(peer) {
         contentPickerVisible = false
         activeTransfer = peer.request()
@@ -394,6 +401,74 @@ MainView {
             importFolderId = ""
             VaultManager.setExternalTransferActive(false)
             showImportMessage(i18n.tr("Could not start the Content Hub transfer."))
+            return
+        }
+        activeTransferHandled = false
+        handleContentTransferState(activeTransfer)
+    }
+
+    /**
+     * Process a Content Hub state transition exactly once where appropriate.
+     * This also handles a transfer that is already Charged when request()
+     * returns, avoiding a lost onStateChanged notification.
+     */
+    function handleContentTransferState(transfer) {
+        if (!transfer || transfer !== activeTransfer)
+            return
+
+        if (transfer.state === ContentTransfer.Collected) {
+            transfer.finalize()
+            // Keep the foreground exception until Content Hub closes.
+            return
+        }
+
+        if (transfer.state === ContentTransfer.Charged) {
+            if (activeTransferHandled)
+                return
+            activeTransferHandled = true
+
+            var imported = 0
+            var items = transfer.items
+            if (root.folderArchiveImport) {
+                if (items.length === 1 &&
+                        VaultManager.importZipArchive(items[0].url.toString(),
+                                                      root.importCategory,
+                                                      root.importFolderId)) {
+                    imported = 1
+                }
+                root.folderArchiveImport = false
+                root.showImportMessage(imported > 0
+                    ? i18n.tr("Folder imported successfully. The original ZIP was left unchanged.")
+                    : (items.length === 1 ? VaultManager.lastError
+                                           : i18n.tr("Choose one ZIP archive.")))
+            } else {
+                for (var i = 0; i < items.length; ++i) {
+                    var item = items[i]
+                    var itemName = item.name ? item.name : "Imported file"
+                    var itemMime = item.mimeType ? item.mimeType : "application/octet-stream"
+                    if (VaultManager.importFile(item.url.toString(),
+                                                itemName, itemMime,
+                                                root.importCategory,
+                                                root.importFolderId)) {
+                        imported++
+                    }
+                }
+                root.showImportMessage(imported > 0
+                    ? i18n.tr("Successfully imported") + " " + imported
+                      + " " + i18n.tr("file(s). Originals were left unchanged.")
+                    : (items.length > 0 ? VaultManager.lastError
+                                        : i18n.tr("The provider returned no files.")))
+            }
+            root.importFolderId = ""
+            root.activeTransfer = null
+        } else if (transfer.state === ContentTransfer.Aborted) {
+            if (activeTransferHandled)
+                return
+            activeTransferHandled = true
+            root.importFolderId = ""
+            root.folderArchiveImport = false
+            root.showImportMessage(i18n.tr("Import cancelled."))
+            root.activeTransfer = null
         }
     }
 
@@ -1419,58 +1494,9 @@ MainView {
     // Content Hub is the supported way to receive files from other
     // confined Ubuntu Touch applications. Each peer requests one item;
     // Stronghold copies it into encrypted storage and never deletes the source.
-     Connections {
+    Connections {
         target: root.activeTransfer
-        onStateChanged: {
-            if (!root.activeTransfer)
-                return
-            if (root.activeTransfer.state === ContentTransfer.Collected) {
-                root.activeTransfer.finalize()
-                // Keep the foreground exception until main.cpp observes
-                // Stronghold returning to Active after Content Hub closes.
-            } else if (root.activeTransfer.state === ContentTransfer.Charged) {
-                var imported = 0
-                var items = root.activeTransfer.items
-                if (root.folderArchiveImport) {
-                    if (items.length === 1 &&
-                            VaultManager.importZipArchive(items[0].url.toString(),
-                                                          root.importCategory,
-                                                          root.importFolderId)) {
-                        imported = 1
-                    }
-                    root.folderArchiveImport = false
-                    root.showImportMessage(imported > 0
-                        ? i18n.tr("Folder imported successfully. The original ZIP was left unchanged.")
-                        : (items.length === 1 ? VaultManager.lastError
-                                               : i18n.tr("Choose one ZIP archive.")))
-                } else {
-                    for (var i = 0; i < items.length; ++i) {
-                        var item = items[i]
-                        var itemName = item.name ? item.name : "Imported file"
-                        var itemMime = item.mimeType ? item.mimeType : "application/octet-stream"
-                        if (VaultManager.importFile(item.url.toString(),
-                                                    itemName, itemMime,
-                                                    root.importCategory,
-                                                    root.importFolderId)) {
-                            imported++
-                        }
-                    }
-                    root.showImportMessage(imported > 0
-                        ? i18n.tr("Successfully imported") + " " + imported
-                          + " " + i18n.tr("file(s). Originals were left unchanged.")
-                        : VaultManager.lastError)
-                }
-                root.importFolderId = ""
-                root.activeTransfer = null
-            } else if (root.activeTransfer.state === ContentTransfer.Aborted) {
-                // The lifecycle controller clears the exception on return
-                // to the foreground (or after its bounded timeout).
-                root.importFolderId = ""
-                root.folderArchiveImport = false
-                root.showImportMessage(i18n.tr("Import cancelled."))
-                root.activeTransfer = null
-            }
-        }
+        onStateChanged: root.handleContentTransferState(root.activeTransfer)
     }
 
     // Folder creation is launched from the header folder-plus action.
