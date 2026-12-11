@@ -128,8 +128,8 @@ ColumnLayout {
 
         Behavior on opacity {
             NumberAnimation {
-                duration: 450
-                easing.type: Easing.OutQuad
+                duration: 1200
+                easing.type: Easing.OutCubic
             }
         }
     }
