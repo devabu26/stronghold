@@ -23,6 +23,7 @@
 namespace Stronghold {
 
 class VaultStorage;
+namespace Poppler { class Document; }
 
 /**
  * Manages discovery, creation, unlocking, and locking of independent vaults.
@@ -114,6 +115,13 @@ public:
     /** Return a bounded, transient data URL for opening a stored photo in the viewer. */
     Q_INVOKABLE QString viewImage(const QString &fileId);
 
+    /** Open an encrypted PDF in memory and return its page count. */
+    Q_INVOKABLE int openPdf(const QString &fileId);
+    /** Render one PDF page as a transient PNG data URL. */
+    Q_INVOKABLE QString renderPdfPage(int pageNumber);
+    /** Close the active PDF and release its renderer resources. */
+    Q_INVOKABLE void closePdf();
+
     /** Queue an authenticated, in-memory video poster-frame extraction. */
     Q_INVOKABLE void requestVideoPreview(const QString &fileId);
 
@@ -185,6 +193,7 @@ private:
     void finishVideoPreview(const QString &dataUrl = QString());
     void cancelVideoPreviews();
     void clearVideoPlayback();
+    void closePdfDocument();
     void beginImportProgress(const QString &status, qint64 totalBytes);
     void updateImportProgress(qint64 completedBytes, const QString &status = QString());
     void endImportProgress();
@@ -230,6 +239,8 @@ private:
     QBuffer *m_playbackBuffer = nullptr;
     QByteArray m_playbackPlaintext;
     QString m_activePlaybackFileId;
+    Poppler::Document *m_pdfDocument = nullptr;
+    QString m_activePdfFileId;
 };
 
 } // namespace Stronghold
