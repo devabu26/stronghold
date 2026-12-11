@@ -591,6 +591,30 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         }
         m_playbackLastFrameMs = now;
         ++m_playbackFrameCount;
+
+        // Probe arrival time and presentation time measure different stages:
+        // arrival gaps describe when MediaHub emits frames, while startTime()
+        // describes when each frame is intended to be displayed. Comparing
+        // them helps distinguish irregular decode delivery from irregular PTS.
+        const qint64 ptsUs = frame.startTime();
+        if (ptsUs < 0) {
+            ++m_playbackInvalidPtsCount;
+        } else {
+            if (m_playbackLastFramePtsUs >= 0) {
+                const qint64 ptsGapUs = ptsUs - m_playbackLastFramePtsUs;
+                if (ptsGapUs > 0) {
+                    m_playbackPtsGapTotalUs += ptsGapUs;
+                    m_playbackPtsGapMaxUs = qMax(m_playbackPtsGapMaxUs, ptsGapUs);
+                    ++m_playbackPtsFrameCount;
+                } else {
+                    // Repeated or backwards timestamps can reveal timestamp
+                    // resets, duplicate frames, or an unusual backend clock.
+                    ++m_playbackPtsDiscontinuities;
+                }
+            }
+            m_playbackLastFramePtsUs = ptsUs;
+        }
+
         m_playbackFrameWidth = frame.width();
         m_playbackFrameHeight = frame.height();
         m_playbackPixelFormat = int(frame.pixelFormat());
@@ -607,10 +631,17 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         const qint64 elapsed = qMax<qint64>(1, m_playbackFrameReportClock.elapsed());
         const qint64 averageGap = m_playbackFrameCount > 1
             ? m_playbackFrameGapTotalMs / (m_playbackFrameCount - 1) : 0;
+        const qint64 averagePtsGapMs = m_playbackPtsFrameCount > 0
+            ? m_playbackPtsGapTotalUs / m_playbackPtsFrameCount / 1000 : 0;
+        const qint64 maximumPtsGapMs = m_playbackPtsGapMaxUs / 1000;
         qInfo() << "Stronghold video: decoded frames"
                 << m_playbackFrameCount
                 << "fps" << (m_playbackFrameCount * 1000 / elapsed)
-                << "gap avg/max ms" << averageGap << m_playbackFrameGapMaxMs
+                << "arrival gap avg/max ms" << averageGap << m_playbackFrameGapMaxMs
+                << "PTS gap avg/max ms" << averagePtsGapMs << maximumPtsGapMs
+                << "PTS valid/invalid" << (m_playbackPtsFrameCount + 1)
+                << m_playbackInvalidPtsCount
+                << "PTS discontinuities" << m_playbackPtsDiscontinuities
                 << "size" << m_playbackFrameWidth << "x" << m_playbackFrameHeight
                 << "format" << m_playbackPixelFormat
                 << "position" << m_playbackPlayer->position()
@@ -622,6 +653,12 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         m_playbackFrameGapTotalMs = 0;
         m_playbackFrameGapMaxMs = 0;
         m_playbackFrameCount = 0;
+        m_playbackLastFramePtsUs = -1;
+        m_playbackPtsGapTotalUs = 0;
+        m_playbackPtsGapMaxUs = 0;
+        m_playbackPtsFrameCount = 0;
+        m_playbackInvalidPtsCount = 0;
+        m_playbackPtsDiscontinuities = 0;
     });
 
     // Inspect the renderer that QML VideoOutput has attached to MediaHub.
@@ -2336,6 +2373,12 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     m_playbackFrameGapTotalMs = 0;
     m_playbackFrameGapMaxMs = 0;
     m_playbackFrameCount = 0;
+    m_playbackLastFramePtsUs = -1;
+    m_playbackPtsGapTotalUs = 0;
+    m_playbackPtsGapMaxUs = 0;
+    m_playbackPtsFrameCount = 0;
+    m_playbackInvalidPtsCount = 0;
+    m_playbackPtsDiscontinuities = 0;
     m_playbackFrameWidth = 0;
     m_playbackFrameHeight = 0;
     m_playbackPixelFormat = -1;
@@ -2394,6 +2437,12 @@ void VaultManager::clearVideoPlayback()
     m_playbackFrameGapTotalMs = 0;
     m_playbackFrameGapMaxMs = 0;
     m_playbackFrameCount = 0;
+    m_playbackLastFramePtsUs = -1;
+    m_playbackPtsGapTotalUs = 0;
+    m_playbackPtsGapMaxUs = 0;
+    m_playbackPtsFrameCount = 0;
+    m_playbackInvalidPtsCount = 0;
+    m_playbackPtsDiscontinuities = 0;
 
     // Detach the player before closing the private HTTP endpoint.
     m_activePlaybackFileId.clear();
