@@ -10,6 +10,7 @@ find_package(Qt5Qml REQUIRED)
 find_package(Qt5Quick REQUIRED)
 find_package(Qt5QuickControls2 REQUIRED)
 find_package(Qt5Multimedia REQUIRED)
+find_package(Qt5Network REQUIRED)
 
 find_path(POPPLER_QT5_INCLUDE_DIR poppler-qt5.h PATH_SUFFIXES poppler/qt5)
 find_library(POPPLER_QT5_LIBRARY NAMES poppler-qt5)
@@ -59,7 +60,7 @@ add_executable(${PROJECT_NAME}
 )
 target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR} ${ARCHIVE_INCLUDE_DIR} ${POPPLER_QT5_INCLUDE_DIR})
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
-target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 Qt5::Multimedia ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY} ${POPPLER_QT5_LIBRARY} ${POPPLER_LIBRARY})
+target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 Qt5::Multimedia Qt5::Network ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY} ${POPPLER_QT5_LIBRARY} ${POPPLER_LIBRARY})
 
 # Keep the About dialog version synchronised with manifest.json.in.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json.in" MANIFEST_VERSION_LINE
@@ -112,7 +113,7 @@ if(STRONGHOLD_BUILD_TESTS)
         ${POPPLER_QT5_INCLUDE_DIR}
     )
     target_link_libraries(tst_VaultManager
-        Qt5::Core Qt5::Gui Qt5::Multimedia Qt5::Test
+        Qt5::Core Qt5::Gui Qt5::Multimedia Qt5::Network Qt5::Test
         ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY}
         ${POPPLER_QT5_LIBRARY} ${POPPLER_LIBRARY}
     )
