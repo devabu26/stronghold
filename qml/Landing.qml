@@ -843,6 +843,18 @@ MainView {
                         placeholderText: i18n.tr("Confirm password")
                         echoMode: TextInput.Password
                     }
+
+                    // Vault creation can fail validation or storage checks.
+                    // Keep the backend error directly beside the form so a
+                    // rejected creation never appears to do nothing.
+                    Label {
+                        Layout.fillWidth: true
+                        visible: VaultManager.lastError.length > 0
+                        text: VaultManager.lastError
+                        wrapMode: Text.WordWrap
+                        color: theme.palette.normal.negative
+                    }
+
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Create vault")
