@@ -52,6 +52,15 @@ MainView {
     property var pendingMoveObjects: []
     property var pendingDeleteObjects: []
 
+    // Content Hub must be launched after Lomiri has finished dismissing the
+    // folder-creation popup; Qt.callLater alone can run during its exit animation.
+    Timer {
+        id: folderImportLaunchTimer
+        interval: 700
+        repeat: false
+        onTriggered: root.requestFolderImport()
+    }
+
     // Force a fresh property-change notification even when the same text is
     // reported twice in a row. This restarts the status banner's fade timer.
     function showImportMessage(message) {
@@ -1321,12 +1330,10 @@ MainView {
                     root.folderCreationDialogObject = null
                     PopupUtils.close(folderCreationDialog)
 
-                    // Let the folder dialog finish closing before launching
-                    // Content Hub. Opening a second system surface directly
-                    // from a popup click can be ignored by Lomiri.
-                    Qt.callLater(function() {
-                        root.requestFolderImport()
-                    })
+                    // Wait until the Lomiri popup exit animation has completed.
+                    // A next-event-loop callback can still run while the popup
+                    // is visible, causing Content Hub to ignore the request.
+                    folderImportLaunchTimer.start()
                 }
             }
             Button {
