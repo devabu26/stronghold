@@ -90,8 +90,6 @@ const qint64 MaximumEnvelopeBytes = 64 * 1024;
 const qint64 MaximumVaultInfoBytes = 4096;
 // Avoid loading arbitrarily large media files into RAM just to make a poster.
 const qint64 MaximumVideoPreviewBytes = 64 * 1024 * 1024;
-// Video playback is fully buffered in RAM; enforce a conservative mobile limit.
-const qint64 MaximumVideoPlaybackBytes = 256 * 1024 * 1024;
 // Full-resolution image viewing is bounded to avoid excessive mobile memory use.
 const qint64 MaximumImageViewBytes = 32 * 1024 * 1024;
 // PDFs are rendered from memory; keep document size and page rasterisation bounded.
@@ -2130,8 +2128,8 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
         setError(QStringLiteral("The selected video is not in this vault."));
         return false;
     }
-    if (sourceSize <= 0 || sourceSize > MaximumVideoPlaybackBytes) {
-        setError(QStringLiteral("This video is empty or exceeds the 256 MiB in-memory playback limit."));
+    if (sourceSize <= 0) {
+        setError(QStringLiteral("This video is empty."));
         return false;
     }
 
@@ -2139,17 +2137,18 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     cancelVideoPreviews();
     clearVideoPlayback();
 
+    // Validate the SHS2 header, footer and first authenticated chunk without
+    // decrypting the complete video into memory.
     QString error;
-    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId,
-                                           &m_playbackPlaintext, &error)) {
+    QByteArray playbackProbe;
+    if (!m_activeStorage->readFileRange(m_masterKey, fileId, 0, 1,
+                                        &playbackProbe, &error)) {
         setError(error);
         return false;
     }
-    if (m_playbackPlaintext.isEmpty()) {
-        setError(QStringLiteral("The decrypted video is empty."));
-        clearVideoPlayback();
-        return false;
-    }
+    if (!playbackProbe.isEmpty())
+        sodium_memzero(playbackProbe.data(), static_cast<size_t>(playbackProbe.size()));
+    playbackProbe.clear();
 
     // Prefer the authenticated file metadata, but infer a video MIME type
     // from the original display name when older imports stored a generic type.
@@ -2189,7 +2188,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
         return false;
     }
     qInfo() << "Stronghold video: endpoint ready"
-            << "bytes" << m_playbackPlaintext.size()
+            << "bytes" << sourceSize
             << "mime" << m_playbackMimeType
             << "extension" << m_playbackExtension
             << "port" << m_playbackServer->serverPort();
@@ -2264,10 +2263,6 @@ void VaultManager::clearVideoPlayback()
     m_playbackMimeType.clear();
     m_playbackExtension.clear();
 
-    if (!m_playbackPlaintext.isEmpty())
-        sodium_memzero(m_playbackPlaintext.data(),
-                       static_cast<size_t>(m_playbackPlaintext.size()));
-    m_playbackPlaintext.clear();
 }
 
 void VaultManager::handlePlaybackClient(QTcpSocket *socket)
@@ -2299,16 +2294,25 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
     const QByteArray expectedPath = "/" + m_playbackToken + "/media."
         + m_playbackExtension.toLatin1();
-    const QByteArray &activeVideoData = !m_activeVideoPreviewId.isEmpty()
-        ? m_videoPlaintext : m_playbackPlaintext;
+    const bool previewActive = !m_activeVideoPreviewId.isEmpty();
+    qint64 playbackSize = -1;
+    if (!previewActive) {
+        for (const QVariant &value : m_files) {
+            const QVariantMap item = value.toMap();
+            if (item.value(QStringLiteral("id")).toString() == m_activePlaybackFileId) {
+                playbackSize = item.value(QStringLiteral("size")).toLongLong();
+                break;
+            }
+        }
+    }
     if (requestParts.at(1) != expectedPath || m_playbackToken.isEmpty() ||
-        activeVideoData.isEmpty()) {
+        (previewActive ? m_videoPlaintext.isEmpty() : playbackSize <= 0)) {
         socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         socket->disconnectFromHost();
         return;
     }
 
-    const qint64 totalSize = activeVideoData.size();
+    const qint64 totalSize = previewActive ? m_videoPlaintext.size() : playbackSize;
     qint64 firstByte = 0;
     qint64 lastByte = totalSize - 1;
     bool partial = false;
@@ -2413,14 +2417,31 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // scheduling hiccups, while retaining a strict memory ceiling.
     while (it->remaining > 0 && socket->bytesToWrite() < 8 * 1024 * 1024) {
         const qint64 chunkSize = qMin<qint64>(512 * 1024, it->remaining);
-        const QByteArray &activeVideoData = !m_activeVideoPreviewId.isEmpty()
-            ? m_videoPlaintext : m_playbackPlaintext;
-        if (activeVideoData.isEmpty() || it->offset >= activeVideoData.size()) {
-            socket->abort();
-            return;
+        QByteArray decrypted;
+        const bool previewActive = !m_activeVideoPreviewId.isEmpty();
+        if (previewActive) {
+            if (it->offset + chunkSize > m_videoPlaintext.size()) {
+                socket->abort();
+                return;
+            }
+            decrypted = m_videoPlaintext.mid(static_cast<int>(it->offset), static_cast<int>(chunkSize));
+        } else {
+            QString rangeError;
+            if (!m_activeStorage || !isUnlocked() ||
+                !m_activeStorage->readFileRange(m_masterKey, m_activePlaybackFileId,
+                    it->offset, chunkSize, &decrypted, &rangeError) ||
+                decrypted.size() != chunkSize) {
+                qWarning() << "Stronghold video: authenticated range read failed" << rangeError;
+                if (!decrypted.isEmpty())
+                    sodium_memzero(decrypted.data(), static_cast<size_t>(decrypted.size()));
+                socket->abort();
+                return;
+            }
         }
-        const qint64 written = socket->write(
-            activeVideoData.constData() + it->offset, chunkSize);
+        const qint64 written = socket->write(decrypted.constData(), decrypted.size());
+        if (!decrypted.isEmpty())
+            sodium_memzero(decrypted.data(), static_cast<size_t>(decrypted.size()));
+        decrypted.clear();
         if (written <= 0) {
             if (written < 0)
                 socket->abort();
