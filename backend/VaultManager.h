@@ -111,6 +111,11 @@ public:
                                 const QString &category,
                                 const QString &folderId = QString());
 
+    /** Import a ZIP folder tree directly into encrypted storage without extracting plaintext files. */
+    Q_INVOKABLE bool importZipArchive(const QString &sourcePath,
+                                      const QString &category,
+                                      const QString &parentFolderId = QString());
+
     /** Remove one encrypted file from the currently unlocked vault. */
     Q_INVOKABLE bool removeImportedFile(const QString &fileId);
 
