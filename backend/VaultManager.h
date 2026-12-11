@@ -276,10 +276,9 @@ private:
     QMediaPlayer *m_videoPlayer = nullptr;
     VideoOutputSource *m_previewVideoSource = nullptr;
     QVideoProbe *m_videoProbe = nullptr;
-    QBuffer *m_videoBuffer = nullptr;
     QTimer *m_videoPreviewTimeout = nullptr;
-    QByteArray m_videoPlaintext;
     QString m_activeVideoPreviewId;
+    qint64 m_activeVideoPreviewSize = 0;
     QQueue<QString> m_pendingVideoPreviewIds;
     QSet<QString> m_videoPreviewQueued;
     struct PlaybackClientState {
