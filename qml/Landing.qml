@@ -1602,6 +1602,32 @@ MainView {
             title: i18n.tr("About Stronghold")
             text: i18n.tr("Version %1").arg(Qt.application.version)
 
+            property string externalTestResult: ""
+
+            Label {
+                width: parent.width
+                visible: aboutDialog.externalTestResult.length > 0
+                wrapMode: Text.WordWrap
+                text: aboutDialog.externalTestResult
+                color: aboutDialog.externalTestResult.indexOf(i18n.tr("succeeded")) >= 0
+                       ? theme.palette.normal.positive
+                       : theme.palette.normal.negative
+            }
+
+            Button {
+                width: parent.width
+                text: i18n.tr("Test SD card access")
+                onClicked: {
+                    aboutDialog.externalTestResult = ""
+                    if (VaultManager.testExternalStorageAccess()) {
+                        aboutDialog.externalTestResult =
+                                i18n.tr("SD card read/write test succeeded. Temporary test data was removed.")
+                    } else {
+                        aboutDialog.externalTestResult = VaultManager.lastError
+                    }
+                }
+            }
+
             Button {
                 width: parent.width
                 text: i18n.tr("OK")
