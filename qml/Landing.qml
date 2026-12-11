@@ -116,6 +116,54 @@ MainView {
         activeVideoFileId = ""
     }
 
+
+    function openPdf(fileId, fileName) {
+        if (!VaultManager.unlocked || pdfViewer.opened ||
+                imageViewer.opened || videoViewer.opened)
+            return
+        var pages = VaultManager.openPdf(fileId)
+        if (pages <= 0) {
+            showImportMessage(VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not open this PDF."))
+            return
+        }
+        pdfViewer.fileName = fileName
+        pdfViewer.pageCount = pages
+        pdfViewer.currentPage = 0
+        pdfViewer.pageImageUrl = VaultManager.renderPdfPage(0)
+        if (pdfViewer.pageImageUrl.length === 0) {
+            VaultManager.closePdf()
+            showImportMessage(VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not render this PDF page."))
+            return
+        }
+        pdfViewer.opened = true
+    }
+
+    function closePdfViewer() {
+        pdfViewer.opened = false
+        pdfViewer.pageImageUrl = ""
+        pdfViewer.fileName = ""
+        pdfViewer.pageCount = 0
+        pdfViewer.currentPage = 0
+        VaultManager.closePdf()
+    }
+
+    function showPdfPage(pageNumber) {
+        if (!pdfViewer.opened || pageNumber < 0 ||
+                pageNumber >= pdfViewer.pageCount)
+            return
+        var rendered = VaultManager.renderPdfPage(pageNumber)
+        if (rendered.length === 0) {
+            showImportMessage(VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not render this PDF page."))
+            return
+        }
+        pdfViewer.pageImageUrl = ""
+        pdfViewer.currentPage = pageNumber
+        pdfViewer.pageImageUrl = rendered
+    }
+
     function showVaults() {
         root.clearSelection()
         screen = "vaults"
@@ -1036,7 +1084,10 @@ MainView {
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     onFileActivated: {
-                        if (mimeType && mimeType.indexOf("video/") === 0)
+                        if ((mimeType && mimeType.toLowerCase() === "application/pdf") ||
+                                fileName.toLowerCase().slice(-4) === ".pdf")
+                            root.openPdf(fileId, fileName)
+                        else if (mimeType && mimeType.indexOf("video/") === 0)
                             root.openVideo(fileId, fileName)
                         else
                             root.openImage(fileId, fileName, mimeType)
@@ -1061,7 +1112,10 @@ MainView {
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     onFileActivated: {
-                        if (mimeType && mimeType.indexOf("video/") === 0)
+                        if ((mimeType && mimeType.toLowerCase() === "application/pdf") ||
+                                fileName.toLowerCase().slice(-4) === ".pdf")
+                            root.openPdf(fileId, fileName)
+                        else if (mimeType && mimeType.indexOf("video/") === 0)
                             root.openVideo(fileId, fileName)
                         else
                             root.openImage(fileId, fileName, mimeType)
@@ -1086,7 +1140,10 @@ MainView {
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     onFileActivated: {
-                        if (mimeType && mimeType.indexOf("video/") === 0)
+                        if ((mimeType && mimeType.toLowerCase() === "application/pdf") ||
+                                fileName.toLowerCase().slice(-4) === ".pdf")
+                            root.openPdf(fileId, fileName)
+                        else if (mimeType && mimeType.indexOf("video/") === 0)
                             root.openVideo(fileId, fileName)
                         else
                             root.openImage(fileId, fileName, mimeType)
@@ -1111,7 +1168,10 @@ MainView {
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     onFileActivated: {
-                        if (mimeType && mimeType.indexOf("video/") === 0)
+                        if ((mimeType && mimeType.toLowerCase() === "application/pdf") ||
+                                fileName.toLowerCase().slice(-4) === ".pdf")
+                            root.openPdf(fileId, fileName)
+                        else if (mimeType && mimeType.indexOf("video/") === 0)
                             root.openVideo(fileId, fileName)
                         else
                             root.openImage(fileId, fileName, mimeType)
@@ -1239,6 +1299,15 @@ MainView {
         onCloseRequested: root.closeVideoViewer()
     }
 
+    Components.PdfViewer {
+        id: pdfViewer
+        anchors.fill: parent
+        z: 1002
+        onCloseRequested: root.closePdfViewer()
+        onPreviousRequested: root.showPdfPage(currentPage - 1)
+        onNextRequested: root.showPdfPage(currentPage + 1)
+    }
+
     // C++ locks the vault as soon as the application becomes inactive.
     // Reflect that state immediately in the UI and discard transient inputs.
     Connections {
@@ -1247,6 +1316,7 @@ MainView {
             if (!VaultManager.unlocked) {
                 root.closeImageViewer()
                 root.closeVideoViewer()
+                root.closePdfViewer()
                 root.screen = "vaults"
                 root.selectedVaultId = ""
                 root.useRecoveryKey = false
