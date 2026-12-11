@@ -412,6 +412,7 @@ MainView {
      */
     function startContentTransfer(peer) {
         contentPickerVisible = false
+        activeTransferHandled = false
         activeTransfer = peer.request()
         if (!activeTransfer) {
             folderArchiveImport = false
@@ -420,8 +421,9 @@ MainView {
             showImportMessage(i18n.tr("Could not start the Content Hub transfer."))
             return
         }
-        activeTransferHandled = false
-        handleContentTransferState(activeTransfer)
+        // Inspect completed hand-offs after request() has returned, but do not
+        // interpret the transfer's initial state as a cancellation.
+        handleContentTransferState(activeTransfer, false)
     }
 
     /**
@@ -429,7 +431,7 @@ MainView {
      * This also handles a transfer that is already Charged when request()
      * returns, avoiding a lost onStateChanged notification.
      */
-    function handleContentTransferState(transfer) {
+    function handleContentTransferState(transfer, stateChanged) {
         if (!transfer || transfer !== activeTransfer)
             return
 
@@ -479,6 +481,12 @@ MainView {
             root.importFolderId = ""
             root.activeTransfer = null
         } else if (transfer.state === ContentTransfer.Aborted) {
+            // A newly returned ContentTransfer can briefly report Aborted as
+            // its default state before the provider has actually been opened.
+            // Only treat Aborted as cancellation after a real stateChanged
+            // notification, never during the immediate post-request check.
+            if (!stateChanged)
+                return
             if (activeTransferHandled)
                 return
             activeTransferHandled = true
@@ -1534,7 +1542,7 @@ MainView {
     // Stronghold copies it into encrypted storage and never deletes the source.
     Connections {
         target: root.activeTransfer
-        onStateChanged: root.handleContentTransferState(root.activeTransfer)
+        onStateChanged: root.handleContentTransferState(root.activeTransfer, true)
     }
 
     // Folder creation is launched from the header folder-plus action.
