@@ -7,5 +7,6 @@
         <file>Pages/Photos.qml</file>
         <file>Pages/Videos.qml</file>
         <file>Pages/Files.qml</file>
+        <file>Pages/Settings.qml</file>
     </qresource>
 </RCC>
