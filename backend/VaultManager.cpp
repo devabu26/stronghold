@@ -17,6 +17,11 @@
 #include <QVideoFrame>
 #include <QAbstractVideoBuffer>
 #include <QVideoProbe>
+#include <QMediaService>
+#include <QVideoRendererControl>
+#include <QVideoWindowControl>
+#include <QAbstractVideoSurface>
+#include <QVideoSurfaceFormat>
 #include <QTimer>
 #include <QImage>
 #include <QImageReader>
@@ -617,6 +622,65 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         m_playbackFrameGapTotalMs = 0;
         m_playbackFrameGapMaxMs = 0;
         m_playbackFrameCount = 0;
+    });
+
+    // Inspect the renderer that QML VideoOutput has attached to MediaHub.
+    // This is read-only: we never replace its surface or map/copy video frames.
+    m_playbackSurfaceReportTimer = new QTimer(this);
+    m_playbackSurfaceReportTimer->setInterval(1000);
+    connect(m_playbackSurfaceReportTimer, &QTimer::timeout, this, [this]() {
+        if (m_activePlaybackFileId.isEmpty() || !m_playbackPlayer)
+            return;
+
+        QMediaService *service = m_playbackPlayer->service();
+        if (!service) {
+            qInfo() << "Stronghold video: renderer service unavailable";
+            return;
+        }
+
+        QMediaControl *control = service->requestControl(QVideoRendererControl_iid);
+        QVideoRendererControl *renderer =
+            qobject_cast<QVideoRendererControl *>(control);
+        if (!renderer) {
+            if (control)
+                service->releaseControl(control);
+            qInfo() << "Stronghold video: renderer control unavailable";
+        } else {
+            QAbstractVideoSurface *surface = renderer->surface();
+            if (!surface) {
+                qInfo() << "Stronghold video: renderer surface null";
+            } else {
+                const QVideoSurfaceFormat format = surface->surfaceFormat();
+                const QList<QVideoFrame::PixelFormat> cpuFormats =
+                    surface->supportedPixelFormats(QAbstractVideoBuffer::NoHandle);
+                const QList<QVideoFrame::PixelFormat> glFormats =
+                    surface->supportedPixelFormats(QAbstractVideoBuffer::GLTextureHandle);
+                const QList<QVideoFrame::PixelFormat> eglFormats =
+                    surface->supportedPixelFormats(QAbstractVideoBuffer::EGLImageHandle);
+
+                qInfo() << "Stronghold video: renderer surface"
+                        << surface->metaObject()->className()
+                        << "active" << surface->isActive()
+                        << "size" << format.frameSize()
+                        << "pixel format" << int(format.pixelFormat())
+                        << "handle type" << int(format.handleType())
+                        << "frame rate" << format.frameRate()
+                        << "viewport" << format.viewport()
+                        << "pixel aspect" << format.pixelAspectRatio()
+                        << "supported formats CPU/GL/EGL"
+                        << cpuFormats.size() << glFormats.size() << eglFormats.size();
+            }
+            service->releaseControl(control);
+        }
+
+        QMediaControl *windowControl = service->requestControl(QVideoWindowControl_iid);
+        QVideoWindowControl *window =
+            qobject_cast<QVideoWindowControl *>(windowControl);
+        qInfo() << "Stronghold video: native window control"
+                << (window != nullptr)
+                << "window id" << (window ? quintptr(window->winId()) : quintptr(0));
+        if (windowControl)
+            service->releaseControl(windowControl);
     });
     connect(m_playbackPlayer, &QMediaPlayer::stateChanged,
             this, [](QMediaPlayer::State state) {
@@ -2277,6 +2341,8 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     m_playbackPixelFormat = -1;
     if (m_playbackFrameReportTimer)
         m_playbackFrameReportTimer->start();
+    if (m_playbackSurfaceReportTimer)
+        m_playbackSurfaceReportTimer->start();
 
     // Reduce positionChanged traffic from MediaHub. The viewer only needs
     // smooth-enough progress updates; frequent notifications can trigger
@@ -2320,6 +2386,8 @@ void VaultManager::clearVideoPlayback()
     // retained after playback ends.
     if (m_playbackFrameReportTimer)
         m_playbackFrameReportTimer->stop();
+    if (m_playbackSurfaceReportTimer)
+        m_playbackSurfaceReportTimer->stop();
     m_playbackFrameClock.invalidate();
     m_playbackFrameReportClock.invalidate();
     m_playbackLastFrameMs = -1;
