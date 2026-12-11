@@ -13,22 +13,29 @@ Dialog {
     title: i18n.tr("Settings")
     text: i18n.tr("Configure Stronghold application settings.")
 
-    // The SD-card controls stay collapsed until the user opens this section.
+    // Keep the SD-card controls collapsed until the user opens this section.
     property bool externalStorageExpanded: false
 
     // Keep the latest storage action result visible until the dialog closes.
     property string externalTestResult: ""
+
+    // The selected destination is always Documents/Stronghold on a mounted
+    // volume. The backend owns the persistent selection and validates it.
+    property int selectedStorageIndex: -1
 
     Button {
         width: parent.width
         text: settingsDialog.externalStorageExpanded
               ? i18n.tr("SD card storage  ▴")
               : i18n.tr("SD card storage  ▾")
-        onClicked: settingsDialog.externalStorageExpanded =
-                       !settingsDialog.externalStorageExpanded
+        onClicked: {
+            settingsDialog.externalStorageExpanded =
+                    !settingsDialog.externalStorageExpanded
+            if (settingsDialog.externalStorageExpanded)
+                VaultManager.refreshExternalStorageLocations()
+        }
     }
 
-    // Group all removable-storage controls inside the expandable section.
     Column {
         width: parent.width
         spacing: units.gu(1)
@@ -37,7 +44,7 @@ Dialog {
         Label {
             width: parent.width
             wrapMode: Text.WordWrap
-            text: i18n.tr("External vault folder (must be inside the SD card's Documents directory). New vaults will be created there.")
+            text: i18n.tr("Choose a mounted SD card. Stronghold will use Documents/Stronghold on that card.")
         }
 
         Label {
@@ -47,53 +54,75 @@ Dialog {
             color: theme.palette.normal.negative
         }
 
-        // Overlay a darker example path because Lomiri's TextField does not
-        // expose a placeholder colour property. It remains a hint, not a
-        // pre-filled value, and disappears while the user edits the field.
-        Item {
+        OptionSelector {
+            id: externalStorageSelector
             width: parent.width
-            height: externalVaultPathField.height
-
-            TextField {
-                id: externalVaultPathField
-                anchors.fill: parent
-                text: VaultManager.externalVaultDirectory
-                placeholderText: ""
-                inputMethodHints: Qt.ImhNoPredictiveText
-            }
-
-            Label {
-                anchors.left: parent.left
-                anchors.leftMargin: units.gu(1)
-                anchors.verticalCenter: parent.verticalCenter
-                visible: externalVaultPathField.text.length === 0 &&
-                         !externalVaultPathField.activeFocus
-                text: "/media/phablet"
-                color: "#555555"
-                enabled: false
-            }
+            text: i18n.tr("Removable storage")
+            model: VaultManager.availableExternalStorageLocations
+            selectedIndex: settingsDialog.selectedStorageIndex
+            enabled: model.length > 0
+            onSelectedIndexChanged: settingsDialog.selectedStorageIndex = selectedIndex
         }
 
-        Button {
+        Label {
             width: parent.width
-            text: i18n.tr("Save external vault location")
-            onClicked: {
-                if (VaultManager.configureExternalVaultDirectory(externalVaultPathField.text)) {
-                    settingsDialog.externalTestResult =
-                            externalVaultPathField.text.trim().length > 0
-                            ? i18n.tr("External vault location saved. New vaults will be stored there.")
-                            : i18n.tr("External vault storage disabled. Existing external vaults remain on the card.")
-                } else {
-                    settingsDialog.externalTestResult = VaultManager.lastError
+            visible: VaultManager.availableExternalStorageLocations.length === 0
+            wrapMode: Text.WordWrap
+            text: i18n.tr("No removable SD card with an accessible Documents folder was found. Insert the card and refresh.")
+            opacity: 0.8
+        }
+
+        Label {
+            width: parent.width
+            visible: VaultManager.externalVaultDirectory.length > 0 &&
+                     VaultManager.availableExternalStorageLocations.indexOf(
+                         VaultManager.externalVaultDirectory) < 0
+            wrapMode: Text.WordWrap
+            text: i18n.tr("The previously selected card is not currently mounted. Its saved location has been retained.")
+            color: theme.palette.normal.negative
+        }
+
+        Row {
+            width: parent.width
+            spacing: units.gu(1)
+
+            Button {
+                width: (parent.width - parent.spacing) / 2
+                text: i18n.tr("Refresh")
+                onClicked: {
+                    VaultManager.refreshExternalStorageLocations()
+                    settingsDialog.selectedStorageIndex =
+                            VaultManager.availableExternalStorageLocations.indexOf(
+                                VaultManager.externalVaultDirectory)
+                    settingsDialog.externalTestResult = ""
+                }
+            }
+
+            Button {
+                width: (parent.width - parent.spacing) / 2
+                text: i18n.tr("Use selected card")
+                enabled: settingsDialog.selectedStorageIndex >= 0 &&
+                         settingsDialog.selectedStorageIndex <
+                         VaultManager.availableExternalStorageLocations.length
+                onClicked: {
+                    var destination =
+                            VaultManager.availableExternalStorageLocations[
+                                settingsDialog.selectedStorageIndex]
+                    if (VaultManager.configureExternalVaultDirectory(destination)) {
+                        settingsDialog.externalTestResult =
+                                i18n.tr("External vault location saved. New vaults will be stored on this card.")
+                    } else {
+                        settingsDialog.externalTestResult = VaultManager.lastError
+                    }
                 }
             }
         }
 
         Button {
             width: parent.width
-            text: i18n.tr("Test SD card access")
+            text: i18n.tr("Test selected card access")
+            enabled: VaultManager.externalVaultDirectory.length > 0
             onClicked: {
-                settingsDialog.externalTestResult = ""
                 if (VaultManager.testExternalStorageAccess()) {
                     settingsDialog.externalTestResult =
                             i18n.tr("SD card read/write test succeeded. Temporary test data was removed.")
@@ -112,6 +141,13 @@ Dialog {
                    ? theme.palette.normal.positive
                    : theme.palette.normal.negative
         }
+    }
+
+    Component.onCompleted: {
+        VaultManager.refreshExternalStorageLocations()
+        settingsDialog.selectedStorageIndex =
+                VaultManager.availableExternalStorageLocations.indexOf(
+                    VaultManager.externalVaultDirectory)
     }
 
     Button {
