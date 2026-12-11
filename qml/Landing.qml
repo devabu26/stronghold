@@ -45,6 +45,9 @@ MainView {
     property string selectedObjectType: ""
     property string selectedObjectId: ""
     property string selectedObjectName: ""
+    property var selectedObjects: []
+    property var pendingMoveObjects: []
+    property var pendingDeleteObjects: []
 
     function showVaults() {
         root.clearSelection()
@@ -172,18 +175,189 @@ MainView {
         screen = page
     }
 
-    function requestFileMove(fileId) {
-        root.pendingMoveObjectType = "file"
-        root.pendingMoveFileId = fileId
-        root.pendingMoveFolderId = ""
-        root.moveDialogObject = PopupUtils.open(fileMoveDialogComponent)
+    function requestSelectedObjectsMove() {
+        root.pendingMoveObjects = root.selectedObjects.slice(0)
+        if (root.pendingMoveObjects.length > 0)
+            root.moveDialogObject = PopupUtils.open(fileMoveDialogComponent)
     }
 
-    function requestFolderMove(folderId) {
-        root.pendingMoveObjectType = "folder"
-        root.pendingMoveFolderId = folderId
-        root.pendingMoveFileId = ""
-        root.moveDialogObject = PopupUtils.open(fileMoveDialogComponent)
+    function isFolderWithin(folderId, ancestorId) {
+        var currentId = folderId
+        var allFolders = VaultManager.folders
+        while (currentId.length > 0) {
+            if (currentId === ancestorId)
+                return true
+            var parentId = ""
+            for (var i = 0; i < allFolders.length; ++i) {
+                if (allFolders[i].id === currentId) {
+                    parentId = allFolders[i].parentId
+                    break
+                }
+            }
+            if (parentId === currentId)
+                break
+            currentId = parentId
+        }
+        return false
+    }
+
+    function destinationIsAllowed(folderId) {
+        for (var i = 0; i < root.pendingMoveObjects.length; ++i) {
+            var item = root.pendingMoveObjects[i]
+            if (item.type === "folder" && folderId.length > 0 &&
+                    root.isFolderWithin(folderId, item.id))
+                return false
+        }
+        return true
+    }
+
+    function moveSelectedObjects(destinationId) {
+        if (!root.destinationIsAllowed(destinationId)) {
+            root.importMessage = i18n.tr("A selected folder cannot be moved into itself or its descendants.")
+            return false
+        }
+        var movedCount = 0
+        for (var i = 0; i < root.pendingMoveObjects.length; ++i) {
+            var item = root.pendingMoveObjects[i]
+            var moved = item.type === "folder"
+                    ? VaultManager.moveFolderToFolder(item.id, destinationId)
+                    : VaultManager.moveFileToFolder(item.id, destinationId)
+            if (!moved) {
+                root.importMessage = movedCount > 0
+                        ? i18n.tr("Some items were moved, but the remaining items could not be moved: ") + VaultManager.lastError
+                        : VaultManager.lastError
+                return false
+            }
+            ++movedCount
+        }
+        root.importMessage = i18n.tr("%1 items moved.").arg(movedCount)
+        root.clearSelection()
+        return true
+    }
+
+    function requestFileDeletion(fileId, fileName) {
+        root.pendingDeleteFileId = fileId
+        root.pendingDeleteFileName = fileName
+        root.fileDeletionDialogObject = PopupUtils.open(fileDeletionDialogComponent)
+    }
+
+    function isObjectSelected(objectType, objectId) {
+        for (var i = 0; i < root.selectedObjects.length; ++i) {
+            if (root.selectedObjects[i].type === objectType &&
+                    root.selectedObjects[i].id === objectId)
+                return true
+        }
+        return false
+    }
+
+    function selectObject(objectType, objectId, objectName) {
+        if (objectType.length === 0) {
+            root.clearSelection()
+            return
+        }
+        var next = root.selectedObjects.slice(0)
+        var found = -1
+        for (var i = 0; i < next.length; ++i) {
+            if (next[i].type === objectType && next[i].id === objectId) {
+                found = i
+                break
+            }
+        }
+        if (found >= 0)
+            next.splice(found, 1)
+        else
+            next.push({ type: objectType, id: objectId, name: objectName })
+        root.selectedObjects = next
+        root.selectedObjectType = next.length > 0 ? next[0].type : ""
+        root.selectedObjectId = next.length > 0 ? next[0].id : ""
+        root.selectedObjectName = next.length > 0 ? next[0].name : ""
+    }
+
+    function clearSelection() {
+        root.selectedObjects = []
+        root.selectedObjectType = ""
+        root.selectedObjectId = ""
+        root.selectedObjectName = ""
+    }
+
+    function folderDepth(folderId) {
+        var depth = 0
+        var currentId = folderId
+        var allFolders = VaultManager.folders
+        while (currentId.length > 0) {
+            var parentId = ""
+            for (var i = 0; i < allFolders.length; ++i) {
+                if (allFolders[i].id === currentId) {
+                    parentId = allFolders[i].parentId
+                    break
+                }
+            }
+            if (parentId.length === 0)
+                break
+            ++depth
+            currentId = parentId
+        }
+        return depth
+    }
+
+    function deleteSelectedObjects() {
+        var filesToDelete = []
+        var foldersToDelete = []
+        for (var i = 0; i < root.pendingDeleteObjects.length; ++i) {
+            var item = root.pendingDeleteObjects[i]
+            if (item.type === "file")
+                filesToDelete.push(item.id)
+            else if (item.type === "folder")
+                foldersToDelete.push(item.id)
+        }
+
+        // A selected folder is deletable only when all descendants are selected.
+        for (var f = 0; f < foldersToDelete.length; ++f) {
+            var folderId = foldersToDelete[f]
+            for (var j = 0; j < VaultManager.files.length; ++j) {
+                var file = VaultManager.files[j]
+                if (root.isFolderWithin(file.folderId, folderId) &&
+                        filesToDelete.indexOf(file.id) < 0) {
+                    root.importMessage = i18n.tr("Select every file inside a folder before deleting that folder.")
+                    return false
+                }
+            }
+            for (var k = 0; k < VaultManager.folders.length; ++k) {
+                var child = VaultManager.folders[k]
+                if (root.isFolderWithin(child.id, folderId) &&
+                        foldersToDelete.indexOf(child.id) < 0) {
+                    root.importMessage = i18n.tr("Select every nested folder before deleting its parent.")
+                    return false
+                }
+            }
+        }
+
+        for (var d = 0; d < filesToDelete.length; ++d) {
+            if (!VaultManager.removeImportedFile(filesToDelete[d])) {
+                root.importMessage = d > 0
+                        ? i18n.tr("Some items were deleted, but the remaining items could not be deleted: ") + VaultManager.lastError
+                        : VaultManager.lastError
+                return false
+            }
+        }
+        foldersToDelete.sort(function(a, b) {
+            return root.folderDepth(b) - root.folderDepth(a)
+        })
+        for (var g = 0; g < foldersToDelete.length; ++g) {
+            if (!VaultManager.removeFolder(foldersToDelete[g])) {
+                root.importMessage = i18n.tr("Some items were deleted, but the remaining items could not be deleted: ") + VaultManager.lastError
+                return false
+            }
+        }
+        root.importMessage = i18n.tr("%1 items deleted from this vault.").arg(root.pendingDeleteObjects.length)
+        root.clearSelection()
+        return true
+    }
+
+    function deleteSelectedObject() {
+        root.pendingDeleteObjects = root.selectedObjects.slice(0)
+        if (root.pendingDeleteObjects.length > 0)
+            root.fileDeletionDialogObject = PopupUtils.open(selectionDeletionDialogComponent)
     }
 
     function requestFileDeletion(fileId, fileName) {
@@ -311,7 +485,7 @@ MainView {
             }
             // Keep the bar in the layout while on a library page so its
             // height and the content below can animate together.
-            property bool selectionActive: root.selectedObjectId.length > 0
+            property bool selectionActive: root.selectedObjects.length > 0
                     && (root.screen === "photos" || root.screen === "videos"
                         || root.screen === "files")
             visible: root.screen === "photos" || root.screen === "videos"
@@ -344,19 +518,13 @@ MainView {
 
                 Label {
                     Layout.fillWidth: true
-                    text: root.selectedObjectName
+                    text: i18n.tr("%1 selected").arg(root.selectedObjects.length)
                     elide: Text.ElideMiddle
                     font.bold: true
                 }
                 Button {
-                    visible: root.selectedObjectType === "file" || root.selectedObjectType === "folder"
                     text: i18n.tr("Move")
-                    onClicked: {
-                        if (root.selectedObjectType === "folder")
-                            root.requestFolderMove(root.selectedObjectId)
-                        else
-                            root.requestFileMove(root.selectedObjectId)
-                    }
+                    onClicked: root.requestSelectedObjectsMove()
                 }
                 Button {
                     text: i18n.tr("Delete")
@@ -672,6 +840,7 @@ MainView {
                     Layout.fillWidth: true
                     selectedObjectId: root.selectedObjectId
                     selectedObjectType: root.selectedObjectType
+                    selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     visible: root.screen === "photos"
                     folders: root.foldersForCurrentLocation()
@@ -978,11 +1147,8 @@ MainView {
 
         Dialog {
             id: fileMoveDialog
-            title: root.pendingMoveObjectType === "folder"
-                   ? i18n.tr("Move folder") : i18n.tr("Move file")
-            text: root.pendingMoveObjectType === "folder"
-                  ? i18n.tr("Choose a new parent folder. All nested folders and files will move with it.")
-                  : i18n.tr("Choose a destination folder. The file remains encrypted in the vault.")
+            title: i18n.tr("Move selected items")
+            text: i18n.tr("Choose a destination. Selected folders carry their nested contents with them.")
 
             Label {
                 width: parent.width
@@ -996,15 +1162,7 @@ MainView {
                 width: parent.width
                 text: i18n.tr("Vault root")
                 onClicked: {
-                    var moved = root.pendingMoveObjectType === "folder"
-                            ? VaultManager.moveFolderToFolder(root.pendingMoveFolderId, "")
-                            : VaultManager.moveFileToFolder(root.pendingMoveFileId, "")
-                    if (moved) {
-                        root.importMessage = root.pendingMoveObjectType === "folder"
-                                ? i18n.tr("Folder moved.") : i18n.tr("File moved.")
-                        root.clearSelection()
-                        root.pendingMoveFileId = ""
-                        root.pendingMoveFolderId = ""
+                    if (root.moveSelectedObjects("")) {
                         root.moveDialogObject = null
                         PopupUtils.close(fileMoveDialog)
                     }
@@ -1018,20 +1176,9 @@ MainView {
                 delegate: Button {
                     width: ListView.view.width
                     text: root.folderPath(modelData.id)
-                    visible: root.pendingMoveObjectType !== "folder" ||
-                             (modelData.id !== root.pendingMoveFolderId &&
-                              root.folderPath(modelData.id).indexOf(
-                                  root.folderPath(root.pendingMoveFolderId) + " / ") !== 0)
+                    visible: root.destinationIsAllowed(modelData.id)
                     onClicked: {
-                        var moved = root.pendingMoveObjectType === "folder"
-                                ? VaultManager.moveFolderToFolder(root.pendingMoveFolderId, modelData.id)
-                                : VaultManager.moveFileToFolder(root.pendingMoveFileId, modelData.id)
-                        if (moved) {
-                            root.importMessage = root.pendingMoveObjectType === "folder"
-                                    ? i18n.tr("Folder moved.") : i18n.tr("File moved.")
-                            root.clearSelection()
-                            root.pendingMoveFileId = ""
-                            root.pendingMoveFolderId = ""
+                        if (root.moveSelectedObjects(modelData.id)) {
                             root.moveDialogObject = null
                             PopupUtils.close(fileMoveDialog)
                         }
@@ -1051,8 +1198,52 @@ MainView {
             Component.onDestruction: {
                 root.pendingMoveFileId = ""
                 root.pendingMoveFolderId = ""
-                root.pendingMoveObjectType = "file"
+                root.pendingMoveObjects = []
                 root.moveDialogObject = null
+            }
+        }
+    }
+
+    // Confirm a bulk delete before touching encrypted records.
+    Component {
+        id: selectionDeletionDialogComponent
+
+        Dialog {
+            id: selectionDeletionDialog
+            title: i18n.tr("Delete selected items?")
+            text: i18n.tr("Permanently delete %1 selected items from this vault? Original files outside Stronghold will remain untouched. Folders can only be deleted when all their contents are also selected.").arg(root.pendingDeleteObjects.length)
+
+            Label {
+                width: parent.width
+                visible: VaultManager.lastError.length > 0
+                wrapMode: Text.WordWrap
+                text: VaultManager.lastError
+                color: theme.palette.normal.negative
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingDeleteObjects = []
+                    root.fileDeletionDialogObject = null
+                    PopupUtils.close(selectionDeletionDialog)
+                }
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Delete permanently")
+                color: theme.palette.normal.negative
+                onClicked: {
+                    if (root.deleteSelectedObjects()) {
+                        root.pendingDeleteObjects = []
+                        root.fileDeletionDialogObject = null
+                        PopupUtils.close(selectionDeletionDialog)
+                    }
+                }
+            }
+            Component.onDestruction: {
+                root.pendingDeleteObjects = []
+                root.fileDeletionDialogObject = null
             }
         }
     }
