@@ -1603,10 +1603,18 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
             &fileId, &operationError);
         if (fileStored)
             importedFileIds.append(fileId);
-        if (!fileStored || memberDevice.failed() ||
-            memberDevice.bytesConsumed() != member.size) {
+        bool memberComplete = fileStored && !memberDevice.failed() &&
+                memberDevice.bytesConsumed() == member.size;
+        if (memberComplete) {
+            // Force libarchive to report a trailing-data or CRC error before
+            // accepting the member as complete.
+            char extraByte = 0;
+            const la_ssize_t extraCount = archive_read_data(reader, &extraByte, 1);
+            memberComplete = extraCount == 0;
+        }
+        if (!memberComplete) {
             if (operationError.isEmpty())
-                operationError = QStringLiteral("A ZIP file could not be read completely.");
+                operationError = QStringLiteral("A ZIP file could not be read completely or failed its integrity check.");
             importOk = false;
             break;
         }
