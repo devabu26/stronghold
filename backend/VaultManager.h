@@ -19,6 +19,8 @@
 #include <QStringList>
 #include <QVariantList>
 #include <QTextDocument>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <memory>
 
 namespace Poppler { class Document; }
@@ -202,6 +204,8 @@ private:
     void finishVideoPreview(const QString &dataUrl = QString());
     void cancelVideoPreviews();
     void clearVideoPlayback();
+    void handlePlaybackClient(QTcpSocket *socket);
+    void pumpPlaybackClient(QTcpSocket *socket);
     void closePdfDocument();
     void closeTextDocumentInternal();
     void beginImportProgress(const QString &status, qint64 totalBytes);
@@ -245,8 +249,18 @@ private:
     QString m_activeVideoPreviewId;
     QQueue<QString> m_pendingVideoPreviewIds;
     QSet<QString> m_videoPreviewQueued;
+    struct PlaybackClientState {
+        QByteArray request;
+        qint64 offset = 0;
+        qint64 remaining = 0;
+        bool headersSent = false;
+    };
     QMediaPlayer *m_playbackPlayer = nullptr;
-    QBuffer *m_playbackBuffer = nullptr;
+    QTcpServer *m_playbackServer = nullptr;
+    QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
+    QByteArray m_playbackToken;
+    QString m_playbackMimeType;
+    QString m_playbackExtension;
     QByteArray m_playbackPlaintext;
     QString m_activePlaybackFileId;
     Poppler::Document *m_pdfDocument = nullptr;
