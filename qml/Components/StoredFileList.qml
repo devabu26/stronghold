@@ -103,7 +103,8 @@ ColumnLayout {
         visible: opacity > 0
         wrapMode: Text.WordWrap
         text: root.importMessage
-        color: theme.palette.normal.positive
+        color: root.importMessage === VaultManager.lastError && VaultManager.lastError.length > 0
+               ? theme.palette.normal.negative : theme.palette.normal.positive
         opacity: root.importMessage.length > 0 ? 1 : 0
 
         Behavior on opacity {
