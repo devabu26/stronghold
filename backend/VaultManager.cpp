@@ -33,6 +33,10 @@
 #include <QUuid>
 #include <QMimeDatabase>
 #include <QMimeType>
+#include <QAbstractTextDocumentLayout>
+#include <QPainter>
+#include <QTextDocument>
+#include <QFont>
 #include <cmath>
 
 #include <poppler-qt5.h>
@@ -56,6 +60,23 @@
 namespace Stronghold {
 namespace {
 
+/**
+ * QTextDocument renderer that never resolves external or embedded resources.
+ * This keeps HTML viewing static: scripts are not executed by QTextDocument,
+ * and images, stylesheets, and other linked resources are not fetched.
+ */
+class SafeTextDocument final : public QTextDocument
+{
+public:
+    QVariant loadResource(int type, const QUrl &name) override
+    {
+        Q_UNUSED(type);
+        Q_UNUSED(name);
+        return QVariant();
+    }
+};
+
+
 const QFile::Permissions PrivateDirectoryPermissions =
     QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
 const QFile::Permissions PrivateFilePermissions =
@@ -72,6 +93,10 @@ const qint64 MaximumImageViewBytes = 32 * 1024 * 1024;
 const qint64 MaximumPdfBytes = 64 * 1024 * 1024;
 const qint64 MaximumPdfPagePixels = 8 * 1024 * 1024;
 const double MaximumPdfPageDimension = 2048.0;
+// Bound text/HTML input before parsing it into a document layout.
+const qint64 MaximumTextDocumentBytes = 8 * 1024 * 1024;
+const int TextDocumentPageWidth = 720;
+const int TextDocumentPageHeight = 960;
 const QString VaultInfoFileName = QStringLiteral("vault.info");
 
 /** Best-effort wipe of this object's private QString storage. */
@@ -1342,6 +1367,7 @@ int VaultManager::openPdf(const QString &fileId)
 
     // Only one document is kept open at a time. Replacing it first releases
     // the previous Poppler document and any renderer-side cached page data.
+    closeTextDocumentInternal();
     closePdfDocument();
 
     qint64 sourceSize = -1;
@@ -1501,6 +1527,191 @@ void VaultManager::closePdfDocument()
     if (m_pdfDocument) {
         delete m_pdfDocument;
         m_pdfDocument = nullptr;
+    }
+}
+
+
+int VaultManager::openTextDocument(const QString &fileId)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return 0;
+    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
+        setError(QStringLiteral("Unlock a vault before opening a text document."));
+        return 0;
+    }
+
+    closePdfDocument();
+    closeTextDocumentInternal();
+
+    QString fileName;
+    QString mimeType;
+    qint64 sourceSize = -1;
+    bool found = false;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() != fileId)
+            continue;
+        found = true;
+        fileName = item.value(QStringLiteral("name")).toString();
+        mimeType = item.value(QStringLiteral("mimeType")).toString();
+        sourceSize = item.value(QStringLiteral("size")).toLongLong();
+        break;
+    }
+
+    if (!found) {
+        setError(QStringLiteral("The selected text document could not be found."));
+        return 0;
+    }
+
+    const QString suffix = QFileInfo(fileName).suffix().toLower();
+    static const QSet<QString> supportedSuffixes = {
+        QStringLiteral("txt"), QStringLiteral("text"), QStringLiteral("log"),
+        QStringLiteral("md"), QStringLiteral("markdown"), QStringLiteral("csv"),
+        QStringLiteral("tsv"), QStringLiteral("json"), QStringLiteral("xml"),
+        QStringLiteral("yaml"), QStringLiteral("yml"), QStringLiteral("ini"),
+        QStringLiteral("conf"), QStringLiteral("cfg"), QStringLiteral("html"),
+        QStringLiteral("htm"), QStringLiteral("css"), QStringLiteral("js"),
+        QStringLiteral("qml"), QStringLiteral("sh"), QStringLiteral("py"),
+        QStringLiteral("c"), QStringLiteral("h"), QStringLiteral("cpp"),
+        QStringLiteral("hpp"), QStringLiteral("rs"), QStringLiteral("sql"),
+        QStringLiteral("toml")
+    };
+    const bool supportedMime = mimeType.startsWith(QStringLiteral("text/"),
+                                                     Qt::CaseInsensitive) ||
+        mimeType.compare(QStringLiteral("application/json"), Qt::CaseInsensitive) == 0 ||
+        mimeType.compare(QStringLiteral("application/xml"), Qt::CaseInsensitive) == 0 ||
+        mimeType.compare(QStringLiteral("application/javascript"), Qt::CaseInsensitive) == 0;
+    const bool isHtml = suffix == QStringLiteral("html") ||
+                        suffix == QStringLiteral("htm") ||
+                        mimeType.compare(QStringLiteral("text/html"),
+                                         Qt::CaseInsensitive) == 0;
+
+    if (!supportedSuffixes.contains(suffix) && !supportedMime) {
+        setError(QStringLiteral("This file format is not supported by the text reader."));
+        return 0;
+    }
+    if (sourceSize <= 0 || sourceSize > MaximumTextDocumentBytes) {
+        setError(QStringLiteral("Text documents must be between 1 byte and 8 MiB to open."));
+        return 0;
+    }
+
+    QByteArray plaintext;
+    QString error;
+    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId, &plaintext, &error)) {
+        setError(error);
+        return 0;
+    }
+
+    // Decode UTF-8, accepting and removing a UTF-8 BOM when present.
+    QString decoded = QString::fromUtf8(plaintext.constData(), plaintext.size());
+    if (!decoded.isEmpty() && decoded.at(0) == QChar(0xFEFF))
+        decoded.remove(0, 1);
+    if (!plaintext.isEmpty())
+        sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+    plaintext.clear();
+
+    SafeTextDocument *document = new SafeTextDocument();
+    document->setDocumentMargin(28.0);
+    QFont documentFont(QStringLiteral("Noto Sans"));
+    documentFont.setPointSize(10);
+    document->setDefaultFont(documentFont);
+    document->setPageSize(QSizeF(TextDocumentPageWidth, TextDocumentPageHeight));
+
+    if (isHtml)
+        document->setHtml(decoded);
+    else
+        document->setPlainText(decoded);
+
+    // Best-effort cleanup of the decoded temporary; QTextDocument owns the
+    // display copy until the user closes the reader or locks the vault.
+    decoded.fill(QChar(0));
+    decoded.clear();
+
+    const int pages = document->documentLayout()->pageCount();
+    if (pages <= 0 || pages > 10000) {
+        document->clear();
+        delete document;
+        setError(QStringLiteral("This text document is too long to display safely."));
+        return 0;
+    }
+
+    m_textDocument = document;
+    m_activeTextFileId = fileId;
+    return pages;
+}
+
+QString VaultManager::renderTextPage(int pageNumber)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return QString();
+    if (!isUnlocked() || !m_textDocument || m_activeTextFileId.isEmpty()) {
+        setError(QStringLiteral("Open a text document before rendering a page."));
+        return QString();
+    }
+
+    const int pageCount = m_textDocument->documentLayout()->pageCount();
+    if (pageNumber < 0 || pageNumber >= pageCount) {
+        setError(QStringLiteral("The requested text page does not exist."));
+        return QString();
+    }
+
+    QImage image(TextDocumentPageWidth, TextDocumentPageHeight,
+                 QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) {
+        setError(QStringLiteral("Not enough memory to render this text page."));
+        return QString();
+    }
+    image.fill(Qt::white);
+
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::TextAntialiasing, true);
+    painter.translate(0, -pageNumber * TextDocumentPageHeight);
+    const QRectF pageRect(0, pageNumber * TextDocumentPageHeight,
+                          TextDocumentPageWidth, TextDocumentPageHeight);
+    m_textDocument->drawContents(&painter, pageRect);
+    painter.end();
+
+    QByteArray encoded;
+    QBuffer output(&encoded);
+    if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG")) {
+        sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+        if (!encoded.isEmpty())
+            sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+        encoded.clear();
+        setError(QStringLiteral("Could not encode this text page."));
+        return QString();
+    }
+
+    sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+    image = QImage();
+    QByteArray base64 = encoded.toBase64();
+    const QString dataUrl = QStringLiteral("data:image/png;base64,")
+        + QString::fromLatin1(base64);
+    if (!base64.isEmpty())
+        sodium_memzero(base64.data(), static_cast<size_t>(base64.size()));
+    base64.clear();
+    if (!encoded.isEmpty())
+        sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+    encoded.clear();
+    return dataUrl;
+}
+
+void VaultManager::closeTextDocument()
+{
+    closeTextDocumentInternal();
+}
+
+void VaultManager::closeTextDocumentInternal()
+{
+    m_activeTextFileId.clear();
+    if (m_textDocument) {
+        // Clear the document before destruction as a best-effort reduction of
+        // plaintext lifetime. Qt may retain internal copies in its allocator.
+        m_textDocument->clear();
+        delete m_textDocument;
+        m_textDocument = nullptr;
     }
 }
 
@@ -2545,6 +2756,7 @@ void VaultManager::lockVault()
     if (m_importInProgress) { m_lockRequestedDuringImport = true; return; }
     stopVideoPlayback();
     closePdfDocument();
+    closeTextDocumentInternal();
     cancelVideoPreviews();
     if (m_externalTransferActive) {
         m_externalTransferActive = false;
