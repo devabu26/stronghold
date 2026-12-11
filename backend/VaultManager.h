@@ -321,6 +321,7 @@ private:
     qint64 m_playbackPtsGapTotalUs = 0;
     qint64 m_playbackPtsGapMaxUs = 0;
     qint64 m_playbackPtsFrameCount = 0;
+    qint64 m_playbackValidPtsCount = 0;
     qint64 m_playbackInvalidPtsCount = 0;
     qint64 m_playbackPtsDiscontinuities = 0;
     int m_playbackFrameWidth = 0;
