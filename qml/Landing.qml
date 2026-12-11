@@ -66,22 +66,36 @@ MainView {
         }
     }
 
-    /** Return only the files belonging to the currently selected library page. */
+    function categoryForPage(page) {
+        if (page === "all") return "All"
+        return page === "photos" ? "Photos"
+             : page === "videos" ? "Videos" : "Documents"
+    }
+
+    function categoryForFolder(folderId) {
+        if (!folderId || folderId.length === 0)
+            return "All"
+        var allFolders = VaultManager.folders
+        for (var i = 0; i < allFolders.length; ++i) {
+            if (allFolders[i].id === folderId)
+                return allFolders[i].category
+        }
+        return "All"
+    }
+
+    /** Filter files by page, except that shared All folders retain mixed content. */
     function filesForPage(page) {
-        var category = page === "photos" ? "Photos"
-                     : page === "videos" ? "Videos" : "Documents"
+        var category = page === "all"
+                ? root.categoryForFolder(root.currentFolderId)
+                : root.categoryForPage(page)
         var matching = []
         var allFiles = VaultManager.files
         for (var i = 0; i < allFiles.length; ++i) {
-            if (allFiles[i].category === category && allFiles[i].folderId === root.currentFolderId)
+            if (allFiles[i].folderId === root.currentFolderId &&
+                    (category === "All" || allFiles[i].category === category))
                 matching.push(allFiles[i])
         }
         return matching
-    }
-
-    function categoryForPage(page) {
-        return page === "photos" ? "Photos"
-             : page === "videos" ? "Videos" : "Documents"
     }
 
     function foldersForCurrentLocation() {
@@ -90,7 +104,8 @@ MainView {
         var category = root.categoryForPage(root.screen)
         for (var i = 0; i < allFolders.length; ++i) {
             if (allFolders[i].parentId === root.currentFolderId &&
-                    (allFolders[i].category === category ||
+                    (category === "All" ||
+                     allFolders[i].category === category ||
                      allFolders[i].category === "All"))
                 matching.push(allFolders[i])
         }
@@ -455,6 +470,7 @@ MainView {
                 if (root.screen === "create") return i18n.tr("Create vault")
                 if (root.screen === "recovery") return i18n.tr("Save recovery key")
                 if (root.screen === "unlock") return i18n.tr("Unlock vault")
+                if (root.screen === "all") return i18n.tr("All") + (root.currentFolderName.length ? " / " + root.currentFolderName : "")
                 if (root.screen === "photos") return i18n.tr("Photos") + (root.currentFolderName.length ? " / " + root.currentFolderName : "")
                 if (root.screen === "videos") return i18n.tr("Videos") + (root.currentFolderName.length ? " / " + root.currentFolderName : "")
                 if (root.screen === "files") return i18n.tr("Files") + (root.currentFolderName.length ? " / " + root.currentFolderName : "")
@@ -465,10 +481,10 @@ MainView {
                     iconName: "back"
                     text: i18n.tr("Back")
                     visible: root.screen === "create" || root.screen === "unlock" ||
-                             ((root.screen === "photos" || root.screen === "videos" || root.screen === "files") && root.currentFolderId.length > 0)
+                             ((root.screen === "all" || root.screen === "photos" || root.screen === "videos" || root.screen === "files") && root.currentFolderId.length > 0)
                     onTriggered: {
                         if (root.currentFolderId.length > 0 &&
-                            (root.screen === "photos" || root.screen === "videos" || root.screen === "files"))
+                            (root.screen === "all" || root.screen === "photos" || root.screen === "videos" || root.screen === "files"))
                             root.goUpFolder()
                         else
                             root.showVaults()
@@ -507,13 +523,13 @@ MainView {
                     iconName: "folder"
                     iconSource: "qrc:/assets/folder-plus.svg"
                     text: i18n.tr("Create folder")
-                    visible: root.screen === "photos" || root.screen === "videos" || root.screen === "files"
+                    visible: root.screen === "all" || root.screen === "photos" || root.screen === "videos" || root.screen === "files"
                     onTriggered: root.requestFolderCreation()
                 },
                 Action {
                     iconName: "lock"
                     text: i18n.tr("Lock")
-                    visible: root.screen === "photos" || root.screen === "videos" || root.screen === "files"
+                    visible: root.screen === "all" || root.screen === "photos" || root.screen === "videos" || root.screen === "files"
                     onTriggered: {
                         VaultManager.lockVault()
                         root.showVaults()
@@ -532,9 +548,9 @@ MainView {
             // Keep the bar in the layout while on a library page so its
             // height and the content below can animate together.
             property bool selectionActive: root.selectedObjects.length > 0
-                    && (root.screen === "photos" || root.screen === "videos"
+                    && (root.screen === "all" || root.screen === "photos" || root.screen === "videos"
                         || root.screen === "files")
-            visible: root.screen === "photos" || root.screen === "videos"
+            visible: root.screen === "all" || root.screen === "photos" || root.screen === "videos"
                      || root.screen === "files"
             height: selectionActive ? units.gu(6) : 0
             opacity: selectionActive ? 1 : 0
@@ -882,6 +898,28 @@ MainView {
                     }
                 }
 
+                Pages.Files {
+                    Layout.fillWidth: true
+                    title: i18n.tr("All vault contents")
+                    mediaType: "all"
+                    emptyText: i18n.tr("This vault is empty. Import items from a category to get started.")
+                    selectedObjectId: root.selectedObjectId
+                    selectedObjectType: root.selectedObjectType
+                    selectedObjects: root.selectedObjects
+                    onObjectSelected: root.selectObject(objectType, objectId, objectName)
+                    visible: root.screen === "all"
+                    folders: root.foldersForCurrentLocation()
+                    allFolders: VaultManager.folders
+                    currentFolderId: root.currentFolderId
+                    currentFolderName: root.currentFolderName
+                    onFolderOpened: root.openFolder(folderId, folderName)
+                    onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
+                    onDeleteFolderRequested: root.requestFolderDeletion(folderId, folderName)
+                    onMoveRequested: root.requestFileMove(fileId)
+                    files: root.filesForPage("all")
+                    importMessage: root.importMessage
+                    onDeleteRequested: root.requestFileDeletion(fileId, fileName)
+                }
                 Pages.Photos {
                     Layout.fillWidth: true
                     selectedObjectId: root.selectedObjectId
@@ -949,7 +987,7 @@ MainView {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: units.gu(7)
-            visible: root.screen === "photos" || root.screen === "videos" ||
+            visible: root.screen === "all" || root.screen === "photos" || root.screen === "videos" ||
                      root.screen === "files"
             color: theme.palette.normal.background
             border.width: 1
@@ -961,12 +999,13 @@ MainView {
 
                 Repeater {
                     model: [
+                        { page: "all", label: i18n.tr("All"), symbol: "▦" },
                         { page: "photos", label: i18n.tr("Photos"), symbol: "▧" },
                         { page: "videos", label: i18n.tr("Videos"), symbol: "▶" },
                         { page: "files", label: i18n.tr("Files"), symbol: "▤" }
                     ]
                     delegate: AbstractButton {
-                        width: parent.width / 3
+                        width: parent.width / 4
                         height: parent.height
                         onClicked: root.openLibraryPage(modelData.page)
                         Column {
