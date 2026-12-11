@@ -21,6 +21,7 @@ ColumnLayout {
     property string currentFolderName: ""
     property string mediaType: "files"
     property var videoPreviews: ({})
+    property var documentPreviews: ({})
     property string selectedObjectId: ""
     property string selectedObjectType: ""
     property var selectedObjects: []
@@ -200,6 +201,7 @@ ColumnLayout {
         onUnlockedChanged: {
             if (!VaultManager.unlocked) {
                 root.videoPreviews = ({})
+                root.documentPreviews = ({})
             } else if (root.mediaType === "videos" || root.mediaType === "all") {
                 for (var i = 0; i < root.files.length; ++i) {
                     if (root.mediaType === "videos" || root.isVideoFile(root.files[i]))
@@ -276,9 +278,23 @@ ColumnLayout {
                         cache: false
                     }
 
+                    Image {
+                        id: documentThumbnail
+                        anchors.fill: parent
+                        visible: (root.isPdfFile(modelData) || root.isTextFile(modelData)) &&
+                                 root.documentPreviews[modelData.id] !== undefined &&
+                                 root.documentPreviews[modelData.id].length > 0
+                        source: VaultManager.unlocked && visible
+                                ? root.documentPreviews[modelData.id] : ""
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        cache: false
+                    }
+
                     Rectangle {
                         anchors.fill: parent
-                        visible: !photoThumbnail.visible && !videoThumbnail.visible
+                        visible: !photoThumbnail.visible && !videoThumbnail.visible &&
+                                 !documentThumbnail.visible
                         color: theme.palette.normal.background
                         radius: units.gu(1)
 
@@ -308,6 +324,17 @@ ColumnLayout {
                         if (root.mediaType === "videos" ||
                                 (root.mediaType === "all" && root.isVideoFile(modelData)))
                             VaultManager.requestVideoPreview(modelData.id)
+                        if ((root.isPdfFile(modelData) || root.isTextFile(modelData)) &&
+                                VaultManager.unlocked) {
+                            var preview = VaultManager.previewDocument(modelData.id)
+                            if (preview.length > 0) {
+                                var updated = {}
+                                for (var key in root.documentPreviews)
+                                    updated[key] = root.documentPreviews[key]
+                                updated[modelData.id] = preview
+                                root.documentPreviews = updated
+                            }
+                        }
                     }
                 }
 
