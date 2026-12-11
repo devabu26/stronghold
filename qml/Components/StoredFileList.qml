@@ -23,6 +23,7 @@ ColumnLayout {
     property var videoPreviews: ({})
     property string selectedObjectId: ""
     property string selectedObjectType: ""
+    property var selectedObjects: []
 
     signal deleteRequested(string fileId, string fileName)
     signal folderOpened(string folderId, string folderName)
@@ -30,6 +31,15 @@ ColumnLayout {
     signal moveRequested(string fileId)
     signal deleteFolderRequested(string folderId, string folderName)
     signal objectSelected(string objectType, string objectId, string objectName)
+
+    function isSelected(objectType, objectId) {
+        for (var i = 0; i < root.selectedObjects.length; ++i) {
+            if (root.selectedObjects[i].type === objectType &&
+                    root.selectedObjects[i].id === objectId)
+                return true
+        }
+        return false
+    }
 
     spacing: units.gu(2)
 
@@ -60,10 +70,8 @@ ColumnLayout {
             height: units.gu(6)
             radius: units.gu(1)
             color: theme.palette.normal.base
-            border.width: root.selectedObjectType === "folder" &&
-                          root.selectedObjectId === modelData.id ? units.dp(3) : 1
-            border.color: root.selectedObjectType === "folder" &&
-                          root.selectedObjectId === modelData.id ? "#1687ff"
+            border.width: root.isSelected("folder", modelData.id) ? units.dp(3) : 1
+            border.color: root.isSelected("folder", modelData.id) ? "#1687ff"
                           : theme.palette.normal.baseText
 
             RowLayout {
@@ -88,8 +96,8 @@ ColumnLayout {
                 onClicked: {
                     if (longPressTriggered)
                         return
-                    if (root.selectedObjectId.length > 0)
-                        root.objectSelected("", "", "")
+                    if (root.selectedObjects.length > 0)
+                        root.objectSelected("folder", modelData.id, modelData.name)
                     else
                         root.folderOpened(modelData.id, modelData.name)
                 }
@@ -175,10 +183,8 @@ ColumnLayout {
             height: mediaGrid.cellHeight - units.gu(1)
             radius: units.gu(1)
             color: theme.palette.normal.base
-            border.width: root.selectedObjectType === "file" &&
-                          root.selectedObjectId === modelData.id ? units.dp(3) : 1
-            border.color: root.selectedObjectType === "file" &&
-                          root.selectedObjectId === modelData.id ? "#1687ff"
+            border.width: root.isSelected("file", modelData.id) ? units.dp(3) : 1
+            border.color: root.isSelected("file", modelData.id) ? "#1687ff"
                           : theme.palette.normal.baseText
 
             MouseArea {
@@ -192,6 +198,8 @@ ColumnLayout {
                 onClicked: {
                     if (longPressTriggered)
                         return
+                    if (root.selectedObjects.length > 0)
+                        root.objectSelected("file", modelData.id, modelData.name)
                 }
             }
 
