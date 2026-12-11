@@ -85,11 +85,23 @@ void VaultManagerTests::importsZipFolderTreeDirectlyIntoVault()
                                  QStringLiteral("zip-test-password"),
                                  QStringLiteral("zip-test-password")),
              qPrintable(manager.lastError()));
-    QVERIFY2(manager.importZipArchive(zipPath, QStringLiteral("Documents")),
+    QVERIFY2(manager.createFolder(QStringLiteral("Destination"), QString(),
+                                   QStringLiteral("Documents")),
+             qPrintable(manager.lastError()));
+    QString destinationId;
+    for (const QVariant &folderValue : manager.folders()) {
+        const QVariantMap folder = folderValue.toMap();
+        if (folder.value(QStringLiteral("name")).toString() == QStringLiteral("Destination"))
+            destinationId = folder.value(QStringLiteral("id")).toString();
+    }
+    QVERIFY(!destinationId.isEmpty());
+
+    QVERIFY2(manager.importZipArchive(zipPath, QStringLiteral("Documents"),
+                                      destinationId),
              qPrintable(manager.lastError()));
 
     const QVariantList folders = manager.folders();
-    QCOMPARE(folders.size(), 2);
+    QCOMPARE(folders.size(), 3);
     bool foundRoot = false;
     bool foundNested = false;
     QString rootId;
@@ -98,6 +110,7 @@ void VaultManagerTests::importsZipFolderTreeDirectlyIntoVault()
         if (folder.value(QStringLiteral("name")).toString() == QStringLiteral("Imported")) {
             foundRoot = true;
             rootId = folder.value(QStringLiteral("id")).toString();
+            QCOMPARE(folder.value(QStringLiteral("parentId")).toString(), destinationId);
         }
         if (folder.value(QStringLiteral("name")).toString() == QStringLiteral("Nested") &&
             !folder.value(QStringLiteral("parentId")).toString().isEmpty())
