@@ -568,9 +568,57 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             message = QStringLiteral("The device media backend could not play this video.");
         setError(QStringLiteral("Video playback failed: %1").arg(message));
     });
-    // Do not attach a QVideoProbe to the full-screen player. VideoOutput
-    // already owns the render path; an additional per-frame probe adds work
-    // on lower-powered devices without contributing to normal playback.
+    // Temporarily observe decoded playback frames. The callback only records
+    // timestamps and format metadata: it never maps, copies, or converts frames.
+    // This diagnostic is enabled only while a video is actively playing.
+    m_playbackProbe = new QVideoProbe(this);
+    if (!m_playbackProbe->setSource(m_playbackPlayer))
+        qWarning() << "Stronghold video: could not attach playback frame probe";
+    connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
+            this, [this](const QVideoFrame &frame) {
+        if (m_activePlaybackFileId.isEmpty() || !m_playbackFrameClock.isValid())
+            return;
+
+        const qint64 now = m_playbackFrameClock.elapsed();
+        if (m_playbackLastFrameMs >= 0) {
+            const qint64 gap = now - m_playbackLastFrameMs;
+            m_playbackFrameGapTotalMs += gap;
+            m_playbackFrameGapMaxMs = qMax(m_playbackFrameGapMaxMs, gap);
+        }
+        m_playbackLastFrameMs = now;
+        ++m_playbackFrameCount;
+        m_playbackFrameWidth = frame.width();
+        m_playbackFrameHeight = frame.height();
+        m_playbackPixelFormat = int(frame.pixelFormat());
+    });
+
+    // Report once per second, including zero-frame windows, so a stalled
+    // decoder is distinguishable from a healthy decoder feeding a slow renderer.
+    m_playbackFrameReportTimer = new QTimer(this);
+    m_playbackFrameReportTimer->setInterval(1000);
+    connect(m_playbackFrameReportTimer, &QTimer::timeout, this, [this]() {
+        if (m_activePlaybackFileId.isEmpty() || !m_playbackFrameReportClock.isValid())
+            return;
+
+        const qint64 elapsed = qMax<qint64>(1, m_playbackFrameReportClock.elapsed());
+        const qint64 averageGap = m_playbackFrameCount > 1
+            ? m_playbackFrameGapTotalMs / (m_playbackFrameCount - 1) : 0;
+        qInfo() << "Stronghold video: decoded frames"
+                << m_playbackFrameCount
+                << "fps" << (m_playbackFrameCount * 1000 / elapsed)
+                << "gap avg/max ms" << averageGap << m_playbackFrameGapMaxMs
+                << "size" << m_playbackFrameWidth << "x" << m_playbackFrameHeight
+                << "format" << m_playbackPixelFormat
+                << "position" << m_playbackPlayer->position()
+                << "buffer" << m_playbackPlayer->bufferStatus()
+                << "state" << m_playbackPlayer->state();
+
+        m_playbackFrameReportClock.restart();
+        m_playbackLastFrameMs = -1;
+        m_playbackFrameGapTotalMs = 0;
+        m_playbackFrameGapMaxMs = 0;
+        m_playbackFrameCount = 0;
+    });
     connect(m_playbackPlayer, &QMediaPlayer::stateChanged,
             this, [](QMediaPlayer::State state) {
         qInfo() << "Stronghold video: player state" << state;
@@ -2219,6 +2267,19 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     playbackUrl.setPath(QStringLiteral("/") + QString::fromLatin1(m_playbackToken)
                         + QStringLiteral("/media.") + extension);
 
+    // Start a fresh one-second decoded-frame measurement window for this session.
+    m_playbackFrameClock.start();
+    m_playbackFrameReportClock.start();
+    m_playbackLastFrameMs = -1;
+    m_playbackFrameGapTotalMs = 0;
+    m_playbackFrameGapMaxMs = 0;
+    m_playbackFrameCount = 0;
+    m_playbackFrameWidth = 0;
+    m_playbackFrameHeight = 0;
+    m_playbackPixelFormat = -1;
+    if (m_playbackFrameReportTimer)
+        m_playbackFrameReportTimer->start();
+
     // Reduce positionChanged traffic from MediaHub. The viewer only needs
     // smooth-enough progress updates; frequent notifications can trigger
     // avoidable QML binding and layout work on lower-powered devices.
@@ -2257,6 +2318,17 @@ void VaultManager::stopVideoPlayback()
 
 void VaultManager::clearVideoPlayback()
 {
+    // Stop diagnostics before detaching the media source; no probe data is
+    // retained after playback ends.
+    if (m_playbackFrameReportTimer)
+        m_playbackFrameReportTimer->stop();
+    m_playbackFrameClock.invalidate();
+    m_playbackFrameReportClock.invalidate();
+    m_playbackLastFrameMs = -1;
+    m_playbackFrameGapTotalMs = 0;
+    m_playbackFrameGapMaxMs = 0;
+    m_playbackFrameCount = 0;
+
     // Detach the player before closing the private HTTP endpoint.
     m_activePlaybackFileId.clear();
     m_activePlaybackSize = 0;
