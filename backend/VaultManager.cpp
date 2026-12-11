@@ -790,8 +790,8 @@ bool VaultManager::createVault(const QString &name,
     }
     // This policy applies only to new passwords. Existing vaults remain
     // unlockable with their original credentials.
-    if (passwordCopy.size() < 5 || passwordCopy.size() > 1024) {
-        setError(QStringLiteral("Choose a vault password with at least 5 characters."));
+    if (passwordCopy.size() < 6 || passwordCopy.size() > 1024) {
+        setError(QStringLiteral("Choose a vault password with at least 6 characters."));
         return false;
     }
     if (passwordCopy != confirmationCopy) {
