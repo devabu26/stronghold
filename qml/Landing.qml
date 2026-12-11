@@ -79,11 +79,19 @@ MainView {
         return matching
     }
 
+    function categoryForPage(page) {
+        return page === "photos" ? "Photos"
+             : page === "videos" ? "Videos" : "Documents"
+    }
+
     function foldersForCurrentLocation() {
         var matching = []
         var allFolders = VaultManager.folders
+        var category = root.categoryForPage(root.screen)
         for (var i = 0; i < allFolders.length; ++i) {
-            if (allFolders[i].parentId === root.currentFolderId)
+            if (allFolders[i].parentId === root.currentFolderId &&
+                    (allFolders[i].category === category ||
+                     allFolders[i].category === "All"))
                 matching.push(allFolders[i])
         }
         return matching
@@ -113,7 +121,7 @@ MainView {
     }
 
     function createFolder(name, parentId) {
-        if (VaultManager.createFolder(name, parentId))
+        if (VaultManager.createFolder(name, parentId, root.categoryForPage(root.screen)))
             root.importMessage = i18n.tr("Folder created.")
         else
             root.importMessage = VaultManager.lastError
