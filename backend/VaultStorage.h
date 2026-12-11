@@ -69,6 +69,17 @@ public:
                     QString *fileId,
                     QString *error = nullptr);
 
+    /** Encrypt a sequential input stream directly into the vault without plaintext staging files. */
+    bool importFileFromDevice(const SecureKey &masterKey,
+                              QIODevice *source,
+                              qint64 sourceSize,
+                              const QString &displayName,
+                              const QString &mimeType,
+                              const QString &category,
+                              const QString &folderId,
+                              QString *fileId,
+                              QString *error = nullptr);
+
     /** Decrypt one payload into a caller-owned memory buffer for transient preview decoding. */
     bool readFileToMemory(const SecureKey &masterKey, const QString &fileId,
                           QByteArray *plaintext, QString *error = nullptr) const;
