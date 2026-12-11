@@ -791,9 +791,9 @@ bool CryptoManager::decryptRecord(const SecureKey &masterKey,
 
 
 /**
- * Encrypt a device in independent authenticated chunks. A separate KDF
- * subkey identifier keeps stream keys distinct from one-shot record keys.
- * The final empty chunk makes EOF explicit, including for empty input files.
+ * Encrypt a device as SHS2. Each fixed-position chunk has an independent
+ * XChaCha20-Poly1305 tag, while the header authenticates the final plaintext
+ * size and the footer authenticates the expected chunk count.
  */
 bool CryptoManager::encryptStream(const SecureKey &masterKey,
                                   const QByteArray &context,
@@ -812,6 +812,10 @@ bool CryptoManager::encryptStream(const SecureKey &masterKey,
     // staging plaintext or requiring the source to be seekable.
     if (output->isSequential()) {
         if (error) *error = QStringLiteral("SHS2 encrypted output must support seeking.");
+        return false;
+    }
+    if (output->pos() != 0 || output->size() != 0) {
+        if (error) *error = QStringLiteral("The encrypted output device must be empty and positioned at its beginning.");
         return false;
     }
 
@@ -981,6 +985,10 @@ bool CryptoManager::decryptStreamRange(const SecureKey &masterKey,
                                        qint64 offset, qint64 length,
                                        QByteArray *plaintext, QString *error)
 {
+    if (plaintext) {
+        wipe(plaintext);
+        plaintext->clear();
+    }
     if (!masterKey.m_bytes || !masterKey.m_valid || context.size() != crypto_kdf_CONTEXTBYTES ||
         !input || !input->isOpen() || !input->isReadable() || input->isSequential() ||
         !plaintext || plaintextSize < 0 || offset < 0 || length < 0 ||
@@ -989,7 +997,6 @@ bool CryptoManager::decryptStreamRange(const SecureKey &masterKey,
         if (error) *error = QStringLiteral("Invalid SHS2 range request.");
         return false;
     }
-    wipe(plaintext); plaintext->clear();
     QByteArray header; StreamKeyWiper fileKey; qint64 storedSize = 0;
     if (!input->seek(0) || !readShs2Header(input, context, associatedData,
             masterKey.m_bytes, &header, &fileKey, &storedSize, error) ||
