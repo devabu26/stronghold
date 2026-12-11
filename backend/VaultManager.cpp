@@ -604,25 +604,66 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 << frame.width() << "x" << frame.height()
                 << "pixel format" << frame.pixelFormat();
 
-        // Qt 5.12 does not expose QVideoFrame::image(). Map compatible
-        // RGB frames and copy their pixels before releasing decoder memory.
+        // Qt 5.12 does not expose QVideoFrame::image(). Map the frame and
+        // copy it before releasing decoder memory. Ubuntu Touch's MediaHub
+        // commonly supplies planar YUV420P, which Qt cannot wrap as a QImage.
         QVideoFrame mappedFrame(frame);
         QImage decoded;
         if (mappedFrame.map(QAbstractVideoBuffer::ReadOnly)) {
-            const QImage::Format imageFormat =
-                QVideoFrame::imageFormatFromPixelFormat(mappedFrame.pixelFormat());
-            if (imageFormat != QImage::Format_Invalid) {
-                const QImage frameView(mappedFrame.bits(),
-                                       mappedFrame.width(),
-                                       mappedFrame.height(),
-                                       mappedFrame.bytesPerLine(),
-                                       imageFormat);
-                decoded = frameView.copy();
+            if (mappedFrame.pixelFormat() == QVideoFrame::Format_YUV420P) {
+                // YUV420P stores full-resolution luma followed by separate,
+                // half-width/half-height U and V planes. Respect each plane's
+                // stride; assuming tightly packed rows corrupts many decoders.
+                const int width = mappedFrame.width();
+                const int height = mappedFrame.height();
+                const uchar *yPlane = mappedFrame.bits(0);
+                const uchar *uPlane = mappedFrame.bits(1);
+                const uchar *vPlane = mappedFrame.bits(2);
+                const int yStride = mappedFrame.bytesPerLine(0);
+                const int uStride = mappedFrame.bytesPerLine(1);
+                const int vStride = mappedFrame.bytesPerLine(2);
+                if (yPlane && uPlane && vPlane &&
+                    yStride >= width && uStride >= (width + 1) / 2 &&
+                    vStride >= (width + 1) / 2) {
+                    decoded = QImage(width, height, QImage::Format_RGB32);
+                    for (int row = 0; row < height; ++row) {
+                        const uchar *yRow = yPlane + row * yStride;
+                        const uchar *uRow = uPlane + (row / 2) * uStride;
+                        const uchar *vRow = vPlane + (row / 2) * vStride;
+                        QRgb *rgbRow = reinterpret_cast<QRgb *>(decoded.scanLine(row));
+                        for (int column = 0; column < width; ++column) {
+                            const int y = qMax(0, int(yRow[column]) - 16);
+                            const int u = int(uRow[column / 2]) - 128;
+                            const int v = int(vRow[column / 2]) - 128;
+                            const int c = 298 * y;
+                            const int red = (c + 409 * v + 128) >> 8;
+                            const int green = (c - 100 * u - 208 * v + 128) >> 8;
+                            const int blue = (c + 516 * u + 128) >> 8;
+                            rgbRow[column] = qRgb(qBound(0, red, 255),
+                                                  qBound(0, green, 255),
+                                                  qBound(0, blue, 255));
+                        }
+                    }
+                }
+            } else {
+                const QImage::Format imageFormat =
+                    QVideoFrame::imageFormatFromPixelFormat(mappedFrame.pixelFormat());
+                if (imageFormat != QImage::Format_Invalid) {
+                    const QImage frameView(mappedFrame.bits(),
+                                           mappedFrame.width(),
+                                           mappedFrame.height(),
+                                           mappedFrame.bytesPerLine(),
+                                           imageFormat);
+                    decoded = frameView.copy();
+                }
             }
             mappedFrame.unmap();
         }
-        if (decoded.isNull())
+        if (decoded.isNull()) {
+            qWarning() << "Stronghold preview: unsupported frame conversion"
+                       << frame.pixelFormat();
             return;
+        }
 
         const QImage thumbnail = decoded.scaled(
             320, 320, Qt::KeepAspectRatio, Qt::SmoothTransformation);
