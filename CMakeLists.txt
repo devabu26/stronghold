@@ -58,7 +58,8 @@ add_executable(${PROJECT_NAME}
     backend/VaultManager.cpp
     ${QT_RESOURCES}
 )
-target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR} ${ARCHIVE_INCLUDE_DIR} ${POPPLER_QT5_INCLUDE_DIR})
+target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR} ${ARCHIVE_INCLUDE_DIR})
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${POPPLER_QT5_INCLUDE_DIR})
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
 target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 Qt5::Multimedia Qt5::Network ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY} ${POPPLER_QT5_LIBRARY} ${POPPLER_LIBRARY})
 
@@ -110,8 +111,8 @@ if(STRONGHOLD_BUILD_TESTS)
     target_include_directories(tst_VaultManager PRIVATE
         ${SODIUM_INCLUDE_DIR}
         ${ARCHIVE_INCLUDE_DIR}
-        ${POPPLER_QT5_INCLUDE_DIR}
     )
+    target_include_directories(tst_VaultManager SYSTEM PRIVATE ${POPPLER_QT5_INCLUDE_DIR})
     target_link_libraries(tst_VaultManager
         Qt5::Core Qt5::Gui Qt5::Multimedia Qt5::Network Qt5::Test
         ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY}
