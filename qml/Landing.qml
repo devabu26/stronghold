@@ -368,9 +368,17 @@ MainView {
         // creating another transfer so the two requests cannot overlap.
         if (activeTransfer !== null && activeTransfer !== undefined) {
             pendingImportRestart = true
-            if (activeTransfer.state === ContentTransfer.Aborted ||
-                    activeTransfer.state === ContentTransfer.Finalized) {
+            if (activeTransfer.state === ContentTransfer.Collected) {
+                // The provider has already handed over the item; finalize
+                // this completed transfer before opening the replacement.
                 activeTransfer.finalize()
+            } else if (activeTransfer.state === ContentTransfer.Aborted) {
+                activeTransfer.finalize()
+                activeTransfer = null
+                activeTransferHandled = false
+                pendingImportRestart = false
+                Qt.callLater(function() { root.requestImport() })
+            } else if (activeTransfer.state === ContentTransfer.Finalized) {
                 activeTransfer = null
                 activeTransferHandled = false
                 pendingImportRestart = false
@@ -508,6 +516,10 @@ MainView {
             }
             root.importFolderId = ""
             root.activeTransfer = null
+            if (root.pendingImportRestart) {
+                root.pendingImportRestart = false
+                Qt.callLater(function() { root.requestImport() })
+            }
         } else if (transfer.state === ContentTransfer.Aborted) {
             // A newly returned ContentTransfer can briefly report Aborted as
             // its default state before the provider has actually been opened.
