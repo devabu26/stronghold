@@ -33,6 +33,10 @@
 #include <QUuid>
 #include <QMimeDatabase>
 #include <QMimeType>
+#include <QImageWriter>
+#include <cmath>
+
+#include <poppler-qt5.h>
 #include <QRegularExpression>
 #include <QSet>
 #include <QHash>
@@ -65,6 +69,10 @@ const qint64 MaximumVideoPreviewBytes = 64 * 1024 * 1024;
 const qint64 MaximumVideoPlaybackBytes = 256 * 1024 * 1024;
 // Full-resolution image viewing is bounded to avoid excessive mobile memory use.
 const qint64 MaximumImageViewBytes = 32 * 1024 * 1024;
+// PDFs are rendered from memory; keep document size and page rasterisation bounded.
+const qint64 MaximumPdfBytes = 64 * 1024 * 1024;
+const qint64 MaximumPdfPagePixels = 8 * 1024 * 1024;
+const double MaximumPdfPageDimension = 2048.0;
 const QString VaultInfoFileName = QStringLiteral("vault.info");
 
 /** Best-effort wipe of this object's private QString storage. */
@@ -1322,6 +1330,172 @@ QString VaultManager::viewImage(const QString &fileId)
     return dataUrl;
 }
 
+
+int VaultManager::openPdf(const QString &fileId)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return 0;
+    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
+        setError(QStringLiteral("Unlock a vault before opening a PDF."));
+        return 0;
+    }
+
+    // Only one document is kept open at a time. Replacing it first releases
+    // the previous Poppler document and any renderer-side cached page data.
+    closePdfDocument();
+
+    qint64 sourceSize = -1;
+    bool isPdfEntry = false;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() != fileId)
+            continue;
+        const QString mimeType = item.value(QStringLiteral("mimeType")).toString();
+        const QString fileName = item.value(QStringLiteral("name")).toString();
+        isPdfEntry = mimeType.compare(QStringLiteral("application/pdf"),
+                                      Qt::CaseInsensitive) == 0 ||
+                     fileName.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive);
+        sourceSize = item.value(QStringLiteral("size")).toLongLong();
+        break;
+    }
+
+    if (!isPdfEntry) {
+        setError(QStringLiteral("The selected item is not a PDF document."));
+        return 0;
+    }
+    if (sourceSize <= 0 || sourceSize > MaximumPdfBytes) {
+        setError(QStringLiteral("This PDF is empty or exceeds the 64 MiB in-memory viewing limit."));
+        return 0;
+    }
+
+    QByteArray plaintext;
+    QString error;
+    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId, &plaintext, &error)) {
+        setError(error);
+        return 0;
+    }
+
+    // Reject mislabeled content before passing it to the PDF parser. PDF
+    // headers may legally follow a short prefix, so inspect the first 1 KiB.
+    if (plaintext.left(1024).indexOf("%PDF-") < 0) {
+        if (!plaintext.isEmpty())
+            sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+        plaintext.clear();
+        setError(QStringLiteral("The selected file does not contain a valid PDF header."));
+        return 0;
+    }
+
+    Poppler::Document *document = Poppler::Document::loadFromData(plaintext);
+    if (!plaintext.isEmpty())
+        sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+    plaintext.clear();
+
+    if (!document) {
+        setError(QStringLiteral("Stronghold could not read this PDF."));
+        return 0;
+    }
+    if (document->isLocked()) {
+        delete document;
+        setError(QStringLiteral("Password-protected PDFs are not supported yet."));
+        return 0;
+    }
+
+    const int pageCount = document->numPages();
+    if (pageCount <= 0 || pageCount > 100000) {
+        delete document;
+        setError(QStringLiteral("This PDF has an invalid or unsupported page count."));
+        return 0;
+    }
+
+    m_pdfDocument = document;
+    m_activePdfFileId = fileId;
+    return pageCount;
+}
+
+QString VaultManager::renderPdfPage(int pageNumber)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return QString();
+    if (!isUnlocked() || !m_pdfDocument || m_activePdfFileId.isEmpty()) {
+        setError(QStringLiteral("Open a PDF before rendering a page."));
+        return QString();
+    }
+    if (pageNumber < 0 || pageNumber >= m_pdfDocument->numPages()) {
+        setError(QStringLiteral("The requested PDF page does not exist."));
+        return QString();
+    }
+
+    std::unique_ptr<Poppler::Page> page(m_pdfDocument->page(pageNumber));
+    if (!page) {
+        setError(QStringLiteral("Could not read this PDF page."));
+        return QString();
+    }
+
+    const QSizeF pagePoints = page->pageSizeF();
+    if (pagePoints.width() <= 0.0 || pagePoints.height() <= 0.0) {
+        setError(QStringLiteral("This PDF page has invalid dimensions."));
+        return QString();
+    }
+
+    // Cap both the longest edge and total pixels before rendering. This avoids
+    // allocating huge bitmaps for unusual or maliciously oversized PDF pages.
+    double dpi = 96.0;
+    const double longestPointEdge = qMax(pagePoints.width(), pagePoints.height());
+    dpi = qMin(dpi, MaximumPdfPageDimension * 72.0 / longestPointEdge);
+    const double pixelBudgetDpi = std::sqrt(
+        static_cast<double>(MaximumPdfPagePixels) * 72.0 * 72.0 /
+        (pagePoints.width() * pagePoints.height()));
+    dpi = qMin(dpi, pixelBudgetDpi);
+    if (dpi < 12.0) {
+        setError(QStringLiteral("This PDF page is too large to render safely."));
+        return QString();
+    }
+
+    QImage image = page->renderToImage(dpi, dpi);
+    if (image.isNull()) {
+        setError(QStringLiteral("Could not render this PDF page."));
+        return QString();
+    }
+
+    QByteArray encoded;
+    QBuffer output(&encoded);
+    if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG")) {
+        if (!image.isNull())
+            sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+        setError(QStringLiteral("Could not encode the rendered PDF page."));
+        return QString();
+    }
+
+    // Best-effort cleanup of the raster and encoded page bytes. The QML image
+    // provider and Qt may retain their own transient copies until the viewer
+    // releases the data URL.
+    if (!image.isNull())
+        sodium_memzero(image.bits(), static_cast<size_t>(image.byteCount()));
+    image = QImage();
+    const QString dataUrl = QStringLiteral("data:image/png;base64,")
+        + QString::fromLatin1(encoded.toBase64());
+    if (!encoded.isEmpty())
+        sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+    encoded.clear();
+    return dataUrl;
+}
+
+void VaultManager::closePdf()
+{
+    closePdfDocument();
+}
+
+void VaultManager::closePdfDocument()
+{
+    m_activePdfFileId.clear();
+    if (m_pdfDocument) {
+        delete m_pdfDocument;
+        m_pdfDocument = nullptr;
+    }
+}
+
 bool VaultManager::startVideoPlayback(const QString &fileId)
 {
     clearError();
@@ -2362,6 +2536,7 @@ void VaultManager::lockVault()
 {
     if (m_importInProgress) { m_lockRequestedDuringImport = true; return; }
     stopVideoPlayback();
+    closePdfDocument();
     cancelVideoPreviews();
     if (m_externalTransferActive) {
         m_externalTransferActive = false;
