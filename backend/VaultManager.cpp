@@ -1862,6 +1862,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
         clearVideoPlayback();
         return false;
     }
+    qInfo() << "Stronghold: private video endpoint listening on loopback";
 
     QUrl playbackUrl;
     playbackUrl.setScheme(QStringLiteral("http"));
@@ -1953,6 +1954,7 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
     const QByteArray requestLine = it->request.left(it->request.indexOf("\r\n"));
     const QList<QByteArray> requestParts = requestLine.split(' ');
+    qInfo() << "Stronghold: received a private video HTTP request";
     if (requestParts.size() != 3 ||
         (requestParts.at(0) != "GET" && requestParts.at(0) != "HEAD")) {
         socket->write("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
