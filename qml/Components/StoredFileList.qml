@@ -116,6 +116,8 @@ ColumnLayout {
         }
     }
 
+    property bool statusMessageFading: false
+
     Label {
         id: statusMessage
         Layout.fillWidth: true
@@ -124,29 +126,47 @@ ColumnLayout {
         text: root.importMessage
         color: root.importMessage === VaultManager.lastError && VaultManager.lastError.length > 0
                ? theme.palette.normal.negative : theme.palette.normal.positive
-        opacity: root.importMessage.length > 0 ? 1 : 0
+        opacity: root.importMessage.length > 0 && !root.statusMessageFading ? 1 : 0
 
         Behavior on opacity {
             NumberAnimation {
-                duration: 1200
+                duration: 1400
                 easing.type: Easing.OutCubic
             }
         }
     }
 
-    // Fade brief success/error feedback after it has been visible.
+    // Keep feedback readable, then fade it out before clearing its text.
     Timer {
         id: statusMessageTimer
-        interval: 3500
+        interval: 5000
+        repeat: false
+        onTriggered: root.statusMessageFading = true
+    }
+
+    Timer {
+        id: clearStatusMessageTimer
+        interval: 1500
         repeat: false
         onTriggered: root.importMessage = ""
     }
 
-    onImportMessageChanged: {
-        if (root.importMessage.length > 0)
-            statusMessageTimer.restart()
+    onStatusMessageFadingChanged: {
+        if (root.statusMessageFading)
+            clearStatusMessageTimer.restart()
         else
+            clearStatusMessageTimer.stop()
+    }
+
+    onImportMessageChanged: {
+        if (root.importMessage.length > 0) {
+            root.statusMessageFading = false
+            statusMessageTimer.restart()
+        } else {
+            root.statusMessageFading = false
             statusMessageTimer.stop()
+            clearStatusMessageTimer.stop()
+        }
     }
 
     Label {
