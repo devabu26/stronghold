@@ -38,6 +38,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(bool unlocked READ isUnlocked NOTIFY unlockedChanged)
     Q_PROPERTY(bool externalTransferActive READ externalTransferActive NOTIFY externalTransferActiveChanged)
     Q_PROPERTY(QString externalVaultDirectory READ externalVaultDirectory NOTIFY externalVaultDirectoryChanged)
+    Q_PROPERTY(QStringList availableExternalStorageLocations READ availableExternalStorageLocations NOTIFY externalStorageLocationsChanged)
     Q_PROPERTY(QString activeVaultId READ activeVaultId NOTIFY activeVaultChanged)
     Q_PROPERTY(QString activeVaultName READ activeVaultName NOTIFY activeVaultChanged)
     Q_PROPERTY(QStringList availableVaultIds READ availableVaultIds NOTIFY vaultListChanged)
@@ -57,6 +58,7 @@ public:
     bool isUnlocked() const;
     bool externalTransferActive() const;
     QString externalVaultDirectory() const;
+    QStringList availableExternalStorageLocations() const;
     QString activeVaultId() const;
     QString activeVaultName() const;
     QStringList availableVaultIds() const;
@@ -73,6 +75,8 @@ public:
 
     /** Configure the persistent removable-media directory used for new vaults. */
     Q_INVOKABLE bool configureExternalVaultDirectory(const QString &directory);
+    /** Find mounted removable volumes with an accessible Documents directory. */
+    Q_INVOKABLE void refreshExternalStorageLocations();
 
     /** Scan vault metadata without opening or decrypting vault contents. */
     Q_INVOKABLE bool refreshVaults();
@@ -148,6 +152,7 @@ signals:
     void unlockedChanged();
     void externalTransferActiveChanged();
     void externalVaultDirectoryChanged();
+    void externalStorageLocationsChanged();
     void activeVaultChanged();
     void vaultListChanged();
     void recoveryKeyChanged();
@@ -176,6 +181,7 @@ private:
 
     QString m_dataDirectory;
     QString m_externalVaultDirectory;
+    QStringList m_availableExternalStorageLocations;
     QHash<QString, QString> m_vaultPaths;
     QStringList m_availableVaultIds;
     QStringList m_availableVaultNames;
