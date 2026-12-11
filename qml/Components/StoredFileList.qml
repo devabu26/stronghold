@@ -43,6 +43,11 @@ ColumnLayout {
                (file.mimeType && file.mimeType.indexOf("image/") === 0)
     }
 
+    function isPdfFile(file) {
+        return (file.mimeType && file.mimeType.toLowerCase() === "application/pdf") ||
+               (file.name && file.name.toLowerCase().slice(-4) === ".pdf")
+    }
+
     function isSelected(objectType, objectId) {
         for (var i = 0; i < root.selectedObjects.length; ++i) {
             if (root.selectedObjects[i].type === objectType &&
@@ -278,6 +283,7 @@ ColumnLayout {
                             anchors.bottomMargin: units.gu(1)
                             text: root.isVideoFile(modelData)
                                   ? i18n.tr("Video preview")
+                                  : root.isPdfFile(modelData) ? i18n.tr("PDF document")
                                   : i18n.tr("Preview unavailable")
                             opacity: 0.7
                             fontSize: "small"
@@ -323,7 +329,8 @@ ColumnLayout {
                     if (root.selectedObjects.length > 0) {
                         root.objectSelected("file", modelData.id, modelData.name)
                     } else if (root.isPhotoFile(modelData) ||
-                               root.isVideoFile(modelData)) {
+                               root.isVideoFile(modelData) ||
+                               root.isPdfFile(modelData)) {
                         root.fileActivated(modelData.id, modelData.name,
                                             modelData.mimeType)
                     }
