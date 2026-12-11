@@ -1607,17 +1607,17 @@ MainView {
         onCloseRequested: root.closeVideoViewer()
     }
 
-    // QVideoProbe can only receive decoded frames when the platform media
-    // backend has a video surface. Keep a tiny transparent surface attached
-    // to the muted preview player while thumbnails are being extracted.
+    // Keep a real VideoOutput attached to the preview player's documented
+    // mediaObject adapter. MediaHub needs this renderer surface before it can
+    // deliver frames to the C++ QVideoProbe used to create poster thumbnails.
     VideoOutput {
         id: previewVideoOutput
         x: -2
         y: -2
-        width: 2
-        height: 2
+        width: 16
+        height: 16
         opacity: 0.01
-        source: VaultManager.previewPlayer
+        source: VaultManager.previewVideoSource
         fillMode: VideoOutput.PreserveAspectFit
     }
 
