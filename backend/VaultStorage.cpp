@@ -864,6 +864,87 @@ bool VaultStorage::moveFileToFolder(const SecureKey &masterKey,
     return false;
 }
 
+bool VaultStorage::moveFolderToFolder(const SecureKey &masterKey,
+                                          const QString &folderId,
+                                          const QString &parentId,
+                                          QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!masterKey.isValid() || !validFileId(folderId) ||
+        (!parentId.isEmpty() && !validFileId(parentId))) {
+        setError(error, QStringLiteral("The selected folder or destination is invalid."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+
+    int movingIndex = -1;
+    int destinationIndex = -1;
+    for (int i = 0; i < m_folders.size(); ++i) {
+        if (m_folders[i].id == folderId)
+            movingIndex = i;
+        if (!parentId.isEmpty() && m_folders[i].id == parentId)
+            destinationIndex = i;
+    }
+    if (movingIndex < 0) {
+        setError(error, QStringLiteral("The requested folder is not in this vault."));
+        return false;
+    }
+    if (!parentId.isEmpty() && destinationIndex < 0) {
+        setError(error, QStringLiteral("The destination folder does not exist."));
+        return false;
+    }
+    if (folderId == parentId) {
+        setError(error, QStringLiteral("A folder cannot be moved inside itself."));
+        return false;
+    }
+
+    // Walk upward from the proposed parent. Encountering the moving folder
+    // would make it an ancestor of itself and create a hierarchy cycle.
+    QString ancestorId = parentId;
+    while (!ancestorId.isEmpty()) {
+        if (ancestorId == folderId) {
+            setError(error, QStringLiteral("A folder cannot be moved into one of its own subfolders."));
+            return false;
+        }
+        QString nextParent;
+        for (const VaultFolderEntry &folder : m_folders) {
+            if (folder.id == ancestorId) {
+                nextParent = folder.parentId;
+                break;
+            }
+        }
+        ancestorId = nextParent;
+    }
+
+    const QString folderName = m_folders[movingIndex].name;
+    for (const VaultFolderEntry &folder : m_folders) {
+        if (folder.id != folderId && folder.parentId == parentId &&
+            folder.name.compare(folderName, Qt::CaseInsensitive) == 0) {
+            setError(error, QStringLiteral("A folder with that name already exists in the destination."));
+            return false;
+        }
+    }
+
+    const QString previousParent = m_folders[movingIndex].parentId;
+    if (previousParent == parentId)
+        return true;
+
+    m_folders[movingIndex].parentId = parentId;
+    if (!saveIndex(masterKey, entries, error)) {
+        m_folders[movingIndex].parentId = previousParent;
+        return false;
+    }
+    return true;
+}
+
 bool VaultStorage::removeFolder(const SecureKey &masterKey,
                                 const QString &folderId, QString *error)
 {
