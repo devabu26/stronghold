@@ -56,6 +56,8 @@ Item {
             anchors.fill: parent
             source: VaultManager.playbackVideoSource
             fillMode: VideoOutput.PreserveAspectFit
+            // Match Multimedia Player's filtered video texture rendering.
+            smooth: true
             visible: true
             Component.onCompleted: console.log(
                 "Stronghold video UI: VideoOutput created; source =", source,
