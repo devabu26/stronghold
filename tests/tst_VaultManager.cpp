@@ -39,6 +39,7 @@ private slots:
     void opensPhotoAsTransientDataUrl();
     void rejectsPlaybackForPhoto();
     void importsZipFolderTreeDirectlyIntoVault();
+    void rejectsUnsafeZipPathsWithoutCreatingVaultEntries();
 };
 
 void VaultManagerTests::importsZipFolderTreeDirectlyIntoVault()
@@ -128,6 +129,44 @@ void VaultManagerTests::importsZipFolderTreeDirectlyIntoVault()
     QCOMPARE(importedFile.value(QStringLiteral("category")).toString(),
              QStringLiteral("Documents"));
     QVERIFY(QFileInfo::exists(zipPath));
+}
+
+void VaultManagerTests::rejectsUnsafeZipPathsWithoutCreatingVaultEntries()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    const QString zipPath = temporary.filePath(QStringLiteral("unsafe.zip"));
+    const QByteArray encodedZipPath = QFile::encodeName(zipPath);
+    struct archive *writer = archive_write_new();
+    QVERIFY(writer != nullptr);
+    QVERIFY(archive_write_set_format_zip(writer) == ARCHIVE_OK);
+    QVERIFY(archive_write_open_filename(writer, encodedZipPath.constData()) == ARCHIVE_OK);
+
+    const QByteArray contents("must not be imported");
+    struct archive_entry *entry = archive_entry_new();
+    archive_entry_set_pathname(entry, "../outside.txt");
+    archive_entry_set_filetype(entry, AE_IFREG);
+    archive_entry_set_perm(entry, 0600);
+    archive_entry_set_size(entry, contents.size());
+    QVERIFY(archive_write_header(writer, entry) == ARCHIVE_OK);
+    QCOMPARE(archive_write_data(writer, contents.constData(),
+                                static_cast<size_t>(contents.size())),
+             static_cast<la_ssize_t>(contents.size()));
+    archive_entry_free(entry);
+    QVERIFY(archive_write_close(writer) == ARCHIVE_OK);
+    QVERIFY(archive_write_free(writer) == ARCHIVE_OK);
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Unsafe ZIP test"),
+                                 QStringLiteral("zip-test-password"),
+                                 QStringLiteral("zip-test-password")),
+             qPrintable(manager.lastError()));
+    QVERIFY(!manager.importZipArchive(zipPath, QStringLiteral("Documents")));
+    QVERIFY(!manager.lastError().isEmpty());
+    QVERIFY(manager.folders().isEmpty());
+    QVERIFY(manager.files().isEmpty());
+    QVERIFY(!QFileInfo::exists(temporary.filePath(QStringLiteral("outside.txt"))));
 }
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
