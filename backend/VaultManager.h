@@ -166,6 +166,7 @@ private:
     void clearError();
     QString vaultPathForId(const QString &vaultId) const;
     bool externalStorageMounted() const;
+    bool externalVaultPathAvailable(const QString &vaultPath) const;
     bool ensureActiveStorageAvailable();
     void checkExternalStorageState();
     void startNextVideoPreview();
