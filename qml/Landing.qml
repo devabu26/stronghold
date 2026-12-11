@@ -466,11 +466,20 @@ MainView {
             return
 
         if (transfer.state === ContentTransfer.Collected) {
+            // Reading transfer.items in the Charged handler collects the
+            // provider's files. Keep the transfer alive until this state so
+            // Content Hub can complete its documented collect/finalize cycle.
             transfer.finalize()
-            // A queued '+' restart can proceed once the previous hand-off
-            // has been finalized by Content Hub.
-            if (pendingImportRestart) {
+            if (transfer === activeTransfer) {
                 activeTransfer = null
+                activeTransferHandled = false
+                importFolderId = ""
+                folderArchiveImport = false
+                VaultManager.setExternalTransferActive(false)
+            }
+            // A second '+' tap requests cancellation of the old transfer;
+            // only launch its replacement after Content Hub has finalized it.
+            if (pendingImportRestart) {
                 pendingImportRestart = false
                 Qt.callLater(function() { root.requestImport() })
             }
@@ -514,12 +523,9 @@ MainView {
                     : (items.length > 0 ? VaultManager.lastError
                                         : i18n.tr("The provider returned no files.")))
             }
-            root.importFolderId = ""
-            root.activeTransfer = null
-            if (root.pendingImportRestart) {
-                root.pendingImportRestart = false
-                Qt.callLater(function() { root.requestImport() })
-            }
+            // Do not clear activeTransfer here. Accessing transfer.items
+            // moves Content Hub to Collected; that state must remain observed
+            // so we can finalize the hand-off and release the transfer hint.
         } else if (transfer.state === ContentTransfer.Aborted) {
             // A newly returned ContentTransfer can briefly report Aborted as
             // its default state before the provider has actually been opened.
@@ -533,6 +539,8 @@ MainView {
             root.importFolderId = ""
             root.folderArchiveImport = false
             root.activeTransfer = null
+            root.activeTransferHandled = false
+            VaultManager.setExternalTransferActive(false)
             if (root.pendingImportRestart) {
                 // Start the replacement only after Content Hub confirms the
                 // previous request is aborted, avoiding overlapping transfers.
