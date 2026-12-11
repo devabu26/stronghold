@@ -31,6 +31,7 @@ ColumnLayout {
     signal moveRequested(string fileId)
     signal deleteFolderRequested(string folderId, string folderName)
     signal objectSelected(string objectType, string objectId, string objectName)
+    signal fileActivated(string fileId, string fileName, string mimeType)
 
     function isVideoFile(file) {
         return file.category === "Videos" ||
@@ -210,8 +211,12 @@ ColumnLayout {
                 onClicked: {
                     if (longPressTriggered)
                         return
-                    if (root.selectedObjects.length > 0)
+                    if (root.selectedObjects.length > 0) {
                         root.objectSelected("file", modelData.id, modelData.name)
+                    } else if (root.isPhotoFile(modelData)) {
+                        root.fileActivated(modelData.id, modelData.name,
+                                           modelData.mimeType)
+                    }
                 }
             }
 
