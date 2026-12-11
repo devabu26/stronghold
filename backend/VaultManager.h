@@ -306,6 +306,18 @@ private:
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
     VideoOutputSource *m_playbackVideoSource = nullptr;
+    // Temporary playback-only probe: count decoded frames without mapping or copying them.
+    QVideoProbe *m_playbackProbe = nullptr;
+    QTimer *m_playbackFrameReportTimer = nullptr;
+    QElapsedTimer m_playbackFrameClock;
+    QElapsedTimer m_playbackFrameReportClock;
+    qint64 m_playbackLastFrameMs = -1;
+    qint64 m_playbackFrameGapTotalMs = 0;
+    qint64 m_playbackFrameGapMaxMs = 0;
+    qint64 m_playbackFrameCount = 0;
+    int m_playbackFrameWidth = 0;
+    int m_playbackFrameHeight = 0;
+    int m_playbackPixelFormat = -1;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     QByteArray m_playbackToken;
