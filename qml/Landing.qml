@@ -49,6 +49,28 @@ MainView {
     property var pendingMoveObjects: []
     property var pendingDeleteObjects: []
 
+    function openImage(fileId, fileName, mimeType) {
+        if (!VaultManager.unlocked || imageViewer.opened)
+            return
+        var dataUrl = VaultManager.viewImage(fileId)
+        if (!dataUrl || dataUrl.length === 0) {
+            importMessage = VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not open this image.")
+            return
+        }
+        imageViewer.fileName = fileName
+        imageViewer.imageDataUrl = dataUrl
+        imageViewer.resetView()
+        imageViewer.opened = true
+    }
+
+    function closeImageViewer() {
+        imageViewer.opened = false
+        imageViewer.imageDataUrl = ""
+        imageViewer.fileName = ""
+        imageViewer.resetView()
+    }
+
     function showVaults() {
         root.clearSelection()
         screen = "vaults"
@@ -907,6 +929,7 @@ MainView {
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
+                    onFileActivated: root.openImage(fileId, fileName, mimeType)
                     visible: root.screen === "all"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -926,6 +949,7 @@ MainView {
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
+                    onFileActivated: root.openImage(fileId, fileName, mimeType)
                     visible: root.screen === "photos"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -945,6 +969,7 @@ MainView {
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
+                    onFileActivated: root.openImage(fileId, fileName, mimeType)
                     visible: root.screen === "videos"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -964,6 +989,7 @@ MainView {
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
+                    onFileActivated: root.openImage(fileId, fileName, mimeType)
                     visible: root.screen === "files"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -1035,12 +1061,22 @@ MainView {
     }
 
 
+    // Full-screen image viewer adapted from Astro's gesture-based viewer.
+    // Its source is a transient in-memory data URL, never a plaintext disk path.
+    ImageViewer {
+        id: imageViewer
+        anchors.fill: parent
+        z: 1000
+        onCloseRequested: root.closeImageViewer()
+    }
+
     // C++ locks the vault as soon as the application becomes inactive.
     // Reflect that state immediately in the UI and discard transient inputs.
     Connections {
         target: VaultManager
         onUnlockedChanged: {
             if (!VaultManager.unlocked) {
+                root.closeImageViewer()
                 root.screen = "vaults"
                 root.selectedVaultId = ""
                 root.useRecoveryKey = false
