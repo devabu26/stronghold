@@ -10,6 +10,7 @@ import Lomiri.Components.Popups 1.3
 import QtQuick.Layouts 1.3
 import Ubuntu.Content 0.1
 import "Pages" as Pages
+import "Components" as Components
 
 MainView {
     id: root
@@ -1063,7 +1064,7 @@ MainView {
 
     // Full-screen image viewer adapted from Astro's gesture-based viewer.
     // Its source is a transient in-memory data URL, never a plaintext disk path.
-    ImageViewer {
+    Components.ImageViewer {
         id: imageViewer
         anchors.fill: parent
         z: 1000
