@@ -11,62 +11,81 @@ import Lomiri.Components.Popups 1.3
 Dialog {
     id: settingsDialog
     title: i18n.tr("Settings")
-    text: i18n.tr("Configure removable storage for vaults.")
+    text: i18n.tr("Configure Stronghold application settings.")
+
+    // The SD-card controls stay collapsed until the user opens this section.
+    property bool externalStorageExpanded: false
 
     // Keep the latest storage action result visible until the dialog closes.
     property string externalTestResult: ""
 
-    Label {
-        width: parent.width
-        wrapMode: Text.WordWrap
-        text: i18n.tr("External vault folder (must be inside the SD card's Documents directory). New vaults will be created there.")
-    }
-
-    TextField {
-        id: externalVaultPathField
-        width: parent.width
-        text: VaultManager.externalVaultDirectory
-        placeholderText: "/media/phablet/VIT/Documents/Stronghold"
-        inputMethodHints: Qt.ImhNoPredictiveText
-    }
-
     Button {
         width: parent.width
-        text: i18n.tr("Save external vault location")
-        onClicked: {
-            if (VaultManager.configureExternalVaultDirectory(externalVaultPathField.text)) {
-                settingsDialog.externalTestResult =
-                        externalVaultPathField.text.trim().length > 0
-                        ? i18n.tr("External vault location saved. New vaults will be stored there.")
-                        : i18n.tr("External vault storage disabled. Existing external vaults remain on the card.")
-            } else {
-                settingsDialog.externalTestResult = VaultManager.lastError
-            }
-        }
+        text: settingsDialog.externalStorageExpanded
+              ? i18n.tr("SD card storage  ▴")
+              : i18n.tr("SD card storage  ▾")
+        onClicked: settingsDialog.externalStorageExpanded =
+                       !settingsDialog.externalStorageExpanded
     }
 
-    Button {
+    // Group all removable-storage controls inside the expandable section.
+    Column {
         width: parent.width
-        text: i18n.tr("Test SD card access")
-        onClicked: {
-            settingsDialog.externalTestResult = ""
-            if (VaultManager.testExternalStorageAccess()) {
-                settingsDialog.externalTestResult =
-                        i18n.tr("SD card read/write test succeeded. Temporary test data was removed.")
-            } else {
-                settingsDialog.externalTestResult = VaultManager.lastError
+        spacing: units.gu(1)
+        visible: settingsDialog.externalStorageExpanded
+
+        Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: i18n.tr("External vault folder (must be inside the SD card's Documents directory). New vaults will be created there.")
+        }
+
+        TextField {
+            id: externalVaultPathField
+            width: parent.width
+            text: VaultManager.externalVaultDirectory
+            placeholderText: "/media/phablet/VIT/Documents/Stronghold"
+            inputMethodHints: Qt.ImhNoPredictiveText
+        }
+
+        Button {
+            width: parent.width
+            text: i18n.tr("Save external vault location")
+            onClicked: {
+                if (VaultManager.configureExternalVaultDirectory(externalVaultPathField.text)) {
+                    settingsDialog.externalTestResult =
+                            externalVaultPathField.text.trim().length > 0
+                            ? i18n.tr("External vault location saved. New vaults will be stored there.")
+                            : i18n.tr("External vault storage disabled. Existing external vaults remain on the card.")
+                } else {
+                    settingsDialog.externalTestResult = VaultManager.lastError
+                }
             }
         }
-    }
 
-    Label {
-        width: parent.width
-        visible: settingsDialog.externalTestResult.length > 0
-        wrapMode: Text.WordWrap
-        text: settingsDialog.externalTestResult
-        color: settingsDialog.externalTestResult.indexOf(i18n.tr("succeeded")) >= 0
-               ? theme.palette.normal.positive
-               : theme.palette.normal.negative
+        Button {
+            width: parent.width
+            text: i18n.tr("Test SD card access")
+            onClicked: {
+                settingsDialog.externalTestResult = ""
+                if (VaultManager.testExternalStorageAccess()) {
+                    settingsDialog.externalTestResult =
+                            i18n.tr("SD card read/write test succeeded. Temporary test data was removed.")
+                } else {
+                    settingsDialog.externalTestResult = VaultManager.lastError
+                }
+            }
+        }
+
+        Label {
+            width: parent.width
+            visible: settingsDialog.externalTestResult.length > 0
+            wrapMode: Text.WordWrap
+            text: settingsDialog.externalTestResult
+            color: settingsDialog.externalTestResult.indexOf(i18n.tr("succeeded")) >= 0
+                   ? theme.palette.normal.positive
+                   : theme.palette.normal.negative
+        }
     }
 
     Button {
