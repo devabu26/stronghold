@@ -45,6 +45,7 @@ MainView {
     property string selectedObjectName: ""
 
     function showVaults() {
+        root.clearSelection()
         screen = "vaults"
         selectedVaultId = ""
         useRecoveryKey = false
@@ -939,6 +940,7 @@ MainView {
                 onClicked: {
                     if (VaultManager.moveFileToFolder(root.pendingMoveFileId, "")) {
                         root.importMessage = i18n.tr("File moved.")
+                        root.clearSelection()
                         root.pendingMoveFileId = ""
                         root.moveDialogObject = null
                         PopupUtils.close(fileMoveDialog)
