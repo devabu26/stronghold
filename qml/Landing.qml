@@ -823,7 +823,7 @@ MainView {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: i18n.tr("Choose a name and a strong password. Your password cannot be recovered by Stronghold.")
+                        text: i18n.tr("Choose a name and a password of at least 8 characters. A longer, unique password is safer. Stronghold cannot recover a forgotten password.")
                     }
                     TextField {
                         id: vaultNameField
