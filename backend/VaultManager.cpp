@@ -16,6 +16,7 @@
 #include <QVideoProbe>
 #include <QTimer>
 #include <QImage>
+#include <QImageReader>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -780,7 +781,6 @@ QString VaultManager::viewImage(const QString &fileId)
         return QString();
     }
 
-    QString mimeType;
     qint64 sourceSize = -1;
     bool found = false;
     for (const QVariant &value : m_files) {
@@ -788,9 +788,6 @@ QString VaultManager::viewImage(const QString &fileId)
         if (item.value(QStringLiteral("id")).toString() != fileId)
             continue;
         found = true;
-        // Image viewing is based on the authenticated file MIME type, not
-        // the folder/category in which the user has organised the file.
-        mimeType = item.value(QStringLiteral("mimeType")).toString().toLower();
         sourceSize = item.value(QStringLiteral("size")).toLongLong();
         break;
     }
@@ -804,26 +801,45 @@ QString VaultManager::viewImage(const QString &fileId)
         return QString();
     }
 
-    // Use a conservative raster-image allowlist. SVG is intentionally excluded
-    // because it can reference external resources and is not needed for photos.
-    static const QStringList supportedTypes = {
-        QStringLiteral("image/jpeg"),
-        QStringLiteral("image/png"),
-        QStringLiteral("image/gif"),
-        QStringLiteral("image/webp"),
-        QStringLiteral("image/bmp"),
-        QStringLiteral("image/tiff"),
-        QStringLiteral("image/x-icon")
-    };
-    if (!supportedTypes.contains(mimeType)) {
-        setError(QStringLiteral("This image format is not supported by the viewer."));
-        return QString();
-    }
-
     QByteArray plaintext;
     QString error;
     if (!m_activeStorage->readFileToMemory(m_masterKey, fileId, &plaintext, &error)) {
         setError(error);
+        return QString();
+    }
+
+    // Detect the actual encoded image format from its bytes rather than
+    // trusting imported MIME metadata, which can be generic or inconsistent.
+    // QImageReader keeps SVG and non-image payloads out of this raster viewer.
+    QBuffer sourceBuffer(&plaintext);
+    QByteArray imageFormat;
+    if (sourceBuffer.open(QIODevice::ReadOnly)) {
+        QImageReader reader(&sourceBuffer);
+        if (reader.canRead())
+            imageFormat = reader.format().toLower();
+    }
+
+    QString detectedMimeType;
+    if (imageFormat == "jpg" || imageFormat == "jpeg")
+        detectedMimeType = QStringLiteral("image/jpeg");
+    else if (imageFormat == "png")
+        detectedMimeType = QStringLiteral("image/png");
+    else if (imageFormat == "gif")
+        detectedMimeType = QStringLiteral("image/gif");
+    else if (imageFormat == "webp")
+        detectedMimeType = QStringLiteral("image/webp");
+    else if (imageFormat == "bmp")
+        detectedMimeType = QStringLiteral("image/bmp");
+    else if (imageFormat == "tif" || imageFormat == "tiff")
+        detectedMimeType = QStringLiteral("image/tiff");
+    else if (imageFormat == "ico")
+        detectedMimeType = QStringLiteral("image/x-icon");
+
+    if (detectedMimeType.isEmpty()) {
+        if (!plaintext.isEmpty())
+            sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+        plaintext.clear();
+        setError(QStringLiteral("This file is not a supported raster image or its image decoder is unavailable."));
         return QString();
     }
 
@@ -834,7 +850,7 @@ QString VaultManager::viewImage(const QString &fileId)
         sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
     plaintext.clear();
 
-    QString dataUrl = QStringLiteral("data:") + mimeType
+    const QString dataUrl = QStringLiteral("data:") + detectedMimeType
         + QStringLiteral(";base64,") + QString::fromLatin1(encoded);
     if (!encoded.isEmpty())
         sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
