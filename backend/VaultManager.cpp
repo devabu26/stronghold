@@ -600,6 +600,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         if (ptsUs < 0) {
             ++m_playbackInvalidPtsCount;
         } else {
+            ++m_playbackValidPtsCount;
             if (m_playbackLastFramePtsUs >= 0) {
                 const qint64 ptsGapUs = ptsUs - m_playbackLastFramePtsUs;
                 if (ptsGapUs > 0) {
@@ -639,7 +640,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 << "fps" << (m_playbackFrameCount * 1000 / elapsed)
                 << "arrival gap avg/max ms" << averageGap << m_playbackFrameGapMaxMs
                 << "PTS gap avg/max ms" << averagePtsGapMs << maximumPtsGapMs
-                << "PTS valid/invalid" << (m_playbackPtsFrameCount + 1)
+                << "PTS valid/invalid" << m_playbackValidPtsCount
                 << m_playbackInvalidPtsCount
                 << "PTS discontinuities" << m_playbackPtsDiscontinuities
                 << "size" << m_playbackFrameWidth << "x" << m_playbackFrameHeight
@@ -657,6 +658,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         m_playbackPtsGapTotalUs = 0;
         m_playbackPtsGapMaxUs = 0;
         m_playbackPtsFrameCount = 0;
+        m_playbackValidPtsCount = 0;
         m_playbackInvalidPtsCount = 0;
         m_playbackPtsDiscontinuities = 0;
     });
@@ -2377,6 +2379,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     m_playbackPtsGapTotalUs = 0;
     m_playbackPtsGapMaxUs = 0;
     m_playbackPtsFrameCount = 0;
+    m_playbackValidPtsCount = 0;
     m_playbackInvalidPtsCount = 0;
     m_playbackPtsDiscontinuities = 0;
     m_playbackFrameWidth = 0;
