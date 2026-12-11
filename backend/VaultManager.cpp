@@ -532,21 +532,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             message = QStringLiteral("The device media backend could not play this video.");
         setError(QStringLiteral("Video playback failed: %1").arg(message));
     });
-    // Observe the full-screen player independently of the UI controls. These
-    // signals distinguish source/network failures from missing decoded frames.
-    m_playbackProbe = new QVideoProbe(this);
-    if (!m_playbackProbe->setSource(m_playbackPlayer))
-        qWarning() << "Stronghold video: could not attach playback frame probe";
-    connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
-            this, [this](const QVideoFrame &frame) {
-        static bool firstFrameLogged = false;
-        if (!firstFrameLogged) {
-            qInfo() << "Stronghold video: first decoded playback frame"
-                    << frame.width() << "x" << frame.height()
-                    << "pixel format" << frame.pixelFormat();
-            firstFrameLogged = true;
-        }
-    });
+    // Do not attach a QVideoProbe to the full-screen player. VideoOutput
+    // already owns the render path; an additional per-frame probe adds work
+    // on lower-powered devices without contributing to normal playback.
     connect(m_playbackPlayer, &QMediaPlayer::stateChanged,
             this, [](QMediaPlayer::State state) {
         qInfo() << "Stronghold video: player state" << state;
