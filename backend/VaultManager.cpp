@@ -133,7 +133,34 @@ QString removableMountRoot(const QString &path)
             bestMatch = mountPoint;
     }
 
-    return bestMatch;
+    if (!bestMatch.isEmpty())
+        return bestMatch;
+
+    // Some Ubuntu Touch app sandboxes expose a mountinfo view that omits
+    // the removable mount even though AppArmor permits access to it. As a
+    // fallback, walk upward using filesystem device IDs. The mount root is
+    // the first /media ancestor whose parent is on a different device.
+    QString current = canonicalPath;
+    while (current.startsWith(QStringLiteral("/media/"))) {
+        struct stat currentStat;
+        if (::stat(QFile::encodeName(current).constData(), &currentStat) != 0)
+            return QString();
+
+        const QString parent = QFileInfo(current).absolutePath();
+        if (parent == current || !parent.startsWith(QStringLiteral("/media")))
+            return QString();
+
+        struct stat parentStat;
+        if (::stat(QFile::encodeName(parent).constData(), &parentStat) != 0)
+            return QString();
+
+        if (currentStat.st_dev != parentStat.st_dev)
+            return current;
+
+        current = parent;
+    }
+
+    return QString();
 }
 
 /** Validate the random 128-bit lowercase hexadecimal directory identifier. */
