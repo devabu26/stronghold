@@ -143,6 +143,15 @@ Dialog {
         }
     }
 
+    Connections {
+        target: VaultManager
+        onExternalStorageLocationsChanged: {
+            settingsDialog.selectedStorageIndex =
+                    VaultManager.availableExternalStorageLocations.indexOf(
+                        VaultManager.externalVaultDirectory)
+        }
+    }
+
     Component.onCompleted: {
         VaultManager.refreshExternalStorageLocations()
         settingsDialog.selectedStorageIndex =
