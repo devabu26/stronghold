@@ -32,6 +32,16 @@ ColumnLayout {
     signal deleteFolderRequested(string folderId, string folderName)
     signal objectSelected(string objectType, string objectId, string objectName)
 
+    function isVideoFile(file) {
+        return file.category === "Videos" ||
+               (file.mimeType && file.mimeType.indexOf("video/") === 0)
+    }
+
+    function isPhotoFile(file) {
+        return file.category === "Photos" ||
+               (file.mimeType && file.mimeType.indexOf("image/") === 0)
+    }
+
     function isSelected(objectType, objectId) {
         for (var i = 0; i < root.selectedObjects.length; ++i) {
             if (root.selectedObjects[i].type === objectType &&
@@ -151,9 +161,11 @@ ColumnLayout {
         onUnlockedChanged: {
             if (!VaultManager.unlocked) {
                 root.videoPreviews = ({})
-            } else if (root.mediaType === "videos") {
-                for (var i = 0; i < root.files.length; ++i)
-                    VaultManager.requestVideoPreview(root.files[i].id)
+            } else if (root.mediaType === "videos" || root.mediaType === "all") {
+                for (var i = 0; i < root.files.length; ++i) {
+                    if (root.mediaType === "videos" || root.isVideoFile(root.files[i]))
+                        VaultManager.requestVideoPreview(root.files[i].id)
+                }
             }
         }
         onVideoPreviewReady: {
@@ -215,8 +227,12 @@ ColumnLayout {
                     Image {
                         id: photoThumbnail
                         anchors.fill: parent
-                        visible: root.mediaType === "photos" && source.toString().length > 0
-                        source: root.mediaType === "photos" && VaultManager.unlocked
+                        visible: (root.mediaType === "photos" ||
+                                  (root.mediaType === "all" && root.isPhotoFile(modelData))) &&
+                                 source.toString().length > 0
+                        source: (root.mediaType === "photos" ||
+                                 (root.mediaType === "all" && root.isPhotoFile(modelData))) &&
+                                VaultManager.unlocked
                                 ? VaultManager.previewImage(modelData.id) : ""
                         fillMode: Image.PreserveAspectFit
                         asynchronous: false
@@ -226,7 +242,8 @@ ColumnLayout {
                     Image {
                         id: videoThumbnail
                         anchors.fill: parent
-                        visible: root.mediaType === "videos" &&
+                        visible: (root.mediaType === "videos" ||
+                                  (root.mediaType === "all" && root.isVideoFile(modelData))) &&
                                  root.videoPreviews[modelData.id] !== undefined &&
                                  root.videoPreviews[modelData.id].length > 0
                         source: VaultManager.unlocked && visible
@@ -246,14 +263,15 @@ ColumnLayout {
                             anchors.centerIn: parent
                             width: units.gu(6)
                             height: units.gu(6)
-                            name: root.mediaType === "videos" ? "media-playback-start" : "document"
+                            name: root.isVideoFile(modelData) ? "media-playback-start" :
+                                  root.isPhotoFile(modelData) ? "image" : "document"
                             color: theme.palette.normal.baseText
                         }
                         Label {
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: units.gu(1)
-                            text: root.mediaType === "videos"
+                            text: root.isVideoFile(modelData)
                                   ? i18n.tr("Video preview")
                                   : i18n.tr("Preview unavailable")
                             opacity: 0.7
@@ -262,7 +280,8 @@ ColumnLayout {
                     }
 
                     Component.onCompleted: {
-                        if (root.mediaType === "videos")
+                        if (root.mediaType === "videos" ||
+                                (root.mediaType === "all" && root.isVideoFile(modelData)))
                             VaultManager.requestVideoPreview(modelData.id)
                     }
                 }
