@@ -32,6 +32,7 @@ MainView {
     property string currentFolderName: ""
     property var folderHistory: []
     property string importFolderId: ""
+    property string activeVideoFileId: ""
     property string pendingMoveFileId: ""
     property string pendingMoveFolderId: ""
     property string pendingMoveObjectType: "file"
@@ -80,6 +81,7 @@ MainView {
                     ? VaultManager.lastError : i18n.tr("Could not play this video.")
             return
         }
+        activeVideoFileId = fileId
         videoViewer.fileName = fileName
         videoViewer.opened = true
     }
@@ -88,6 +90,9 @@ MainView {
         videoViewer.opened = false
         videoViewer.fileName = ""
         VaultManager.stopVideoPlayback()
+        if (VaultManager.unlocked && activeVideoFileId.length > 0)
+            VaultManager.requestVideoPreview(activeVideoFileId)
+        activeVideoFileId = ""
     }
 
     function showVaults() {
