@@ -38,7 +38,7 @@ int main(int argc, char *argv[])
     // exception so an abandoned picker cannot leave the vault open forever.
     QTimer transferReturnTimeout;
     transferReturnTimeout.setSingleShot(true);
-    transferReturnTimeout.setInterval(120000);
+    transferReturnTimeout.setInterval(300000);
 
     QObject::connect(&transferReturnTimeout, &QTimer::timeout,
                      &vaultManager, [&vaultManager]() {
