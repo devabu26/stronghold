@@ -1971,14 +1971,16 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
     const QByteArray expectedPath = "/" + m_playbackToken + "/media."
         + m_playbackExtension.toLatin1();
+    const QByteArray &activeVideoData = !m_activeVideoPreviewId.isEmpty()
+        ? m_videoPlaintext : m_playbackPlaintext;
     if (requestParts.at(1) != expectedPath || m_playbackToken.isEmpty() ||
-        m_playbackPlaintext.isEmpty()) {
+        activeVideoData.isEmpty()) {
         socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         socket->disconnectFromHost();
         return;
     }
 
-    const qint64 totalSize = m_playbackPlaintext.size();
+    const qint64 totalSize = activeVideoData.size();
     qint64 firstByte = 0;
     qint64 lastByte = totalSize - 1;
     bool partial = false;
@@ -2074,8 +2076,14 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // bounded chunks rather than duplicating the complete video per request.
     while (it->remaining > 0 && socket->bytesToWrite() < 128 * 1024) {
         const qint64 chunkSize = qMin<qint64>(64 * 1024, it->remaining);
+        const QByteArray &activeVideoData = !m_activeVideoPreviewId.isEmpty()
+            ? m_videoPlaintext : m_playbackPlaintext;
+        if (activeVideoData.isEmpty() || it->offset >= activeVideoData.size()) {
+            socket->abort();
+            return;
+        }
         const qint64 written = socket->write(
-            m_playbackPlaintext.constData() + it->offset, chunkSize);
+            activeVideoData.constData() + it->offset, chunkSize);
         if (written <= 0) {
             if (written < 0)
                 socket->abort();
@@ -2167,7 +2175,7 @@ void VaultManager::startNextVideoPreview()
     if (!QRegularExpression(QStringLiteral("^[a-z0-9]{1,8}$")).match(extension).hasMatch())
         extension = QStringLiteral("bin");
 
-    QByteArray tokenBytes(32, '\\0');
+    QByteArray tokenBytes(32, '\0');
     randombytes_buf(tokenBytes.data(), static_cast<size_t>(tokenBytes.size()));
     m_playbackToken = tokenBytes.toHex();
     sodium_memzero(tokenBytes.data(), static_cast<size_t>(tokenBytes.size()));
@@ -2206,6 +2214,25 @@ void VaultManager::finishVideoPreview(const QString &dataUrl)
     m_videoPlayer->stop();
     m_videoPlayer->setMedia(QMediaContent());
     m_videoBuffer->close();
+    // Stop accepting requests before wiping the preview's bearer token and
+    // decrypted bytes. Preview and full playback never share the endpoint.
+    if (m_playbackServer)
+        m_playbackServer->close();
+    const QList<QTcpSocket *> previewClients = m_playbackClients.keys();
+    m_playbackClients.clear();
+    for (QTcpSocket *socket : previewClients) {
+        if (socket) {
+            socket->abort();
+            socket->deleteLater();
+        }
+    }
+    if (!m_playbackToken.isEmpty())
+        sodium_memzero(m_playbackToken.data(),
+                       static_cast<size_t>(m_playbackToken.size()));
+    m_playbackToken.clear();
+    m_playbackMimeType.clear();
+    m_playbackExtension.clear();
+
 
     if (!m_videoPlaintext.isEmpty())
         sodium_memzero(m_videoPlaintext.data(),
@@ -2224,6 +2251,25 @@ void VaultManager::cancelVideoPreviews()
     m_videoPlayer->stop();
     m_videoPlayer->setMedia(QMediaContent());
     m_videoBuffer->close();
+    // Stop accepting requests before wiping the preview's bearer token and
+    // decrypted bytes. Preview and full playback never share the endpoint.
+    if (m_playbackServer)
+        m_playbackServer->close();
+    const QList<QTcpSocket *> previewClients = m_playbackClients.keys();
+    m_playbackClients.clear();
+    for (QTcpSocket *socket : previewClients) {
+        if (socket) {
+            socket->abort();
+            socket->deleteLater();
+        }
+    }
+    if (!m_playbackToken.isEmpty())
+        sodium_memzero(m_playbackToken.data(),
+                       static_cast<size_t>(m_playbackToken.size()));
+    m_playbackToken.clear();
+    m_playbackMimeType.clear();
+    m_playbackExtension.clear();
+
 
     if (!m_videoPlaintext.isEmpty())
         sodium_memzero(m_videoPlaintext.data(),
