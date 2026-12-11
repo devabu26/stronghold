@@ -200,27 +200,6 @@ ColumnLayout {
             border.color: root.isSelected("file", modelData.id) ? "#1687ff"
                           : theme.palette.normal.baseText
 
-            MouseArea {
-                anchors.fill: parent
-                property bool longPressTriggered: false
-                onPressed: longPressTriggered = false
-                onPressAndHold: {
-                    longPressTriggered = true
-                    root.objectSelected("file", modelData.id, modelData.name)
-                }
-                onClicked: {
-                    if (longPressTriggered)
-                        return
-                    if (root.selectedObjects.length > 0) {
-                        root.objectSelected("file", modelData.id, modelData.name)
-                    } else if (root.isPhotoFile(modelData) ||
-                               root.isVideoFile(modelData)) {
-                        root.fileActivated(modelData.id, modelData.name,
-                                           modelData.mimeType)
-                    }
-                }
-            }
-
             Column {
                 anchors.fill: parent
                 anchors.margins: units.gu(1)
@@ -304,6 +283,30 @@ ColumnLayout {
                     opacity: 0.7
                     fontSize: "small"
                     elide: Text.ElideRight
+                }
+            }
+
+            // Keep the activation/long-press surface above the thumbnail,
+            // icon and labels so taps on the visible icon also open the item.
+            MouseArea {
+                anchors.fill: parent
+                z: 10
+                property bool longPressTriggered: false
+                onPressed: longPressTriggered = false
+                onPressAndHold: {
+                    longPressTriggered = true
+                    root.objectSelected("file", modelData.id, modelData.name)
+                }
+                onClicked: {
+                    if (longPressTriggered)
+                        return
+                    if (root.selectedObjects.length > 0) {
+                        root.objectSelected("file", modelData.id, modelData.name)
+                    } else if (root.isPhotoFile(modelData) ||
+                               root.isVideoFile(modelData)) {
+                        root.fileActivated(modelData.id, modelData.name,
+                                            modelData.mimeType)
+                    }
                 }
             }
         }
