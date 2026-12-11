@@ -30,6 +30,7 @@ private slots:
     void importsFileAndPreservesOriginal();
     void deletesImportedFileOnlyAfterExplicitRequest();
     void createsNestedFoldersAndOrganisesImportedFiles();
+    void foldersRemainInTheirLibraryCategory();
 };
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
@@ -402,6 +403,81 @@ void VaultManagerTests::createsNestedFoldersAndOrganisesImportedFiles()
     QVERIFY2(manager.removeFolder(archiveId), qPrintable(manager.lastError()));
     QVERIFY(manager.folders().isEmpty());
     QVERIFY(QFileInfo::exists(sourcePath));
+}
+
+void VaultManagerTests::foldersRemainInTheirLibraryCategory()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Category Test"),
+                                 QStringLiteral("category test password"),
+                                 QStringLiteral("category test password")),
+             qPrintable(manager.lastError()));
+
+    QVERIFY2(manager.createFolder(QStringLiteral("Apple"), QString(),
+                                  QStringLiteral("Photos")),
+             qPrintable(manager.lastError()));
+    QVERIFY2(manager.createFolder(QStringLiteral("Clips"), QString(),
+                                  QStringLiteral("Videos")),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.folders().size(), 2);
+
+    QString photoFolderId;
+    QString videoFolderId;
+    for (const QVariant &value : manager.folders()) {
+        const QVariantMap folder = value.toMap();
+        if (folder.value(QStringLiteral("name")).toString() == QStringLiteral("Apple")) {
+            photoFolderId = folder.value(QStringLiteral("id")).toString();
+            QCOMPARE(folder.value(QStringLiteral("category")).toString(),
+                     QStringLiteral("Photos"));
+        } else if (folder.value(QStringLiteral("name")).toString() == QStringLiteral("Clips")) {
+            videoFolderId = folder.value(QStringLiteral("id")).toString();
+            QCOMPARE(folder.value(QStringLiteral("category")).toString(),
+                     QStringLiteral("Videos"));
+        }
+    }
+    QVERIFY(!photoFolderId.isEmpty());
+    QVERIFY(!videoFolderId.isEmpty());
+
+    QVERIFY2(manager.createFolder(QStringLiteral("iPhone"), photoFolderId,
+                                  QStringLiteral("Photos")),
+             qPrintable(manager.lastError()));
+    QCOMPARE(manager.folders().size(), 3);
+    QVERIFY(!manager.createFolder(QStringLiteral("Wrong category"), photoFolderId,
+                                  QStringLiteral("Videos")));
+    QVERIFY(!manager.moveFolderToFolder(photoFolderId, videoFolderId));
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("note.txt"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write("note"), qint64(4));
+    source.close();
+
+    QVERIFY2(manager.importFile(sourcePath, QStringLiteral("note.txt"),
+                                QStringLiteral("text/plain"),
+                                QStringLiteral("Documents"), QString()),
+             qPrintable(manager.lastError()));
+    const QString fileId = manager.files().first().toMap()
+                               .value(QStringLiteral("id")).toString();
+    QVERIFY(!manager.moveFileToFolder(fileId, photoFolderId));
+
+    // Folder categories are authenticated metadata and survive a fresh unlock.
+    const QString vaultId = manager.activeVaultId();
+    manager.lockVault();
+    QVERIFY2(manager.unlockVaultWithPassword(vaultId,
+                                             QStringLiteral("category test password")),
+             qPrintable(manager.lastError()));
+    bool photoCategorySurvived = false;
+    for (const QVariant &value : manager.folders()) {
+        const QVariantMap folder = value.toMap();
+        if (folder.value(QStringLiteral("id")).toString() == photoFolderId) {
+            photoCategorySurvived =
+                folder.value(QStringLiteral("category")).toString() == QStringLiteral("Photos");
+        }
+    }
+    QVERIFY(photoCategorySurvived);
 }
 
 QTEST_APPLESS_MAIN(VaultManagerTests)
