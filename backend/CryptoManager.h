@@ -9,6 +9,7 @@
 #include <QString>
 #include <QJsonObject>
 #include <QIODevice>
+#include <functional>
 
 namespace Stronghold {
 
@@ -126,7 +127,8 @@ public:
                               const QByteArray &associatedData,
                               QIODevice *input,
                               QIODevice *output,
-                              QString *error = nullptr);
+                              QString *error = nullptr,
+                              const std::function<void(qint64)> &progress = {});
 
     /**
      * Authenticates and decrypts an SHS1 stream using bounded memory.
