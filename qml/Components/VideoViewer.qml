@@ -29,6 +29,9 @@ Item {
     }
 
     onOpenedChanged: {
+        console.log("Stronghold video UI: viewer opened =", opened,
+                    "output visible =", videoOutput.visible,
+                    "output size =", videoOutput.width, "x", videoOutput.height)
         if (!opened)
             VaultManager.stopVideoPlayback()
     }
@@ -45,6 +48,11 @@ Item {
             anchors.bottomMargin: controls.height
             source: VaultManager.playbackPlayer
             fillMode: VideoOutput.PreserveAspectFit
+            Component.onCompleted: console.log(
+                "Stronghold video UI: VideoOutput created; source =", source,
+                "visible =", visible, "size =", width, "x", height)
+            onSourceChanged: console.log(
+                "Stronghold video UI: VideoOutput source changed; source =", source)
         }
 
         Rectangle {
