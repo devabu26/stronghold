@@ -213,7 +213,8 @@ ColumnLayout {
                         return
                     if (root.selectedObjects.length > 0) {
                         root.objectSelected("file", modelData.id, modelData.name)
-                    } else if (root.isPhotoFile(modelData)) {
+                    } else if (root.isPhotoFile(modelData) ||
+                               root.isVideoFile(modelData)) {
                         root.fileActivated(modelData.id, modelData.name,
                                            modelData.mimeType)
                     }
