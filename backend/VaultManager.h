@@ -37,6 +37,9 @@ class VaultManager final : public QObject
     Q_OBJECT
     Q_PROPERTY(bool unlocked READ isUnlocked NOTIFY unlockedChanged)
     Q_PROPERTY(bool externalTransferActive READ externalTransferActive NOTIFY externalTransferActiveChanged)
+    Q_PROPERTY(bool importInProgress READ importInProgress NOTIFY importProgressChanged)
+    Q_PROPERTY(int importProgress READ importProgress NOTIFY importProgressChanged)
+    Q_PROPERTY(QString importStatus READ importStatus NOTIFY importProgressChanged)
     Q_PROPERTY(QString externalVaultDirectory READ externalVaultDirectory NOTIFY externalVaultDirectoryChanged)
     Q_PROPERTY(QStringList availableExternalStorageLocations READ availableExternalStorageLocations NOTIFY externalStorageLocationsChanged)
     Q_PROPERTY(QString activeVaultId READ activeVaultId NOTIFY activeVaultChanged)
@@ -57,6 +60,9 @@ public:
 
     bool isUnlocked() const;
     bool externalTransferActive() const;
+    bool importInProgress() const;
+    int importProgress() const;
+    QString importStatus() const;
     QString externalVaultDirectory() const;
     QStringList availableExternalStorageLocations() const;
     QString activeVaultId() const;
@@ -151,6 +157,7 @@ public:
 signals:
     void unlockedChanged();
     void externalTransferActiveChanged();
+    void importProgressChanged();
     void externalVaultDirectoryChanged();
     void externalStorageLocationsChanged();
     void activeVaultChanged();
@@ -178,6 +185,9 @@ private:
     void finishVideoPreview(const QString &dataUrl = QString());
     void cancelVideoPreviews();
     void clearVideoPlayback();
+    void beginImportProgress(const QString &status, qint64 totalBytes);
+    void updateImportProgress(qint64 completedBytes, const QString &status = QString());
+    void endImportProgress();
 
     QString m_dataDirectory;
     QString m_externalVaultDirectory;
@@ -200,6 +210,12 @@ private:
     QVariantList m_folders;
     QString m_lastError;
     bool m_externalTransferActive = false;
+    bool m_importInProgress = false;
+    bool m_lockRequestedDuringImport = false;
+    int m_importProgress = -1;
+    qint64 m_importTotalBytes = 0;
+    qint64 m_importCompletedBytes = 0;
+    QString m_importStatus;
     SecureKey m_masterKey;
     std::unique_ptr<VaultStorage> m_activeStorage;
     QMediaPlayer *m_videoPlayer = nullptr;
