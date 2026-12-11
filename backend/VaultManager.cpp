@@ -89,7 +89,6 @@ const QFile::Permissions PrivateFilePermissions =
 const qint64 MaximumEnvelopeBytes = 64 * 1024;
 const qint64 MaximumVaultInfoBytes = 4096;
 // Avoid loading arbitrarily large media files into RAM just to make a poster.
-const qint64 MaximumVideoPreviewBytes = 64 * 1024 * 1024;
 // Full-resolution image viewing is bounded to avoid excessive mobile memory use.
 const qint64 MaximumImageViewBytes = 32 * 1024 * 1024;
 // PDFs are rendered from memory; keep document size and page rasterisation bounded.
@@ -645,7 +644,6 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         }
     });
     m_videoProbe = new QVideoProbe(this);
-    m_videoBuffer = new QBuffer(this);
     m_videoPreviewTimeout = new QTimer(this);
     m_videoPreviewTimeout->setSingleShot(true);
     m_videoPreviewTimeout->setInterval(8000);
@@ -2398,13 +2396,13 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
         }
     }
     if (requestParts.at(1) != expectedPath || m_playbackToken.isEmpty() ||
-        (previewActive ? m_videoPlaintext.isEmpty() : playbackSize <= 0)) {
+        (previewActive ? m_activeVideoPreviewSize <= 0 : playbackSize <= 0)) {
         socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         socket->disconnectFromHost();
         return;
     }
 
-    const qint64 totalSize = previewActive ? m_videoPlaintext.size() : playbackSize;
+    const qint64 totalSize = previewActive ? m_activeVideoPreviewSize : playbackSize;
     qint64 firstByte = 0;
     qint64 lastByte = totalSize - 1;
     bool partial = false;
@@ -2531,31 +2529,29 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
             maxPerTurn - pumpedThisTurn);
         QByteArray decrypted;
         const bool previewActive = !m_activeVideoPreviewId.isEmpty();
-        if (previewActive) {
-            if (it->offset + chunkSize > m_videoPlaintext.size()) {
-                socket->abort();
-                return;
-            }
-            decrypted = m_videoPlaintext.mid(static_cast<int>(it->offset), static_cast<int>(chunkSize));
-        } else {
-            QString rangeError;
-            QElapsedTimer decryptTimer;
-            decryptTimer.start();
-            const bool rangeReadOk = m_activeStorage && isUnlocked() &&
-                m_activeStorage->readFileRangeKnownSize(m_masterKey, m_activePlaybackFileId,
-                    m_activePlaybackSize, it->offset, chunkSize, &decrypted, &rangeError) &&
-                decrypted.size() == chunkSize;
-            const qint64 decryptElapsed = decryptTimer.elapsed();
-            it->decryptTimeMs += decryptElapsed;
-            it->decryptMaxMs = qMax(it->decryptMaxMs, decryptElapsed);
-            ++it->decryptCalls;
-            if (!rangeReadOk) {
-                qWarning() << "Stronghold video: authenticated range read failed" << rangeError;
-                if (!decrypted.isEmpty())
-                    sodium_memzero(decrypted.data(), static_cast<size_t>(decrypted.size()));
-                socket->abort();
-                return;
-            }
+        const QString sourceFileId = previewActive
+            ? m_activeVideoPreviewId : m_activePlaybackFileId;
+        const qint64 sourcePlaintextSize = previewActive
+            ? m_activeVideoPreviewSize : m_activePlaybackSize;
+        QString rangeError;
+        QElapsedTimer decryptTimer;
+        decryptTimer.start();
+        const bool rangeReadOk = m_activeStorage && isUnlocked() &&
+            sourcePlaintextSize > 0 &&
+            m_activeStorage->readFileRangeKnownSize(m_masterKey, sourceFileId,
+                sourcePlaintextSize, it->offset, chunkSize, &decrypted, &rangeError) &&
+            decrypted.size() == chunkSize;
+        const qint64 decryptElapsed = decryptTimer.elapsed();
+        it->decryptTimeMs += decryptElapsed;
+        it->decryptMaxMs = qMax(it->decryptMaxMs, decryptElapsed);
+        ++it->decryptCalls;
+        if (!rangeReadOk) {
+            qWarning() << "Stronghold video: authenticated range read failed"
+                       << "preview" << previewActive << rangeError;
+            if (!decrypted.isEmpty())
+                sodium_memzero(decrypted.data(), static_cast<size_t>(decrypted.size()));
+            socket->abort();
+            return;
         }
         QElapsedTimer writeTimer;
         writeTimer.start();
@@ -2631,19 +2627,16 @@ void VaultManager::startNextVideoPreview()
             break;
         }
     }
-    if (sourceSize <= 0 || sourceSize > MaximumVideoPreviewBytes) {
+    if (sourceSize <= 0) {
+        qWarning() << "Stronghold: video preview has an invalid size" << sourceSize;
         finishVideoPreview();
         return;
     }
 
-    QString error;
-    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId,
-                                           &m_videoPlaintext, &error) ||
-        m_videoPlaintext.isEmpty()) {
-        qWarning() << "Stronghold: video preview decryption failed:" << error;
-        finishVideoPreview();
-        return;
-    }
+    // Keep previews bounded in memory: MediaHub requests only the byte ranges
+    // it needs, and each range is authenticated/decrypted on demand just like
+    // full playback. This also removes the old 64 MiB preview size ceiling.
+    m_activeVideoPreviewSize = sourceSize;
 
     if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive)) {
         QMimeDatabase mimeDatabase;
@@ -2689,7 +2682,7 @@ void VaultManager::startNextVideoPreview()
     m_videoPreviewTimeout->start();
     qInfo() << "Stronghold preview: starting"
             << "file" << fileId
-            << "bytes" << m_videoPlaintext.size()
+            << "bytes" << m_activeVideoPreviewSize
             << "mime" << m_playbackMimeType
             << "extension" << m_playbackExtension
             << "port" << m_playbackServer->serverPort();
@@ -2705,7 +2698,6 @@ void VaultManager::finishVideoPreview(const QString &dataUrl)
     m_videoPreviewTimeout->stop();
     m_videoPlayer->stop();
     m_videoPlayer->setMedia(QMediaContent());
-    m_videoBuffer->close();
     // Stop accepting requests before wiping the preview's bearer token and
     // decrypted bytes. Preview and full playback never share the endpoint.
     if (m_playbackServer)
@@ -2726,12 +2718,8 @@ void VaultManager::finishVideoPreview(const QString &dataUrl)
     m_playbackExtension.clear();
 
 
-    if (!m_videoPlaintext.isEmpty())
-        sodium_memzero(m_videoPlaintext.data(),
-                       static_cast<size_t>(m_videoPlaintext.size()));
-    m_videoPlaintext.clear();
-
     m_activeVideoPreviewId.clear();
+    m_activeVideoPreviewSize = 0;
     m_videoPreviewQueued.remove(fileId);
     emit videoPreviewReady(fileId, dataUrl);
     QTimer::singleShot(0, this, [this]() { startNextVideoPreview(); });
@@ -2763,14 +2751,10 @@ void VaultManager::cancelVideoPreviews()
     m_playbackExtension.clear();
 
 
-    if (!m_videoPlaintext.isEmpty())
-        sodium_memzero(m_videoPlaintext.data(),
-                       static_cast<size_t>(m_videoPlaintext.size()));
-    m_videoPlaintext.clear();
-
     if (!m_activeVideoPreviewId.isEmpty())
         emit videoPreviewReady(m_activeVideoPreviewId, QString());
     m_activeVideoPreviewId.clear();
+    m_activeVideoPreviewSize = 0;
     m_pendingVideoPreviewIds.clear();
     m_videoPreviewQueued.clear();
 }
