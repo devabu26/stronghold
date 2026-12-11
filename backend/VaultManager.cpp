@@ -467,6 +467,17 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         if (status == QMediaPlayer::InvalidMedia)
             finishVideoPreview();
     });
+
+    // Removable media can disappear without an application lifecycle event.
+    // Poll the actual mounted path and lock an active external vault as soon
+    // as the mount is lost or replaced. Reconnection only refreshes discovery;
+    // it never restores an unlocked session.
+    m_externalStorageMonitor = new QTimer(this);
+    m_externalStorageMonitor->setInterval(1500);
+    m_externalStorageAvailable = externalStorageMounted();
+    connect(m_externalStorageMonitor, &QTimer::timeout,
+            this, [this]() { checkExternalStorageState(); });
+    m_externalStorageMonitor->start();
 }
 
 VaultManager::~VaultManager()
@@ -480,6 +491,73 @@ QString VaultManager::externalVaultDirectory() const { return m_externalVaultDir
 QString VaultManager::vaultPathForId(const QString &vaultId) const
 {
     return m_vaultPaths.value(vaultId);
+}
+
+/** Return true only when the configured path is on a currently mounted /media volume. */
+bool VaultManager::externalStorageMounted() const
+{
+    if (m_externalVaultDirectory.isEmpty())
+        return false;
+
+    const QFileInfo info(m_externalVaultDirectory);
+    const QString canonical = info.canonicalFilePath();
+    const QString mountRoot = removableMountRoot(m_externalVaultDirectory);
+    return !info.isSymLink() && info.isDir() && !canonical.isEmpty() &&
+           !mountRoot.isEmpty() &&
+           (canonical == mountRoot ||
+            canonical.startsWith(mountRoot + QLatin1Char('/')));
+}
+
+/**
+ * Validate the exact mounted filesystem holding the active external vault.
+ * A mount at the same pathname is not sufficient: its device ID must match
+ * the filesystem captured when the vault was opened.
+ */
+bool VaultManager::ensureActiveStorageAvailable()
+{
+    if (!m_activeVaultUsesExternalStorage)
+        return true;
+
+    const QString canonicalVault = QFileInfo(m_activeVaultPath).canonicalFilePath();
+    const QString canonicalExternal = QFileInfo(m_externalVaultDirectory).canonicalFilePath();
+    const QString mountRoot = removableMountRoot(m_activeVaultPath);
+    struct stat storageStat {};
+    const bool sameDevice =
+        !canonicalVault.isEmpty() &&
+        ::stat(QFile::encodeName(canonicalVault).constData(), &storageStat) == 0 &&
+        static_cast<quint64>(storageStat.st_dev) == m_activeStorageDevice;
+    const QString expectedRoot = canonicalExternal.isEmpty()
+        ? QString()
+        : QDir(canonicalExternal).filePath(QStringLiteral("vaults"));
+    const bool pathMatches = !expectedRoot.isEmpty() &&
+        (canonicalVault == expectedRoot ||
+         canonicalVault.startsWith(expectedRoot + QLatin1Char('/')));
+    const bool mounted = !mountRoot.isEmpty() && pathMatches && sameDevice;
+
+    if (mounted)
+        return true;
+
+    // Lock before exposing any further storage operation. Do not clear the
+    // error after the lock: the UI needs to explain why the vault closed.
+    lockVault();
+    refreshVaults();
+    setError(QStringLiteral("The SD card was removed or its storage changed. The vault has been locked; reconnect the original card and unlock it again."));
+    return false;
+}
+
+/** Monitor card removal and reconnection while Stronghold remains running. */
+void VaultManager::checkExternalStorageState()
+{
+    if (m_activeVaultUsesExternalStorage)
+        ensureActiveStorageAvailable();
+
+    const bool available = externalStorageMounted();
+    if (available == m_externalStorageAvailable)
+        return;
+
+    m_externalStorageAvailable = available;
+    if (available && !isUnlocked())
+        refreshVaults();
 }
 
 /**
@@ -658,6 +736,7 @@ bool VaultManager::refreshVaults()
         m_availableVaultNames = discoveredNames;
         emit vaultListChanged();
     }
+    m_externalStorageAvailable = externalStorageMounted();
     return true;
 }
 
@@ -758,12 +837,32 @@ bool VaultManager::unlockVault(const QString &vaultId, QString credential,
         writeVaultInfo(publicInfoPath, vaultName, &metadataError);
     }
 
+    // Capture the filesystem identity for removable vaults. This prevents a
+    // different card mounted at the same /media pathname from being treated
+    // as the original vault device after a removal/replacement.
+    const QString configuredVaultRoot = m_externalVaultDirectory.isEmpty()
+        ? QString()
+        : QDir(m_externalVaultDirectory).filePath(QStringLiteral("vaults"));
+    const bool usesExternalStorage = !configuredVaultRoot.isEmpty() &&
+        vaultPath.startsWith(configuredVaultRoot + QLatin1Char('/'));
+    struct stat activeStorageStat {};
+    if (usesExternalStorage &&
+        ::stat(QFile::encodeName(vaultPath).constData(), &activeStorageStat) != 0) {
+        unlockedKey.clear();
+        setError(QStringLiteral("The SD card became unavailable while the vault was opening. Reconnect it and try again."));
+        return false;
+    }
+
     // Commit the unlocked state only after the key and encrypted index verify.
     // The encrypted index remains authoritative for the actual vault name.
     m_masterKey = std::move(unlockedKey);
     m_activeStorage = std::move(storage);
     m_activeVaultId = vaultId;
     m_activeVaultName = vaultName;
+    m_activeVaultPath = vaultPath;
+    m_activeVaultUsesExternalStorage = usesExternalStorage;
+    m_activeStorageDevice = usesExternalStorage
+        ? static_cast<quint64>(activeStorageStat.st_dev) : 0;
     emit unlockedChanged();
     emit activeVaultChanged();
     refreshFiles();
@@ -901,10 +1000,22 @@ bool VaultManager::createVault(const QString &name,
         return false;
     }
 
+    struct stat activeStorageStat {};
+    if (useExternal &&
+        (::stat(QFile::encodeName(finalPath).constData(), &activeStorageStat) != 0 ||
+         !externalStorageMounted())) {
+        setError(QStringLiteral("The SD card became unavailable while the vault was being created. Reconnect it and refresh the vault list."));
+        return false;
+    }
+
     m_masterKey = std::move(newMasterKey);
     m_activeStorage.reset(new VaultStorage(finalPath));
     m_activeVaultId = vaultId;
     m_activeVaultName = cleanName;
+    m_activeVaultPath = finalPath;
+    m_activeVaultUsesExternalStorage = useExternal;
+    m_activeStorageDevice = useExternal
+        ? static_cast<quint64>(activeStorageStat.st_dev) : 0;
     m_recoveryKey = recovery;
     wipeRecovery();
 
@@ -925,7 +1036,7 @@ bool VaultManager::createVault(const QString &name,
  */
 QString VaultManager::previewImage(const QString &fileId)
 {
-    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty())
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage || fileId.isEmpty())
         return QString();
 
     // Only photo entries are decoded as images. Video data is never passed to
@@ -979,7 +1090,7 @@ QString VaultManager::previewImage(const QString &fileId)
 QString VaultManager::viewImage(const QString &fileId)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
         setError(QStringLiteral("Unlock a vault before viewing images."));
         return QString();
     }
@@ -1064,7 +1175,7 @@ QString VaultManager::viewImage(const QString &fileId)
 bool VaultManager::startVideoPlayback(const QString &fileId)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
         setError(QStringLiteral("Unlock a vault before playing videos."));
         return false;
     }
@@ -1126,7 +1237,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
 
 void VaultManager::toggleVideoPlayback()
 {
-    if (!isUnlocked() || m_activePlaybackFileId.isEmpty())
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || m_activePlaybackFileId.isEmpty())
         return;
     if (m_playbackPlayer->state() == QMediaPlayer::PlayingState)
         m_playbackPlayer->pause();
@@ -1136,7 +1247,7 @@ void VaultManager::toggleVideoPlayback()
 
 void VaultManager::seekVideoPlayback(qint64 positionMs)
 {
-    if (!isUnlocked() || m_activePlaybackFileId.isEmpty())
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || m_activePlaybackFileId.isEmpty())
         return;
     const qint64 bounded = qBound<qint64>(0, positionMs,
                                           m_playbackPlayer->duration());
@@ -1169,7 +1280,7 @@ void VaultManager::clearVideoPlayback()
 
 void VaultManager::requestVideoPreview(const QString &fileId)
 {
-    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty() ||
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage || fileId.isEmpty() ||
         m_videoPreviewQueued.contains(fileId))
         return;
 
@@ -1192,7 +1303,7 @@ void VaultManager::requestVideoPreview(const QString &fileId)
 
 void VaultManager::startNextVideoPreview()
 {
-    if (!m_activeVideoPreviewId.isEmpty() || !isUnlocked() ||
+    if (!ensureActiveStorageAvailable() || !m_activeVideoPreviewId.isEmpty() || !isUnlocked() ||
         !m_activeStorage || m_pendingVideoPreviewIds.isEmpty())
         return;
 
@@ -1285,7 +1396,7 @@ void VaultManager::cancelVideoPreviews()
 
 bool VaultManager::refreshFiles()
 {
-    if (!isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
         if (!m_files.isEmpty()) {
             m_files.clear();
             emit filesChanged();
@@ -1346,7 +1457,7 @@ bool VaultManager::createFolder(const QString &name, const QString &parentId,
                                 const QString &category)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before creating folders.")); return false; }
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before creating folders.")); return false; }
     QString folderId, error;
     if (!m_activeStorage->createFolder(m_masterKey, name, parentId, category,
                                        &folderId, &error)) { setError(error); return false; }
@@ -1357,7 +1468,7 @@ bool VaultManager::createFolder(const QString &name, const QString &parentId,
 bool VaultManager::moveFileToFolder(const QString &fileId, const QString &folderId)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before organising files.")); return false; }
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before organising files.")); return false; }
     QString error;
     if (!m_activeStorage->moveFileToFolder(m_masterKey, fileId, folderId, &error)) { setError(error); return false; }
     return refreshFiles();
@@ -1367,7 +1478,7 @@ bool VaultManager::moveFileToFolder(const QString &fileId, const QString &folder
 bool VaultManager::moveFolderToFolder(const QString &folderId, const QString &parentId)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before organising folders."));
         return false;
     }
@@ -1383,7 +1494,7 @@ bool VaultManager::moveFolderToFolder(const QString &folderId, const QString &pa
 bool VaultManager::removeFolder(const QString &folderId)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before deleting folders.")); return false; }
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) { setError(QStringLiteral("Unlock a vault before deleting folders.")); return false; }
     QString error;
     if (!m_activeStorage->removeFolder(m_masterKey, folderId, &error)) { setError(error); return false; }
     return refreshFiles();
@@ -1401,7 +1512,7 @@ bool VaultManager::importFile(const QString &sourcePath,
                               const QString &folderId)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before importing files."));
         return false;
     }
@@ -1468,7 +1579,7 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
                                     const QString &parentFolderId)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before importing a folder."));
         return false;
     }
@@ -1880,7 +1991,7 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
 bool VaultManager::removeImportedFile(const QString &fileId)
 {
     clearError();
-    if (!isUnlocked() || !m_activeStorage) {
+    if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before deleting files."));
         return false;
     }
@@ -2065,6 +2176,9 @@ void VaultManager::lockVault()
     m_activeStorage.reset();
     wipeQString(&m_activeVaultId);
     wipeQString(&m_activeVaultName);
+    m_activeVaultPath.clear();
+    m_activeStorageDevice = 0;
+    m_activeVaultUsesExternalStorage = false;
     if (!m_folders.isEmpty()) {
         for (QVariant &value : m_folders) {
             QVariantMap item = value.toMap();
