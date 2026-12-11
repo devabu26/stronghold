@@ -40,6 +40,9 @@ MainView {
     property string pendingDeleteFolderId: ""
     property string pendingDeleteFolderName: ""
     property var folderDeletionDialogObject: null
+    property string selectedObjectType: ""
+    property string selectedObjectId: ""
+    property string selectedObjectName: ""
 
     function showVaults() {
         screen = "vaults"
@@ -84,6 +87,7 @@ MainView {
         var next = root.folderHistory.slice(0)
         next.push({ id: root.currentFolderId, name: root.currentFolderName })
         root.folderHistory = next
+        root.clearSelection()
         root.currentFolderId = folderId
         root.currentFolderName = folderName
     }
@@ -94,6 +98,7 @@ MainView {
             root.currentFolderName = ""
             return
         }
+        root.clearSelection()
         var next = root.folderHistory.slice(0)
         var previous = next.pop()
         root.folderHistory = next
@@ -160,6 +165,7 @@ MainView {
         if (!VaultManager.unlocked)
             return
         importMessage = ""
+        root.clearSelection()
         screen = page
     }
 
@@ -172,6 +178,23 @@ MainView {
         root.pendingDeleteFileId = fileId
         root.pendingDeleteFileName = fileName
         root.fileDeletionDialogObject = PopupUtils.open(fileDeletionDialogComponent)
+    }
+
+    function selectObject(objectType, objectId, objectName) {
+        root.selectedObjectType = objectType
+        root.selectedObjectId = objectId
+        root.selectedObjectName = objectName
+    }
+
+    function clearSelection() {
+        root.selectObject("", "", "")
+    }
+
+    function deleteSelectedObject() {
+        if (root.selectedObjectType === "folder")
+            root.requestFolderDeletion(root.selectedObjectId, root.selectedObjectName)
+        else if (root.selectedObjectType === "file")
+            root.requestFileDeletion(root.selectedObjectId, root.selectedObjectName)
     }
 
     function unlockSelectedVault() {
@@ -267,9 +290,52 @@ MainView {
             ]
         }
 
-        Flickable {
+        Rectangle {
+            id: selectionBar
             anchors {
                 top: pageHeader.bottom
+                left: parent.left
+                right: parent.right
+            }
+            height: units.gu(6)
+            visible: root.selectedObjectId.length > 0 &&
+                     (root.screen === "photos" || root.screen === "videos" || root.screen === "files")
+            color: theme.palette.normal.background
+            border.width: 1
+            border.color: "#1687ff"
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: units.gu(1)
+                anchors.rightMargin: units.gu(1)
+                spacing: units.gu(1)
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.selectedObjectName
+                    elide: Text.ElideMiddle
+                    font.bold: true
+                }
+                Button {
+                    visible: root.selectedObjectType === "file"
+                    text: i18n.tr("Move")
+                    onClicked: root.requestFileMove(root.selectedObjectId)
+                }
+                Button {
+                    text: i18n.tr("Delete")
+                    color: theme.palette.normal.negative
+                    onClicked: root.deleteSelectedObject()
+                }
+                Button {
+                    text: i18n.tr("Cancel")
+                    onClicked: root.clearSelection()
+                }
+            }
+        }
+
+        Flickable {
+            anchors {
+                top: selectionBar.visible ? selectionBar.bottom : pageHeader.bottom
                 left: parent.left
                 right: parent.right
                 bottom: libraryNavigation.top
@@ -552,6 +618,9 @@ MainView {
 
                 Pages.Photos {
                     Layout.fillWidth: true
+                    selectedObjectId: root.selectedObjectId
+                    selectedObjectType: root.selectedObjectType
+                    onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     visible: root.screen === "photos"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -567,6 +636,9 @@ MainView {
                 }
                 Pages.Videos {
                     Layout.fillWidth: true
+                    selectedObjectId: root.selectedObjectId
+                    selectedObjectType: root.selectedObjectType
+                    onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     visible: root.screen === "videos"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -582,6 +654,9 @@ MainView {
                 }
                 Pages.Files {
                     Layout.fillWidth: true
+                    selectedObjectId: root.selectedObjectId
+                    selectedObjectType: root.selectedObjectType
+                    onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     visible: root.screen === "files"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -672,6 +747,7 @@ MainView {
                 root.currentFolderId = ""
                 root.currentFolderName = ""
                 root.folderHistory = []
+                root.clearSelection()
                 root.importFolderId = ""
                 root.pendingMoveFileId = ""
                 root.moveDialogObject = null
@@ -833,6 +909,7 @@ MainView {
                 onClicked: {
                     if (VaultManager.removeFolder(root.pendingDeleteFolderId)) {
                         root.importMessage = i18n.tr("Folder deleted.")
+                        root.clearSelection()
                         root.pendingDeleteFolderId = ""
                         root.pendingDeleteFolderName = ""
                         root.folderDeletionDialogObject = null
@@ -929,6 +1006,7 @@ MainView {
                 onClicked: {
                     if (VaultManager.removeImportedFile(root.pendingDeleteFileId)) {
                         root.importMessage = i18n.tr("File deleted from this vault.")
+                        root.clearSelection()
                         root.pendingDeleteFileId = ""
                         root.pendingDeleteFileName = ""
                         root.fileDeletionDialogObject = null
