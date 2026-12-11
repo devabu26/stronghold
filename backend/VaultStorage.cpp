@@ -685,6 +685,106 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
     return true;
 }
 
+/**
+ * Encrypt a sequential stream (such as one ZIP member) without ever writing
+ * its plaintext to a temporary file. The caller owns and positions the device.
+ */
+bool VaultStorage::importFileFromDevice(const SecureKey &masterKey,
+                                        QIODevice *source,
+                                        qint64 sourceSize,
+                                        const QString &displayName,
+                                        const QString &mimeType,
+                                        const QString &category,
+                                        const QString &folderId,
+                                        QString *fileId,
+                                        QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    // Archive metadata is untrusted. Keep each entry and its display metadata bounded.
+    const qint64 MaximumArchiveEntryBytes = 512LL * 1024 * 1024;
+    if (!masterKey.isValid() || !source || !source->isOpen() ||
+        !source->isReadable() || sourceSize < 0 ||
+        sourceSize > MaximumArchiveEntryBytes || !fileId ||
+        displayName.trimmed().isEmpty() ||
+        displayName.size() > MaximumFileNameChars ||
+        mimeType.size() > MaximumMimeTypeChars ||
+        category.size() > MaximumCategoryChars ||
+        folderId.size() > MaximumFolderIdChars) {
+        setError(error, QStringLiteral("The archive entry or its metadata is invalid or exceeds the import limit."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error) ||
+        !validateIndexedFiles(entries, error))
+        return false;
+
+    if (!folderId.isEmpty()) {
+        const VaultFolderEntry *destinationFolder = nullptr;
+        for (const VaultFolderEntry &folder : m_folders) {
+            if (folder.id == folderId) {
+                destinationFolder = &folder;
+                break;
+            }
+        }
+        if (!destinationFolder) {
+            setError(error, QStringLiteral("The destination folder does not exist."));
+            return false;
+        }
+        if (destinationFolder->category != QStringLiteral("All") &&
+            destinationFolder->category != category) {
+            setError(error, QStringLiteral("The imported item does not match the destination folder's category."));
+            return false;
+        }
+    }
+
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QSaveFile encryptedFile(dataPath(id));
+    if (!encryptedFile.open(QIODevice::WriteOnly)) {
+        setError(error, QStringLiteral("Could not create encrypted file storage."));
+        return false;
+    }
+    if (!encryptedFile.setPermissions(QFile::ReadOwner | QFile::WriteOwner)) {
+        encryptedFile.cancelWriting();
+        setError(error, QStringLiteral("Could not restrict encrypted file permissions."));
+        return false;
+    }
+
+    if (!CryptoManager::encryptStream(masterKey, QByteArray(FileContext, 8),
+                                      id.toUtf8(), source, &encryptedFile, error)) {
+        encryptedFile.cancelWriting();
+        return false;
+    }
+    if (!encryptedFile.commit()) {
+        setError(error, QStringLiteral("Could not commit encrypted file storage."));
+        return false;
+    }
+
+    VaultFileEntry entry;
+    entry.id = id;
+    entry.name = displayName.trimmed();
+    entry.mimeType = mimeType;
+    entry.category = category;
+    entry.folderId = folderId;
+    entry.size = sourceSize;
+    entry.createdUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    entries.append(entry);
+
+    if (!saveIndex(masterKey, entries, error)) {
+        QFile::remove(dataPath(id));
+        return false;
+    }
+
+    *fileId = id;
+    return true;
+}
+
 bool VaultStorage::readFileToMemory(const SecureKey &masterKey,
                                        const QString &fileId,
                                        QByteArray *plaintext,
