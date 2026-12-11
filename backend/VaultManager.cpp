@@ -12,6 +12,7 @@
 #include <QMediaContent>
 #include <QMediaPlayer>
 #include <QVideoFrame>
+#include <QAbstractVideoBuffer>
 #include <QVideoProbe>
 #include <QTimer>
 #include <QImage>
