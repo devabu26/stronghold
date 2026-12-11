@@ -222,6 +222,12 @@ MainView {
             ]
             trailingActionBar.actions: [
                 Action {
+                    iconName: "reload"
+                    text: i18n.tr("Refresh vault list")
+                    visible: root.screen === "vaults"
+                    onTriggered: VaultManager.refreshVaults()
+                },
+                Action {
                     iconName: "add"
                     text: i18n.tr("Create vault")
                     visible: root.screen === "vaults"
@@ -399,11 +405,6 @@ MainView {
                                 }
                             }
                         }
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Refresh vault list")
-                        onClicked: VaultManager.refreshVaults()
                     }
                 }
 
