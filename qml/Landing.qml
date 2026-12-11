@@ -541,7 +541,8 @@ MainView {
         if (opened) {
             passwordField.text = ""
             recoveryField.text = ""
-            screen = "photos"
+            // Open the combined library by default after either unlock method.
+            screen = "all"
         }
     }
 
