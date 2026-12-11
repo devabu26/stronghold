@@ -21,10 +21,11 @@
 #include <QTextDocument>
 #include <memory>
 
+namespace Poppler { class Document; }
+
 namespace Stronghold {
 
 class VaultStorage;
-namespace Poppler { class Document; }
 
 /**
  * Manages discovery, creation, unlocking, and locking of independent vaults.
