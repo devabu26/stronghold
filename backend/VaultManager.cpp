@@ -17,6 +17,7 @@
 #include <QVideoFrame>
 #include <QAbstractVideoBuffer>
 #include <QVideoProbe>
+#include <QVideoFrame>
 #include <QTimer>
 #include <QImage>
 #include <QImageReader>
@@ -481,6 +482,34 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     m_playbackPlayer = new QMediaPlayer(this, QMediaPlayer::VideoSurface);
     // Give QML VideoOutput the documented QObject/mediaObject source interface.
     m_playbackVideoSource = new VideoOutputSource(m_playbackPlayer, this);
+    // Temporary diagnostic: sample decoded frames at two-second intervals.
+    // This probe is intentionally lightweight and can be removed after the
+    // decoder-versus-renderer bottleneck has been identified.
+    m_playbackFrameProbe = new QVideoProbe(this);
+    if (m_playbackFrameProbe->setSource(m_playbackPlayer)) {
+        connect(m_playbackFrameProbe, &QVideoProbe::videoFrameProbed,
+                this, [this](const QVideoFrame &frame) {
+            ++m_playbackFramesInSample;
+            if (!m_playbackFrameSampleTimer.isValid())
+                m_playbackFrameSampleTimer.start();
+            if (m_playbackFrameSampleTimer.elapsed() < 2000)
+                return;
+
+            const qint64 elapsedMs = m_playbackFrameSampleTimer.elapsed();
+            const double framesPerSecond = elapsedMs > 0
+                ? (m_playbackFramesInSample * 1000.0) / elapsedMs : 0.0;
+            qInfo() << "Stronghold video: decoded frame sample"
+                    << "fps" << framesPerSecond
+                    << "frames" << m_playbackFramesInSample
+                    << "size" << frame.size()
+                    << "pixel format" << frame.pixelFormat();
+            m_playbackFramesInSample = 0;
+            m_playbackFrameSampleTimer.restart();
+        });
+        qInfo() << "Stronghold video: decoded frame probe attached";
+    } else {
+        qWarning() << "Stronghold video: decoded frame probe could not attach";
+    }
     // MediaHub needs a normal URL source. This server is bound exclusively to
     // IPv4 loopback and serves only the active, authenticated in-memory video.
     m_playbackServer = new QTcpServer(this);
