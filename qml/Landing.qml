@@ -629,7 +629,7 @@ MainView {
                 top: selectionBar.bottom
                 left: parent.left
                 right: parent.right
-                bottom: libraryNavigation.y
+                bottom: libraryNavigation.top
             }
             contentWidth: width
 
@@ -639,8 +639,7 @@ MainView {
             MouseArea {
                 z: -1
                 width: libraryFlickable.contentWidth
-                height: Math.max(libraryFlickable.height,
-                                 libraryFlickable.contentHeight)
+                height: libraryFlickable.height
                 onClicked: {
                     if (root.selectedObjectId.length > 0)
                         root.clearSelection()
