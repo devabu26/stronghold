@@ -36,24 +36,30 @@ Item {
             VaultManager.stopVideoPlayback()
     }
 
+    // Keep the native video surface attached and visible even while the
+    // viewer is closed. MediaHub can otherwise start before Lomiri has
+    // created a usable surface, leaving AalMediaPlayer with a null m_surface.
+    VideoOutput {
+        id: videoOutput
+        anchors.fill: parent
+        source: VaultManager.playbackPlayer
+        fillMode: VideoOutput.PreserveAspectFit
+        visible: true
+        z: 0
+        Component.onCompleted: console.log(
+            "Stronghold video UI: VideoOutput created; source =", source,
+            "visible =", visible, "size =", width, "x", height)
+        onSourceChanged: console.log(
+            "Stronghold video UI: VideoOutput source changed; source =", source)
+        onVisibleChanged: console.log(
+            "Stronghold video UI: VideoOutput visible =", visible)
+    }
+
     Rectangle {
         anchors.fill: parent
         visible: root.opened
         color: "#F0000000"
-        z: 1001
-
-        VideoOutput {
-            id: videoOutput
-            anchors.fill: parent
-            anchors.bottomMargin: controls.height
-            source: VaultManager.playbackPlayer
-            fillMode: VideoOutput.PreserveAspectFit
-            Component.onCompleted: console.log(
-                "Stronghold video UI: VideoOutput created; source =", source,
-                "visible =", visible, "size =", width, "x", height)
-            onSourceChanged: console.log(
-                "Stronghold video UI: VideoOutput source changed; source =", source)
-        }
+        z: 1
 
         Rectangle {
             anchors.top: parent.top
