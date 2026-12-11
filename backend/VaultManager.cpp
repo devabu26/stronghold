@@ -1269,7 +1269,7 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
     const qint64 MaximumArchiveBytes = 512LL * 1024 * 1024;
     const qint64 MaximumArchiveEntryBytes = 256LL * 1024 * 1024;
     const qint64 MaximumExpandedBytes = 512LL * 1024 * 1024;
-    const int MaximumArchiveEntries = 10000;
+    const int MaximumArchiveEntries = 2000;
 
     if (localPath.isEmpty() || sourceInfo.isSymLink() ||
         !sourceInfo.isFile() || !sourceInfo.isReadable() ||
