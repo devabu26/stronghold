@@ -34,6 +34,7 @@ private slots:
     void foldersRemainInTheirLibraryCategory();
     void allFoldersCanContainMixedCategories();
     void opensPhotoAsTransientDataUrl();
+    void rejectsPlaybackForPhoto();
 };
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
@@ -587,6 +588,32 @@ void VaultManagerTests::opensPhotoAsTransientDataUrl()
 
     manager.lockVault();
     QVERIFY(manager.viewImage(fileId).isEmpty());
+}
+
+
+void VaultManagerTests::rejectsPlaybackForPhoto()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    VaultManager manager(temporary.path());
+    QVERIFY(manager.createVault(QStringLiteral("Playback Test"),
+                                QStringLiteral("playback test password"),
+                                QStringLiteral("playback test password")));
+
+    const QString imagePath = temporary.filePath(QStringLiteral("sample.png"));
+    QImage image(16, 16, QImage::Format_ARGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(imagePath, "PNG"));
+    QVERIFY(manager.importFile(imagePath, QStringLiteral("sample.png"),
+                               QStringLiteral("image/png"),
+                               QStringLiteral("Photos"), QString()));
+
+    const QString fileId = manager.files().first().toMap()
+                               .value(QStringLiteral("id")).toString();
+    QVERIFY(!manager.startVideoPlayback(fileId));
+    QVERIFY(manager.lastError().contains(QStringLiteral("not a video")));
+    manager.lockVault();
+    QVERIFY(!manager.startVideoPlayback(fileId));
 }
 
 QTEST_APPLESS_MAIN(VaultManagerTests)
