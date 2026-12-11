@@ -394,7 +394,7 @@ void CryptoManagerTests::streamRoundTrip()
     const QList<QByteArray> samples = {
         QByteArray(),
         QByteArray("short stream"),
-        QByteArray(150000, 'A')
+        QByteArray(2 * 1024 * 1024 + 137, 'A')
     };
     for (const QByteArray &original : samples) {
         QBuffer input;
@@ -413,6 +413,16 @@ void CryptoManagerTests::streamRoundTrip()
                                                QByteArray("file-1"), &encrypted,
                                                &output, &error), qPrintable(error));
         QCOMPARE(output.data(), original);
+
+        QByteArray range;
+        const qint64 rangeOffset = original.size() > 1024 * 1024
+            ? 1024 * 1024 - 31 : 0;
+        const qint64 rangeLength = qMin<qint64>(256, original.size() - rangeOffset);
+        QVERIFY2(CryptoManager::decryptStreamRange(key, QByteArray("STRHFILE", 8),
+            QByteArray("file-1"), &encrypted, original.size(), rangeOffset,
+            rangeLength, &range, &error), qPrintable(error));
+        QCOMPARE(range, original.mid(static_cast<int>(rangeOffset),
+                                     static_cast<int>(rangeLength)));
     }
 }
 
@@ -435,9 +445,8 @@ void CryptoManagerTests::streamRejectsTampering()
                                           QByteArray("file-1"), &input,
                                           &encrypted, &error));
     QByteArray damaged = encrypted.data();
-    // Corrupt the first encrypted data chunk, not merely the final marker.
-    const int firstChunkOffset = 4 +
-        crypto_secretstream_xchacha20poly1305_HEADERBYTES + 4 + 1;
+    // Corrupt the first independently authenticated SHS2 data chunk.
+    const int firstChunkOffset = 4 + 16 + 8 + 16 + 1;
     damaged[firstChunkOffset] = static_cast<char>(
         static_cast<unsigned char>(damaged.at(firstChunkOffset)) ^ 0x01u);
     QBuffer damagedInput(&damaged);
@@ -459,8 +468,9 @@ void CryptoManagerTests::streamFailureClearsOutput()
     QVERIFY2(CryptoManager::unlockWithPassword(QStringLiteral("stream-cleanup-test"),
                                                 envelope, &key, &error), qPrintable(error));
 
-    // Three chunks ensure the first chunk is written before the second fails.
-    const QByteArray original(150000, 'S');
+    // More than one SHS2 chunk ensures the first chunk is written before the
+    // second independently authenticated chunk fails.
+    const QByteArray original(2 * 1024 * 1024 + 99, 'S');
     QBuffer source;
     source.setData(original);
     QVERIFY(source.open(QIODevice::ReadOnly));
@@ -471,12 +481,8 @@ void CryptoManagerTests::streamFailureClearsOutput()
                                            &encrypted, &error), qPrintable(error));
 
     QByteArray damaged = encrypted.data();
-    const int firstChunkCipherLength = 65536 +
-        crypto_secretstream_xchacha20poly1305_ABYTES;
-    const int secondChunkLengthOffset = 4 +
-        crypto_secretstream_xchacha20poly1305_HEADERBYTES + 4 +
-        firstChunkCipherLength;
-    const int secondChunkCipherOffset = secondChunkLengthOffset + 4;
+    const int firstChunkCipherLength = 1024 * 1024 + crypto_aead_xchacha20poly1305_ietf_ABYTES;
+    const int secondChunkCipherOffset = 4 + 16 + 8 + 16 + firstChunkCipherLength;
     QVERIFY(damaged.size() > secondChunkCipherOffset);
     damaged[secondChunkCipherOffset] = static_cast<char>(
         static_cast<unsigned char>(damaged.at(secondChunkCipherOffset)) ^ 0x40u);
