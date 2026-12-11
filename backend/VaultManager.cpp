@@ -511,6 +511,16 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             clearVideoPlayback();
         }
     });
+    connect(m_playbackPlayer,
+            QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error),
+            this, [this](QMediaPlayer::Error error) {
+        if (error == QMediaPlayer::NoError || m_activePlaybackFileId.isEmpty())
+            return;
+        QString message = m_playbackPlayer->errorString();
+        if (message.isEmpty())
+            message = QStringLiteral("The device media backend could not play this video.");
+        setError(QStringLiteral("Video playback failed: %1").arg(message));
+    });
     m_videoProbe = new QVideoProbe(this);
     m_videoBuffer = new QBuffer(this);
     m_videoPreviewTimeout = new QTimer(this);
@@ -871,7 +881,9 @@ QMediaPlayer *VaultManager::playbackPlayer() const { return m_playbackPlayer; }
 
 void VaultManager::setError(const QString &message)
 {
-    if (m_lastError == message)
+    // An identical non-empty message still represents a new failed attempt.
+    // Emit it again so the UI can restart its transient notification timer.
+    if (message.isEmpty() && m_lastError.isEmpty())
         return;
     m_lastError = message;
     emit lastErrorChanged();
