@@ -83,6 +83,7 @@ public:
     Q_INVOKABLE bool refreshFiles();
     Q_INVOKABLE bool createFolder(const QString &name, const QString &parentId = QString());
     Q_INVOKABLE bool moveFileToFolder(const QString &fileId, const QString &folderId);
+    Q_INVOKABLE bool moveFolderToFolder(const QString &folderId, const QString &parentId);
     Q_INVOKABLE bool removeFolder(const QString &folderId);
 
     /** Return a small, transient JPEG data URL for a stored photo; never writes plaintext to disk. */
