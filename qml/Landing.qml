@@ -5,6 +5,7 @@
  */
 
 import QtQuick 2.7
+import QtMultimedia 5.0
 import Lomiri.Components 1.3
 import Lomiri.Components.Popups 1.3
 import QtQuick.Layouts 1.3
@@ -44,6 +45,7 @@ MainView {
     property string importFolderId: ""
     property bool folderArchiveImport: false
     property string activeVideoFileId: ""
+    property string pendingVideoStartFileId: ""
     property string pendingMoveFileId: ""
     property string pendingMoveFolderId: ""
     property string pendingMoveObjectType: "file"
@@ -78,6 +80,27 @@ MainView {
         interval: 350
         repeat: false
         onTriggered: root.errorNotificationText = ""
+    }
+
+    // Wait until the full-screen VideoOutput has become visible and
+    // attached its native video surface before asking MediaHub to play.
+    Timer {
+        id: videoPlaybackStartTimer
+        interval: 150
+        repeat: false
+        onTriggered: {
+            var fileId = root.pendingVideoStartFileId
+            root.pendingVideoStartFileId = ""
+            if (fileId.length === 0 || !videoViewer.opened)
+                return
+            if (!VaultManager.startVideoPlayback(fileId)) {
+                videoViewer.opened = false
+                videoViewer.fileName = ""
+                root.activeVideoFileId = ""
+                root.showImportMessage(VaultManager.lastError.length > 0
+                        ? VaultManager.lastError : i18n.tr("Could not play this video."))
+            }
+        }
     }
 
     // Content Hub must be launched after Lomiri has finished dismissing the
@@ -152,17 +175,19 @@ MainView {
     function openVideo(fileId, fileName) {
         if (!VaultManager.unlocked || imageViewer.opened || videoViewer.opened)
             return
-        if (!VaultManager.startVideoPlayback(fileId)) {
-            showImportMessage(VaultManager.lastError.length > 0
-                    ? VaultManager.lastError : i18n.tr("Could not play this video."))
-            return
-        }
+
+        // Show the viewer first so its VideoOutput creates the MediaHub
+        // surface before playback is requested.
         activeVideoFileId = fileId
+        pendingVideoStartFileId = fileId
         videoViewer.fileName = fileName
         videoViewer.opened = true
+        videoPlaybackStartTimer.restart()
     }
 
     function closeVideoViewer() {
+        videoPlaybackStartTimer.stop()
+        pendingVideoStartFileId = ""
         videoViewer.opened = false
         videoViewer.fileName = ""
         VaultManager.stopVideoPlayback()
@@ -1580,6 +1605,20 @@ MainView {
         anchors.fill: parent
         z: 1001
         onCloseRequested: root.closeVideoViewer()
+    }
+
+    // QVideoProbe can only receive decoded frames when the platform media
+    // backend has a video surface. Keep a tiny transparent surface attached
+    // to the muted preview player while thumbnails are being extracted.
+    VideoOutput {
+        id: previewVideoOutput
+        x: -2
+        y: -2
+        width: 2
+        height: 2
+        opacity: 0.01
+        source: VaultManager.previewPlayer
+        fillMode: VideoOutput.PreserveAspectFit
     }
 
     Components.PdfViewer {
