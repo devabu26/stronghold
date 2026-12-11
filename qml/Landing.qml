@@ -52,13 +52,22 @@ MainView {
     property var pendingMoveObjects: []
     property var pendingDeleteObjects: []
 
+    // Force a fresh property-change notification even when the same text is
+    // reported twice in a row. This restarts the status banner's fade timer.
+    function showImportMessage(message) {
+        root.importMessage = ""
+        Qt.callLater(function() {
+            root.importMessage = message
+        })
+    }
+
     function openImage(fileId, fileName, mimeType) {
         if (!VaultManager.unlocked || imageViewer.opened)
             return
         var dataUrl = VaultManager.viewImage(fileId)
         if (!dataUrl || dataUrl.length === 0) {
-            importMessage = VaultManager.lastError.length > 0
-                    ? VaultManager.lastError : i18n.tr("Could not open this image.")
+            showImportMessage(VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not open this image."))
             return
         }
         imageViewer.fileName = fileName
@@ -78,8 +87,8 @@ MainView {
         if (!VaultManager.unlocked || imageViewer.opened || videoViewer.opened)
             return
         if (!VaultManager.startVideoPlayback(fileId)) {
-            importMessage = VaultManager.lastError.length > 0
-                    ? VaultManager.lastError : i18n.tr("Could not play this video.")
+            showImportMessage(VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not play this video."))
             return
         }
         activeVideoFileId = fileId
@@ -184,9 +193,9 @@ MainView {
 
     function createFolder(name, parentId) {
         if (VaultManager.createFolder(name, parentId, root.categoryForPage(root.screen)))
-            root.importMessage = i18n.tr("Folder created.")
+            root.showImportMessage(i18n.tr("Folder created."))
         else
-            root.importMessage = VaultManager.lastError
+            root.showImportMessage(VaultManager.lastError)
     }
 
     function requestFolderCreation() {
@@ -250,7 +259,7 @@ MainView {
             folderArchiveImport = false
             importFolderId = ""
             VaultManager.setExternalTransferActive(false)
-            importMessage = i18n.tr("Could not open the document picker.")
+            showImportMessage(i18n.tr("Could not open the document picker."))
         }
     }
 
@@ -337,7 +346,7 @@ MainView {
 
     function moveSelectedObjects(destinationId) {
         if (!root.destinationIsAllowed(destinationId)) {
-            root.importMessage = i18n.tr("A selected folder cannot be moved into itself or its descendants.")
+            root.showImportMessage(i18n.tr("A selected folder cannot be moved into itself or its descendants."))
             return false
         }
         var movedCount = 0
@@ -347,14 +356,14 @@ MainView {
                     ? VaultManager.moveFolderToFolder(item.id, destinationId)
                     : VaultManager.moveFileToFolder(item.id, destinationId)
             if (!moved) {
-                root.importMessage = movedCount > 0
+                root.showImportMessage(movedCount > 0
                         ? i18n.tr("Some items were moved, but the remaining items could not be moved: ") + VaultManager.lastError
-                        : VaultManager.lastError
+                        : VaultManager.lastError)
                 return false
             }
             ++movedCount
         }
-        root.importMessage = i18n.tr("%1 items moved.").arg(movedCount)
+        root.showImportMessage(i18n.tr("%1 items moved.").arg(movedCount))
         root.clearSelection()
         return true
     }
@@ -442,7 +451,7 @@ MainView {
                 var file = VaultManager.files[j]
                 if (root.isFolderWithin(file.folderId, folderId) &&
                         filesToDelete.indexOf(file.id) < 0) {
-                    root.importMessage = i18n.tr("Select every file inside a folder before deleting that folder.")
+                    root.showImportMessage(i18n.tr("Select every file inside a folder before deleting that folder."))
                     return false
                 }
             }
@@ -450,7 +459,7 @@ MainView {
                 var child = VaultManager.folders[k]
                 if (root.isFolderWithin(child.id, folderId) &&
                         foldersToDelete.indexOf(child.id) < 0) {
-                    root.importMessage = i18n.tr("Select every nested folder before deleting its parent.")
+                    root.showImportMessage(i18n.tr("Select every nested folder before deleting its parent."))
                     return false
                 }
             }
@@ -458,9 +467,9 @@ MainView {
 
         for (var d = 0; d < filesToDelete.length; ++d) {
             if (!VaultManager.removeImportedFile(filesToDelete[d])) {
-                root.importMessage = d > 0
+                root.showImportMessage(d > 0
                         ? i18n.tr("Some items were deleted, but the remaining items could not be deleted: ") + VaultManager.lastError
-                        : VaultManager.lastError
+                        : VaultManager.lastError)
                 return false
             }
         }
@@ -469,11 +478,11 @@ MainView {
         })
         for (var g = 0; g < foldersToDelete.length; ++g) {
             if (!VaultManager.removeFolder(foldersToDelete[g])) {
-                root.importMessage = i18n.tr("Some items were deleted, but the remaining items could not be deleted: ") + VaultManager.lastError
+                root.showImportMessage(i18n.tr("Some items were deleted, but the remaining items could not be deleted: ") + VaultManager.lastError)
                 return false
             }
         }
-        root.importMessage = i18n.tr("%1 items deleted from this vault.").arg(root.pendingDeleteObjects.length)
+        root.showImportMessage(i18n.tr("%1 items deleted from this vault.").arg(root.pendingDeleteObjects.length))
         root.clearSelection()
         return true
     }
@@ -1198,10 +1207,10 @@ MainView {
                         imported = 1
                     }
                     root.folderArchiveImport = false
-                    root.importMessage = imported > 0
+                    root.showImportMessage(imported > 0
                         ? i18n.tr("Folder imported successfully. The original ZIP was left unchanged.")
                         : (items.length === 1 ? VaultManager.lastError
-                                               : i18n.tr("Choose one ZIP archive."))
+                                               : i18n.tr("Choose one ZIP archive.")))
                 } else {
                     for (var i = 0; i < items.length; ++i) {
                         var item = items[i]
@@ -1214,10 +1223,10 @@ MainView {
                             imported++
                         }
                     }
-                    root.importMessage = imported > 0
+                    root.showImportMessage(imported > 0
                         ? i18n.tr("Successfully imported") + " " + imported
                           + " " + i18n.tr("file(s). Originals were left unchanged.")
-                        : VaultManager.lastError
+                        : VaultManager.lastError)
                 }
                 root.importFolderId = ""
                 root.activeTransfer = null
@@ -1226,7 +1235,7 @@ MainView {
                 // to the foreground (or after its bounded timeout).
                 root.importFolderId = ""
                 root.folderArchiveImport = false
-                root.importMessage = i18n.tr("Import cancelled.")
+                root.showImportMessage(i18n.tr("Import cancelled."))
                 root.activeTransfer = null
             }
         }
@@ -1329,7 +1338,7 @@ MainView {
                 color: theme.palette.normal.negative
                 onClicked: {
                     if (VaultManager.removeFolder(root.pendingDeleteFolderId)) {
-                        root.importMessage = i18n.tr("Folder deleted.")
+                        root.showImportMessage(i18n.tr("Folder deleted."))
                         root.clearSelection()
                         root.pendingDeleteFolderId = ""
                         root.pendingDeleteFolderName = ""
@@ -1484,7 +1493,7 @@ MainView {
                 color: theme.palette.normal.negative
                 onClicked: {
                     if (VaultManager.removeImportedFile(root.pendingDeleteFileId)) {
-                        root.importMessage = i18n.tr("File deleted from this vault.")
+                        root.showImportMessage(i18n.tr("File deleted from this vault."))
                         root.clearSelection()
                         root.pendingDeleteFileId = ""
                         root.pendingDeleteFileName = ""
