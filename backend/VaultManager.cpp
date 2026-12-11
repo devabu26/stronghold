@@ -2166,6 +2166,11 @@ bool VaultManager::confirmVaultDeletion(const QString &vaultId, const QString &p
     const QString vaultsPath = QFileInfo(vaultPath).absolutePath();
     const QFileInfo rootInfo(vaultsPath);
     const QFileInfo vaultInfo(vaultPath);
+    if (!externalVaultPathAvailable(vaultPath)) {
+        refreshVaults();
+        setError(QStringLiteral("The SD card containing this vault is unavailable. Reconnect it before removing the vault."));
+        return false;
+    }
     if (vaultPath.isEmpty() || rootInfo.isSymLink() || !rootInfo.isDir() ||
         vaultInfo.isSymLink() || !vaultInfo.isDir()) {
         setError(QStringLiteral("The selected vault storage path is invalid."));
