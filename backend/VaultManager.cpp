@@ -493,6 +493,12 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 m_playbackClients.remove(socket);
                 socket->deleteLater();
             });
+            // Do not let an incomplete local request hold a client slot forever.
+            QTimer::singleShot(5000, socket, [this, socket]() {
+                const auto client = m_playbackClients.constFind(socket);
+                if (client != m_playbackClients.constEnd() && !client->headersSent)
+                    socket->abort();
+            });
         }
     });
     m_playbackPlayer->setVolume(100);
