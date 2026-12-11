@@ -571,11 +571,20 @@ bool VaultStorage::importFile(const SecureKey &masterKey,
         return false;
 
     if (!folderId.isEmpty()) {
-        bool folderFound = false;
-        for (const VaultFolderEntry &folder : m_folders)
-            folderFound = folderFound || folder.id == folderId;
-        if (!folderFound) {
+        const VaultFolderEntry *destinationFolder = nullptr;
+        for (const VaultFolderEntry &folder : m_folders) {
+            if (folder.id == folderId) {
+                destinationFolder = &folder;
+                break;
+            }
+        }
+        if (!destinationFolder) {
             setError(error, QStringLiteral("The destination folder does not exist."));
+            return false;
+        }
+        if (destinationFolder->category != QStringLiteral("All") &&
+            destinationFolder->category != category) {
+            setError(error, QStringLiteral("The imported item does not match the destination folder's category."));
             return false;
         }
     }
