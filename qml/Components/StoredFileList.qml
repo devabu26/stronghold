@@ -202,10 +202,26 @@ ColumnLayout {
             if (!VaultManager.unlocked) {
                 root.videoPreviews = ({})
                 root.documentPreviews = ({})
-            } else if (root.mediaType === "videos" || root.mediaType === "all") {
-                for (var i = 0; i < root.files.length; ++i) {
-                    if (root.mediaType === "videos" || root.isVideoFile(root.files[i]))
-                        VaultManager.requestVideoPreview(root.files[i].id)
+                return
+            }
+
+            // Rebuild transient previews after unlock; never retain decrypted
+            // document thumbnails across a vault lock.
+            for (var i = 0; i < root.files.length; ++i) {
+                var file = root.files[i]
+                if (root.mediaType === "videos" || root.mediaType === "all") {
+                    if (root.mediaType === "videos" || root.isVideoFile(file))
+                        VaultManager.requestVideoPreview(file.id)
+                }
+                if (root.isPdfFile(file) || root.isTextFile(file)) {
+                    var preview = VaultManager.previewDocument(file.id)
+                    if (preview.length > 0) {
+                        var updated = {}
+                        for (var key in root.documentPreviews)
+                            updated[key] = root.documentPreviews[key]
+                        updated[file.id] = preview
+                        root.documentPreviews = updated
+                    }
                 }
             }
         }
