@@ -717,7 +717,7 @@ MainView {
                         onClicked: {
                             var locations = VaultManager.probeExternalStorage()
                             externalStorageResults.text = locations.length > 0
-                                ? i18n.tr("Writable external Documents folders:") + "\\n" + locations.join("\\n")
+                                ? i18n.tr("Writable external Documents folders:") + "\n" + locations.join("\n")
                                 : VaultManager.lastError
                         }
                     }
