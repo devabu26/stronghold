@@ -355,6 +355,7 @@ MainView {
         }
 
         Flickable {
+            id: libraryFlickable
             anchors {
                 top: selectionBar.bottom
                 left: parent.left
@@ -362,6 +363,20 @@ MainView {
                 bottom: libraryNavigation.top
             }
             contentWidth: width
+
+            // Tapping unused library space clears the current selection.
+            // This background sits behind the cards, so their own gestures
+            // continue to handle opening and long-press selection.
+            MouseArea {
+                z: -1
+                width: libraryFlickable.contentWidth
+                height: Math.max(libraryFlickable.height,
+                                 libraryFlickable.contentHeight)
+                onClicked: {
+                    if (root.selectedObjectId.length > 0)
+                        root.clearSelection()
+                }
+            }
             contentHeight: contentColumn.implicitHeight + contentColumn.y + units.gu(2)
             clip: true
 
