@@ -140,6 +140,9 @@ void VaultStorageTests::importsSequentialDeviceWithoutPlaintextStaging()
     QByteArray range;
     QVERIFY2(storage.readFileRange(key, fileId, 5, 12, &range, &error), qPrintable(error));
     QCOMPARE(range, original.mid(5, 12));
+    QVERIFY2(storage.readFileRangeKnownSize(key, fileId, original.size(),
+                                             5, 12, &range, &error), qPrintable(error));
+    QCOMPARE(range, original.mid(5, 12));
     QVERIFY(!storage.readFileRange(key, fileId, original.size(), 1, &range, &error));
     QVERIFY(range.isEmpty());
 
