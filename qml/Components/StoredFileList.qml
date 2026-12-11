@@ -79,8 +79,15 @@ ColumnLayout {
 
             MouseArea {
                 anchors.fill: parent
-                onPressAndHold: root.objectSelected("folder", modelData.id, modelData.name)
+                property bool longPressTriggered: false
+                onPressed: longPressTriggered = false
+                onPressAndHold: {
+                    longPressTriggered = true
+                    root.objectSelected("folder", modelData.id, modelData.name)
+                }
                 onClicked: {
+                    if (longPressTriggered)
+                        return
                     if (root.selectedObjectId.length > 0)
                         root.objectSelected("", "", "")
                     else
@@ -151,10 +158,15 @@ ColumnLayout {
 
             MouseArea {
                 anchors.fill: parent
-                onPressAndHold: root.objectSelected("file", modelData.id, modelData.name)
+                property bool longPressTriggered: false
+                onPressed: longPressTriggered = false
+                onPressAndHold: {
+                    longPressTriggered = true
+                    root.objectSelected("file", modelData.id, modelData.name)
+                }
                 onClicked: {
-                    if (root.selectedObjectId.length > 0)
-                        root.objectSelected("", "", "")
+                    if (longPressTriggered)
+                        return
                 }
             }
 
