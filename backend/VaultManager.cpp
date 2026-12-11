@@ -24,7 +24,6 @@
 #include <QLockFile>
 #include <QIODevice>
 #include <QSaveFile>
-#include <QTemporaryFile>
 #include <QStandardPaths>
 #include <QVariantMap>
 #include <QUrl>
