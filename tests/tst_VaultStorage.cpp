@@ -116,7 +116,8 @@ void VaultStorageTests::importsSequentialDeviceWithoutPlaintextStaging()
     VaultStorage storage(temporary.filePath(QStringLiteral("vault")));
     QVERIFY2(storage.createNew(key, &error), qPrintable(error));
 
-    const QByteArray original("streamed archive member\\0with binary data", 42);
+    const char streamContents[] = "streamed archive member\\0with binary data";
+    const QByteArray original(streamContents, sizeof(streamContents) - 1);
     QBuffer source;
     source.setData(original);
     QVERIFY(source.open(QIODevice::ReadOnly));
