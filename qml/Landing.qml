@@ -72,6 +72,24 @@ MainView {
         imageViewer.resetView()
     }
 
+    function openVideo(fileId, fileName) {
+        if (!VaultManager.unlocked || imageViewer.opened || videoViewer.opened)
+            return
+        if (!VaultManager.startVideoPlayback(fileId)) {
+            importMessage = VaultManager.lastError.length > 0
+                    ? VaultManager.lastError : i18n.tr("Could not play this video.")
+            return
+        }
+        videoViewer.fileName = fileName
+        videoViewer.opened = true
+    }
+
+    function closeVideoViewer() {
+        videoViewer.opened = false
+        videoViewer.fileName = ""
+        VaultManager.stopVideoPlayback()
+    }
+
     function showVaults() {
         root.clearSelection()
         screen = "vaults"
@@ -930,7 +948,12 @@ MainView {
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
-                    onFileActivated: root.openImage(fileId, fileName, mimeType)
+                    onFileActivated: {
+                        if (mimeType && mimeType.indexOf("video/") === 0)
+                            root.openVideo(fileId, fileName)
+                        else
+                            root.openImage(fileId, fileName, mimeType)
+                    }
                     visible: root.screen === "all"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -950,7 +973,12 @@ MainView {
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
-                    onFileActivated: root.openImage(fileId, fileName, mimeType)
+                    onFileActivated: {
+                        if (mimeType && mimeType.indexOf("video/") === 0)
+                            root.openVideo(fileId, fileName)
+                        else
+                            root.openImage(fileId, fileName, mimeType)
+                    }
                     visible: root.screen === "photos"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -970,7 +998,12 @@ MainView {
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
-                    onFileActivated: root.openImage(fileId, fileName, mimeType)
+                    onFileActivated: {
+                        if (mimeType && mimeType.indexOf("video/") === 0)
+                            root.openVideo(fileId, fileName)
+                        else
+                            root.openImage(fileId, fileName, mimeType)
+                    }
                     visible: root.screen === "videos"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -990,7 +1023,12 @@ MainView {
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
-                    onFileActivated: root.openImage(fileId, fileName, mimeType)
+                    onFileActivated: {
+                        if (mimeType && mimeType.indexOf("video/") === 0)
+                            root.openVideo(fileId, fileName)
+                        else
+                            root.openImage(fileId, fileName, mimeType)
+                    }
                     visible: root.screen === "files"
                     folders: root.foldersForCurrentLocation()
                     allFolders: VaultManager.folders
@@ -1071,6 +1109,13 @@ MainView {
         onCloseRequested: root.closeImageViewer()
     }
 
+    Components.VideoViewer {
+        id: videoViewer
+        anchors.fill: parent
+        z: 1001
+        onCloseRequested: root.closeVideoViewer()
+    }
+
     // C++ locks the vault as soon as the application becomes inactive.
     // Reflect that state immediately in the UI and discard transient inputs.
     Connections {
@@ -1078,6 +1123,7 @@ MainView {
         onUnlockedChanged: {
             if (!VaultManager.unlocked) {
                 root.closeImageViewer()
+                root.closeVideoViewer()
                 root.screen = "vaults"
                 root.selectedVaultId = ""
                 root.useRecoveryKey = false
