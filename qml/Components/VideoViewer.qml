@@ -166,11 +166,13 @@ Item {
 
                     Label {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - units.gu(9)
                         text: root.formatTime(VaultManager.playbackPlayer.position)
                               + " / " +
                               root.formatTime(VaultManager.playbackPlayer.duration)
                         color: "white"
                         fontSize: "small"
+                        elide: Text.ElideRight
                     }
                 }
             }
