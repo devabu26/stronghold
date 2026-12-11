@@ -1194,7 +1194,8 @@ bool VaultStorage::removeFolder(const SecureKey &masterKey,
 bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
                                   qint64 *verifiedFiles,
                                   qint64 *verifiedBytes,
-                                  QString *error) const
+                                  QString *error,
+                                  const std::function<void(qint64, qint64)> &progress) const
 {
     if (!masterKey.isValid()) {
         setError(error, QStringLiteral("The vault key is not valid."));
@@ -1240,6 +1241,7 @@ bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
 
     qint64 totalBytes = 0;
     qint64 totalFiles = 0;
+    const qint64 expectedFiles = entries.size();
     for (const VaultFileEntry &entry : entries) {
         QFile encryptedFile(dataPath(entry.id));
         if (!encryptedFile.open(QIODevice::ReadOnly)) {
@@ -1269,6 +1271,10 @@ bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
 
         totalBytes += sink.bytesWritten();
         ++totalFiles;
+        // Report each authenticated payload so long verification passes
+        // remain visibly active, even for archives with many small files.
+        if (progress)
+            progress(totalFiles, expectedFiles);
     }
 
     // Do not publish partial counters if any file fails authentication.
