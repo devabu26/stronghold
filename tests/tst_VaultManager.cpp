@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QVariantMap>
@@ -32,6 +33,7 @@ private slots:
     void createsNestedFoldersAndOrganisesImportedFiles();
     void foldersRemainInTheirLibraryCategory();
     void allFoldersCanContainMixedCategories();
+    void opensPhotoAsTransientDataUrl();
 };
 
 void VaultManagerTests::createsPrivateVaultWithEncryptedName()
@@ -553,6 +555,38 @@ void VaultManagerTests::allFoldersCanContainMixedCategories()
              qPrintable(manager.lastError()));
     QCOMPARE(manager.files().size(), 3);
     QCOMPARE(manager.folders().size(), 2);
+}
+
+void VaultManagerTests::opensPhotoAsTransientDataUrl()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    VaultManager manager(temporary.path());
+    QVERIFY2(manager.createVault(QStringLiteral("Image Viewer Test"),
+                                 QStringLiteral("image viewer test password"),
+                                 QStringLiteral("image viewer test password")),
+             qPrintable(manager.lastError()));
+
+    const QString imagePath = temporary.filePath(QStringLiteral("sample.png"));
+    QImage image(24, 16, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(imagePath, "PNG"));
+
+    QVERIFY2(manager.importFile(imagePath, QStringLiteral("sample.png"),
+                                QStringLiteral("image/png"),
+                                QStringLiteral("Photos"), QString()),
+             qPrintable(manager.lastError()));
+    const QString fileId = manager.files().first().toMap()
+                               .value(QStringLiteral("id")).toString();
+
+    const QString dataUrl = manager.viewImage(fileId);
+    QVERIFY2(dataUrl.startsWith(QStringLiteral("data:image/png;base64,")),
+             qPrintable(manager.lastError()));
+    QVERIFY(dataUrl.size() > 100);
+
+    manager.lockVault();
+    QVERIFY(manager.viewImage(fileId).isEmpty());
 }
 
 QTEST_APPLESS_MAIN(VaultManagerTests)
