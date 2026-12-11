@@ -1186,6 +1186,21 @@ MainView {
     }
 
 
+    Rectangle {
+        anchors.fill: parent
+        z: 998
+        visible: VaultManager.importInProgress
+        color: "#99000000"
+        Column {
+            anchors.centerIn: parent
+            width: parent.width * 0.82
+            spacing: units.gu(2)
+            Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: "white"; text: VaultManager.importStatus }
+            ProgressBar { width: parent.width; minimumValue: 0; maximumValue: 100; value: Math.max(0, VaultManager.importProgress); indeterminate: VaultManager.importProgress < 0 }
+            Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; color: "white"; text: VaultManager.importProgress < 0 ? i18n.tr("Please wait…") : VaultManager.importProgress + "%" }
+        }
+    }
+
     // Full-screen image viewer adapted from Astro's gesture-based viewer.
     // Its source is a transient in-memory data URL, never a plaintext disk path.
     // The provider chooser is distinct from ContentPeer.request(), which
