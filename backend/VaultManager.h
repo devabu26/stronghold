@@ -308,6 +308,7 @@ private:
     // Temporary playback-only probe: count decoded frames without mapping or copying them.
     QVideoProbe *m_playbackProbe = nullptr;
     QTimer *m_playbackFrameReportTimer = nullptr;
+    QTimer *m_playbackSurfaceReportTimer = nullptr;
     QElapsedTimer m_playbackFrameClock;
     QElapsedTimer m_playbackFrameReportClock;
     qint64 m_playbackLastFrameMs = -1;
