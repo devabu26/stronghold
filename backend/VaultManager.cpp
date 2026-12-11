@@ -2121,46 +2121,78 @@ void VaultManager::startNextVideoPreview()
     const QString fileId = m_pendingVideoPreviewIds.dequeue();
     m_activeVideoPreviewId = fileId;
 
-    // Poster extraction currently requires a seekable in-memory source because
-    // common container formats place their indexes near the end of the file.
-    // Keep this temporary allocation bounded on mobile devices.
+    // MediaHub on Ubuntu Touch rejects QIODevice-backed media with an empty
+    // URI. Serve the decrypted preview from the same loopback-only HTTP
+    // mechanism used by full playback instead.
     qint64 sourceSize = -1;
+    QString displayName;
+    QString mimeType;
     for (const QVariant &value : m_files) {
         const QVariantMap item = value.toMap();
         if (item.value(QStringLiteral("id")).toString() == fileId) {
             sourceSize = item.value(QStringLiteral("size")).toLongLong();
+            displayName = item.value(QStringLiteral("name")).toString();
+            mimeType = item.value(QStringLiteral("mimeType")).toString();
             break;
         }
     }
-    if (sourceSize < 0 || sourceSize > MaximumVideoPreviewBytes) {
-        m_videoPreviewQueued.remove(fileId);
-        m_activeVideoPreviewId.clear();
-        emit videoPreviewReady(fileId, QString());
-        QTimer::singleShot(0, this, [this]() { startNextVideoPreview(); });
+    if (sourceSize <= 0 || sourceSize > MaximumVideoPreviewBytes) {
+        finishVideoPreview();
         return;
     }
 
     QString error;
     if (!m_activeStorage->readFileToMemory(m_masterKey, fileId,
-                                           &m_videoPlaintext, &error)) {
-        m_videoPreviewQueued.remove(fileId);
-        m_activeVideoPreviewId.clear();
-        emit videoPreviewReady(fileId, QString());
-        QTimer::singleShot(0, this, [this]() { startNextVideoPreview(); });
-        return;
-    }
-
-    m_videoBuffer->setBuffer(&m_videoPlaintext);
-    if (!m_videoBuffer->open(QIODevice::ReadOnly)) {
+                                           &m_videoPlaintext, &error) ||
+        m_videoPlaintext.isEmpty()) {
+        qWarning() << "Stronghold: video preview decryption failed:" << error;
         finishVideoPreview();
         return;
     }
 
-    // Imported audio is never played while generating a poster frame.
+    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive)) {
+        QMimeDatabase mimeDatabase;
+        const QString detected = mimeDatabase.mimeTypeForFile(
+            displayName, QMimeDatabase::MatchExtension).name();
+        if (detected.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive))
+            mimeType = detected;
+    }
+    const QRegularExpression mimePattern(
+        QStringLiteral("^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$"));
+    if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive) ||
+        !mimePattern.match(mimeType).hasMatch())
+        mimeType = QStringLiteral("application/octet-stream");
+
+    QString extension = QFileInfo(displayName).suffix().toLower();
+    if (!QRegularExpression(QStringLiteral("^[a-z0-9]{1,8}$")).match(extension).hasMatch())
+        extension = QStringLiteral("bin");
+
+    QByteArray tokenBytes(32, '\\0');
+    randombytes_buf(tokenBytes.data(), static_cast<size_t>(tokenBytes.size()));
+    m_playbackToken = tokenBytes.toHex();
+    sodium_memzero(tokenBytes.data(), static_cast<size_t>(tokenBytes.size()));
+    m_playbackMimeType = mimeType;
+    m_playbackExtension = extension;
+
+    if (!m_playbackServer ||
+        !m_playbackServer->listen(QHostAddress::LocalHost, 0)) {
+        qWarning() << "Stronghold: could not start private preview endpoint";
+        finishVideoPreview();
+        return;
+    }
+
+    QUrl previewUrl;
+    previewUrl.setScheme(QStringLiteral("http"));
+    previewUrl.setHost(QStringLiteral("127.0.0.1"));
+    previewUrl.setPort(m_playbackServer->serverPort());
+    previewUrl.setPath(QStringLiteral("/") + QString::fromLatin1(m_playbackToken)
+                       + QStringLiteral("/media.") + extension);
+
     m_videoPlayer->setMuted(true);
     m_videoPlayer->setVolume(0);
-    m_videoPlayer->setMedia(QMediaContent(), m_videoBuffer);
+    m_videoPlayer->setMedia(QMediaContent(previewUrl));
     m_videoPreviewTimeout->start();
+    qInfo() << "Stronghold: starting video preview through private loopback endpoint";
     m_videoPlayer->play();
 }
 
