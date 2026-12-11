@@ -298,12 +298,32 @@ MainView {
                 left: parent.left
                 right: parent.right
             }
-            height: units.gu(6)
-            visible: root.selectedObjectId.length > 0 &&
-                     (root.screen === "photos" || root.screen === "videos" || root.screen === "files")
+            // Keep the bar in the layout while on a library page so its
+            // height and the content below can animate together.
+            property bool selectionActive: root.selectedObjectId.length > 0
+                    && (root.screen === "photos" || root.screen === "videos"
+                        || root.screen === "files")
+            visible: root.screen === "photos" || root.screen === "videos"
+                     || root.screen === "files"
+            height: selectionActive ? units.gu(6) : 0
+            opacity: selectionActive ? 1 : 0
+            clip: true
             color: theme.palette.normal.background
-            border.width: 1
+            border.width: selectionActive ? 1 : 0
             border.color: "#1687ff"
+
+            Behavior on height {
+                NumberAnimation {
+                    duration: 200
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: 150
+                    easing.type: Easing.OutQuad
+                }
+            }
 
             RowLayout {
                 anchors.fill: parent
@@ -336,7 +356,7 @@ MainView {
 
         Flickable {
             anchors {
-                top: selectionBar.visible ? selectionBar.bottom : pageHeader.bottom
+                top: selectionBar.bottom
                 left: parent.left
                 right: parent.right
                 bottom: libraryNavigation.top
