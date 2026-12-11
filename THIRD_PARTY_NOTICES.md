@@ -14,6 +14,14 @@ their own licences and copyright notices.
   architecture shared library. Preserve the upstream ISC copyright and
   permission notice with the distributed library.
 
+## libarchive
+
+- Component: libarchive
+- Upstream: https://github.com/libarchive/libarchive
+- Licence: BSD 2-Clause
+- Use: Read ZIP archives and stream their entries directly into encrypted vault storage.
+- Distribution: the Click package includes the target architecture shared library. Preserve the upstream copyright and licence notice with the distributed library.
+
 ## Qt
 
 - Components currently used: Qt Core, Gui, Qml, Quick, Quick Controls 2.
