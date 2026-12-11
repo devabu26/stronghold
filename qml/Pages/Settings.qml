@@ -40,6 +40,13 @@ Dialog {
             text: i18n.tr("External vault folder (must be inside the SD card's Documents directory). New vaults will be created there.")
         }
 
+        Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: i18n.tr("Always lock Stronghold and wait for the vault to close before safely ejecting the SD card. Automatic removal detection is a fallback, not a substitute for locking before removal.")
+            color: theme.palette.normal.negative
+        }
+
         // Overlay a darker example path because Lomiri's TextField does not
         // expose a placeholder colour property. It remains a hint, not a
         // pre-filled value, and disappears while the user edits the field.
