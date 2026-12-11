@@ -68,6 +68,9 @@ public:
     /** Scan vault metadata without opening or decrypting vault contents. */
     Q_INVOKABLE bool refreshVaults();
 
+    /** Test read/write access to mounted external Documents folders without retaining data. */
+    Q_INVOKABLE QStringList probeExternalStorage();
+
     /** Unlock an existing vault with its password. */
     Q_INVOKABLE bool unlockVaultWithPassword(const QString &vaultId,
                                              const QString &password);
