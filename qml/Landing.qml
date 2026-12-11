@@ -859,6 +859,7 @@ MainView {
                     Layout.fillWidth: true
                     selectedObjectId: root.selectedObjectId
                     selectedObjectType: root.selectedObjectType
+                    selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     visible: root.screen === "videos"
                     folders: root.foldersForCurrentLocation()
@@ -877,6 +878,7 @@ MainView {
                     Layout.fillWidth: true
                     selectedObjectId: root.selectedObjectId
                     selectedObjectType: root.selectedObjectType
+                    selectedObjects: root.selectedObjects
                     onObjectSelected: root.selectObject(objectType, objectId, objectName)
                     visible: root.screen === "files"
                     folders: root.foldersForCurrentLocation()
