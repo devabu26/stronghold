@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QQueue>
 #include <QSet>
+#include <QHash>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -36,6 +37,7 @@ class VaultManager final : public QObject
     Q_OBJECT
     Q_PROPERTY(bool unlocked READ isUnlocked NOTIFY unlockedChanged)
     Q_PROPERTY(bool externalTransferActive READ externalTransferActive NOTIFY externalTransferActiveChanged)
+    Q_PROPERTY(QString externalVaultDirectory READ externalVaultDirectory NOTIFY externalVaultDirectoryChanged)
     Q_PROPERTY(QString activeVaultId READ activeVaultId NOTIFY activeVaultChanged)
     Q_PROPERTY(QString activeVaultName READ activeVaultName NOTIFY activeVaultChanged)
     Q_PROPERTY(QStringList availableVaultIds READ availableVaultIds NOTIFY vaultListChanged)
@@ -54,6 +56,7 @@ public:
 
     bool isUnlocked() const;
     bool externalTransferActive() const;
+    QString externalVaultDirectory() const;
     QString activeVaultId() const;
     QString activeVaultName() const;
     QStringList availableVaultIds() const;
@@ -67,6 +70,9 @@ public:
 
     /** Probe read/write access to the removable Documents directory and remove the test data. */
     Q_INVOKABLE bool testExternalStorageAccess();
+
+    /** Configure the persistent removable-media directory used for new vaults. */
+    Q_INVOKABLE bool configureExternalVaultDirectory(const QString &directory);
 
     /** Scan vault metadata without opening or decrypting vault contents. */
     Q_INVOKABLE bool refreshVaults();
@@ -141,6 +147,7 @@ public:
 signals:
     void unlockedChanged();
     void externalTransferActiveChanged();
+    void externalVaultDirectoryChanged();
     void activeVaultChanged();
     void vaultListChanged();
     void recoveryKeyChanged();
@@ -157,12 +164,15 @@ private:
                      bool useRecoveryKey);
     void setError(const QString &message);
     void clearError();
+    QString vaultPathForId(const QString &vaultId) const;
     void startNextVideoPreview();
     void finishVideoPreview(const QString &dataUrl = QString());
     void cancelVideoPreviews();
     void clearVideoPlayback();
 
     QString m_dataDirectory;
+    QString m_externalVaultDirectory;
+    QHash<QString, QString> m_vaultPaths;
     QStringList m_availableVaultIds;
     QStringList m_availableVaultNames;
     QString m_activeVaultId;
