@@ -20,6 +20,7 @@
 #include <QString>
 #include <QQuickView>
 #include <QQmlContext>
+#include <QTimer>
 
 #include "backend/VaultManager.h"
 
@@ -32,18 +33,44 @@ int main(int argc, char *argv[])
     // controller's narrow invokable API and read-only status properties.
     Stronghold::VaultManager vaultManager;
 
-    // Lock immediately when Stronghold leaves the foreground.
-    QObject::connect(&app, &QGuiApplication::applicationStateChanged,
-                     &vaultManager, [&vaultManager](Qt::ApplicationState state) {
-        if (state != Qt::ApplicationActive && !vaultManager.externalTransferActive())
+    // Content Hub temporarily backgrounds Stronghold while the user chooses
+    // an item. Keep the vault unlocked until the app returns, but bound this
+    // exception so an abandoned picker cannot leave the vault open forever.
+    QTimer transferReturnTimeout;
+    transferReturnTimeout.setSingleShot(true);
+    transferReturnTimeout.setInterval(120000);
+
+    QObject::connect(&transferReturnTimeout, &QTimer::timeout,
+                     &vaultManager, [&vaultManager]() {
+        if (vaultManager.externalTransferActive()) {
+            vaultManager.setExternalTransferActive(false);
             vaultManager.lockVault();
+        }
+    });
+
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged,
+                     &vaultManager, [&app, &vaultManager, &transferReturnTimeout]
+                     (Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive) {
+            transferReturnTimeout.stop();
+            // The import is complete (or cancelled) and Stronghold is back
+            // in the foreground. Future backgrounding locks normally.
+            if (vaultManager.externalTransferActive())
+                vaultManager.setExternalTransferActive(false);
+        } else if (!vaultManager.externalTransferActive()) {
+            vaultManager.lockVault();
+        }
     });
 
     QObject::connect(&vaultManager, &Stronghold::VaultManager::externalTransferActiveChanged,
-                     &vaultManager, [&app, &vaultManager]() {
-        if (!vaultManager.externalTransferActive() &&
-            app.applicationState() != Qt::ApplicationActive)
-            vaultManager.lockVault();
+                     &vaultManager, [&app, &vaultManager, &transferReturnTimeout]() {
+        if (vaultManager.externalTransferActive()) {
+            transferReturnTimeout.start();
+        } else {
+            transferReturnTimeout.stop();
+            if (app.applicationState() != Qt::ApplicationActive)
+                vaultManager.lockVault();
+        }
     });
 
     QQuickView view;
