@@ -916,6 +916,18 @@ MainView {
                         inputMethodHints: Qt.ImhNoPredictiveText
                         onAccepted: root.unlockSelectedVault()
                     }
+
+                    // Unlock failures are reported by VaultManager directly.
+                    // Keep this label on the unlock page so a rejected password
+                    // is visible without relying on the library-page status banner.
+                    Label {
+                        Layout.fillWidth: true
+                        visible: VaultManager.lastError.length > 0
+                        text: VaultManager.lastError
+                        wrapMode: Text.WordWrap
+                        color: theme.palette.normal.negative
+                    }
+
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Unlock")
