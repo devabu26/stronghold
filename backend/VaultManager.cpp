@@ -93,6 +93,49 @@ void assignError(QString *error, const QString &message)
         *error = message;
 }
 
+/**
+ * Find the real removable-media mount containing an existing path.
+ *
+ * QStorageInfo can report the sandbox's root filesystem for removable paths
+ * on some Ubuntu Touch builds. The kernel mount table is authoritative here:
+ * accept only a mount point beneath /media and choose the most specific one.
+ */
+QString removableMountRoot(const QString &path)
+{
+    const QString canonicalPath = QFileInfo(path).canonicalFilePath();
+    if (canonicalPath.isEmpty())
+        return QString();
+
+    QFile mountTable(QStringLiteral("/proc/self/mountinfo"));
+    if (!mountTable.open(QIODevice::ReadOnly | QIODevice::Text))
+        return QString();
+
+    QString bestMatch;
+    while (!mountTable.atEnd()) {
+        const QList<QByteArray> fields = mountTable.readLine().simplified().split(' ');
+        // mountinfo field 5 (zero-based 4) is the escaped mount-point path.
+        if (fields.size() < 6)
+            continue;
+
+        QString mountPoint = QString::fromUtf8(fields.at(4));
+        mountPoint.replace(QStringLiteral("\\040"), QStringLiteral(" "));
+        mountPoint.replace(QStringLiteral("\\011"), QStringLiteral("\\t"));
+        mountPoint.replace(QStringLiteral("\\012"), QStringLiteral("\\n"));
+        mountPoint.replace(QStringLiteral("\\134"), QStringLiteral("\\\\"));
+        mountPoint = QDir::cleanPath(mountPoint);
+
+        if (!mountPoint.startsWith(QStringLiteral("/media/")))
+            continue;
+        if (canonicalPath != mountPoint &&
+            !canonicalPath.startsWith(mountPoint + QLatin1Char('/')))
+            continue;
+        if (mountPoint.size() > bestMatch.size())
+            bestMatch = mountPoint;
+    }
+
+    return bestMatch;
+}
+
 /** Validate the random 128-bit lowercase hexadecimal directory identifier. */
 bool isValidVaultId(const QString &vaultId)
 {
@@ -445,11 +488,11 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
             existingParent = current;
     }
 
-    // Resolve the mounted volume from the nearest existing parent before
-    // creating anything, so an absent card cannot create folders on rootfs.
-    QStorageInfo storage(existingParent);
-    if (existingParent.isEmpty() || !storage.isValid() || !storage.isReady() ||
-        !storage.rootPath().startsWith(QStringLiteral("/media/"))) {
+    // Resolve the actual removable mount before creating anything. This
+    // avoids accidentally creating vault directories on the phone's rootfs
+    // when the card is absent, even if the mount-point directory still exists.
+    const QString storageRoot = removableMountRoot(existingParent);
+    if (existingParent.isEmpty() || storageRoot.isEmpty()) {
         setError(QStringLiteral("The selected SD card is not mounted or ready."));
         return false;
     }
@@ -458,7 +501,6 @@ bool VaultManager::configureExternalVaultDirectory(const QString &directory)
         return false;
     }
     const QString canonical = QFileInfo(requested).canonicalFilePath();
-    const QString storageRoot = QDir::cleanPath(storage.rootPath());
     if (canonical.isEmpty() ||
         (canonical != storageRoot &&
          !canonical.startsWith(storageRoot + QLatin1Char('/')))) {
@@ -519,9 +561,12 @@ bool VaultManager::refreshVaults()
     // An unavailable removable volume is skipped, never replaced by an
     // internal path. Its saved location remains configured for reconnection.
     if (!m_externalVaultDirectory.isEmpty()) {
-        QStorageInfo storage(m_externalVaultDirectory);
-        if (storage.isValid() && storage.isReady() &&
-            storage.rootPath().startsWith(QStringLiteral("/media/")) &&
+        const QString storageRoot = removableMountRoot(m_externalVaultDirectory);
+        const QString canonicalDirectory =
+            QFileInfo(m_externalVaultDirectory).canonicalFilePath();
+        if (!storageRoot.isEmpty() && !canonicalDirectory.isEmpty() &&
+            (canonicalDirectory == storageRoot ||
+             canonicalDirectory.startsWith(storageRoot + QLatin1Char('/'))) &&
             QFileInfo(m_externalVaultDirectory).isDir() &&
             !QFileInfo(m_externalVaultDirectory).isSymLink())
             roots.append(QDir(m_externalVaultDirectory).filePath(QStringLiteral("vaults")));
