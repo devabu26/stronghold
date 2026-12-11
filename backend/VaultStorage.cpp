@@ -991,9 +991,11 @@ bool VaultStorage::moveFolderToFolder(const SecureKey &masterKey,
     const QString movingCategory = m_folders[movingIndex].category;
     if (destinationIndex >= 0) {
         const QString destinationCategory = m_folders[destinationIndex].category;
-        if (movingCategory != destinationCategory &&
-            movingCategory != QStringLiteral("All") &&
-            destinationCategory != QStringLiteral("All")) {
+        if ((movingCategory == QStringLiteral("All") &&
+             destinationCategory != QStringLiteral("All")) ||
+            (movingCategory != destinationCategory &&
+             movingCategory != QStringLiteral("All") &&
+             destinationCategory != QStringLiteral("All"))) {
             setError(error, QStringLiteral("A folder cannot be moved into a different library category."));
             return false;
         }
