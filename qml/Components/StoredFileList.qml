@@ -54,7 +54,10 @@ ColumnLayout {
                          "json", "xml", "yaml", "yml", "ini", "conf", "cfg",
                          "html", "htm", "css", "js", "qml", "sh", "py", "c",
                          "h", "cpp", "hpp", "rs", "sql", "toml"]
-        return (file.mimeType && file.mimeType.toLowerCase().indexOf("text/") === 0) ||
+        var mime = file.mimeType ? file.mimeType.toLowerCase() : ""
+        return mime.indexOf("text/") === 0 ||
+               mime === "application/json" || mime === "application/xml" ||
+               mime === "application/javascript" ||
                supported.indexOf(suffix) >= 0
     }
 
