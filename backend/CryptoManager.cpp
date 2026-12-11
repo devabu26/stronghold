@@ -855,7 +855,7 @@ bool CryptoManager::encryptStream(const SecureKey &masterKey,
         QByteArray cipher(plain.size() + StreamTagBytes, Qt::Uninitialized);
         unsigned char nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES];
         streamNonce(fileKey.key, "chunk", index, nonce);
-        const QByteArray aad = streamAad("chunk", header, context, associatedData, index, plainLength);
+        const QByteArray aad = streamAad("chunk", header.left(4 + StreamSaltBytes), context, associatedData, index, plainLength);
         unsigned long long cipherLength = 0;
         const int rc = crypto_aead_xchacha20poly1305_ietf_encrypt(
             reinterpret_cast<unsigned char *>(cipher.data()), &cipherLength,
@@ -944,7 +944,7 @@ bool CryptoManager::decryptStream(const SecureKey &masterKey,
         QByteArray plain(static_cast<int>(n), Qt::Uninitialized);
         unsigned char nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES];
         streamNonce(fileKey.key, "chunk", i, nonce);
-        const QByteArray aad = streamAad("chunk", header, context, associatedData, i, static_cast<quint32>(n));
+        const QByteArray aad = streamAad("chunk", header.left(4 + StreamSaltBytes), context, associatedData, i, static_cast<quint32>(n));
         unsigned long long actual = 0;
         const int rc = crypto_aead_xchacha20poly1305_ietf_decrypt(
             reinterpret_cast<unsigned char *>(plain.data()), &actual, nullptr,
@@ -1019,7 +1019,7 @@ bool CryptoManager::decryptStreamRange(const SecureKey &masterKey,
         QByteArray chunk(static_cast<int>(n), Qt::Uninitialized);
         unsigned char nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES];
         streamNonce(fileKey.key, "chunk", static_cast<quint64>(i), nonce);
-        const QByteArray aad = streamAad("chunk", header, context, associatedData, static_cast<quint64>(i), static_cast<quint32>(n));
+        const QByteArray aad = streamAad("chunk", header.left(4 + StreamSaltBytes), context, associatedData, static_cast<quint64>(i), static_cast<quint32>(n));
         unsigned long long actual = 0;
         const int rc = crypto_aead_xchacha20poly1305_ietf_decrypt(
             reinterpret_cast<unsigned char *>(chunk.data()), &actual, nullptr,
