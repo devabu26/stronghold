@@ -21,12 +21,15 @@ ColumnLayout {
     property string currentFolderName: ""
     property string mediaType: "files"
     property var videoPreviews: ({})
+    property string selectedObjectId: ""
+    property string selectedObjectType: ""
 
     signal deleteRequested(string fileId, string fileName)
     signal folderOpened(string folderId, string folderName)
     signal createFolderRequested(string folderName, string parentFolderId)
     signal moveRequested(string fileId)
     signal deleteFolderRequested(string folderId, string folderName)
+    signal objectSelected(string objectType, string objectId, string objectName)
 
     spacing: units.gu(2)
 
@@ -52,27 +55,36 @@ ColumnLayout {
         cellWidth: Math.max(1, width / 2)
         cellHeight: units.gu(7)
         model: root.folders
-        delegate: Item {
+        delegate: Rectangle {
             width: folderGrid.cellWidth - units.gu(1)
             height: units.gu(6)
+            radius: units.gu(1)
+            color: theme.palette.normal.base
+            border.width: root.selectedObjectType === "folder" &&
+                          root.selectedObjectId === modelData.id ? units.dp(3) : 1
+            border.color: root.selectedObjectType === "folder" &&
+                          root.selectedObjectId === modelData.id ? "#1687ff"
+                          : theme.palette.normal.baseText
 
             RowLayout {
                 anchors.fill: parent
-                spacing: units.gu(0.5)
-
-                Button {
+                anchors.leftMargin: units.gu(1)
+                anchors.rightMargin: units.gu(1)
+                Label {
                     Layout.fillWidth: true
-                    Layout.fillHeight: true
                     text: "▰  " + modelData.name
-                    onClicked: root.folderOpened(modelData.id, modelData.name)
+                    elide: Text.ElideRight
                 }
-                Button {
-                    Layout.preferredWidth: units.gu(6)
-                    Layout.fillHeight: true
-                    text: "×"
-                    Accessible.name: i18n.tr("Delete folder") + " " + modelData.name
-                    color: theme.palette.normal.negative
-                    onClicked: root.deleteFolderRequested(modelData.id, modelData.name)
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                onPressAndHold: root.objectSelected("folder", modelData.id, modelData.name)
+                onClicked: {
+                    if (root.selectedObjectId.length > 0)
+                        root.objectSelected("", "", "")
+                    else
+                        root.folderOpened(modelData.id, modelData.name)
                 }
             }
         }
@@ -131,8 +143,20 @@ ColumnLayout {
             height: mediaGrid.cellHeight - units.gu(1)
             radius: units.gu(1)
             color: theme.palette.normal.base
-            border.width: 1
-            border.color: theme.palette.normal.baseText
+            border.width: root.selectedObjectType === "file" &&
+                          root.selectedObjectId === modelData.id ? units.dp(3) : 1
+            border.color: root.selectedObjectType === "file" &&
+                          root.selectedObjectId === modelData.id ? "#1687ff"
+                          : theme.palette.normal.baseText
+
+            MouseArea {
+                anchors.fill: parent
+                onPressAndHold: root.objectSelected("file", modelData.id, modelData.name)
+                onClicked: {
+                    if (root.selectedObjectId.length > 0)
+                        root.objectSelected("", "", "")
+                }
+            }
 
             Column {
                 anchors.fill: parent
@@ -210,17 +234,6 @@ ColumnLayout {
                     opacity: 0.7
                     fontSize: "small"
                     elide: Text.ElideRight
-                }
-                Button {
-                    width: parent.width
-                    text: i18n.tr("Move to folder")
-                    onClicked: root.moveRequested(modelData.id)
-                }
-                Button {
-                    width: parent.width
-                    text: i18n.tr("Delete file")
-                    color: theme.palette.normal.negative
-                    onClicked: root.deleteRequested(modelData.id, modelData.name)
                 }
             }
         }
