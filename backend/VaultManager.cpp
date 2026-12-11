@@ -36,6 +36,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QPainter>
 #include <QTextDocument>
+#include <QTextCodec>
 #include <QFont>
 #include <cmath>
 
@@ -1603,10 +1604,23 @@ int VaultManager::openTextDocument(const QString &fileId)
         return 0;
     }
 
-    // Decode UTF-8, accepting and removing a UTF-8 BOM when present.
-    QString decoded = QString::fromUtf8(plaintext.constData(), plaintext.size());
-    if (!decoded.isEmpty() && decoded.at(0) == QChar(0xFEFF))
-        decoded.remove(0, 1);
+    // Decode UTF-8 by default, while also accepting UTF-16 files carrying
+    // the standard byte-order mark.
+    QString decoded;
+    const bool hasUtf16Bom = plaintext.size() >= 2 &&
+        ((static_cast<unsigned char>(plaintext.at(0)) == 0xFF &&
+          static_cast<unsigned char>(plaintext.at(1)) == 0xFE) ||
+         (static_cast<unsigned char>(plaintext.at(0)) == 0xFE &&
+          static_cast<unsigned char>(plaintext.at(1)) == 0xFF));
+    if (hasUtf16Bom) {
+        QTextCodec *utf16 = QTextCodec::codecForName("UTF-16");
+        decoded = utf16 ? utf16->toUnicode(plaintext) :
+                          QString::fromUtf8(plaintext.constData(), plaintext.size());
+    } else {
+        decoded = QString::fromUtf8(plaintext.constData(), plaintext.size());
+        if (!decoded.isEmpty() && decoded.at(0) == QChar(0xFEFF))
+            decoded.remove(0, 1);
+    }
     if (!plaintext.isEmpty())
         sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
     plaintext.clear();
