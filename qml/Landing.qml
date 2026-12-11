@@ -573,6 +573,7 @@ MainView {
                     currentFolderName: root.currentFolderName
                     onFolderOpened: root.openFolder(folderId, folderName)
                     onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
+                    onDeleteFolderRequested: root.requestFolderDeletion(folderId, folderName)
                     onMoveRequested: root.requestFileMove(fileId)
                     files: root.filesForPage("videos")
                     importMessage: root.importMessage
@@ -587,6 +588,7 @@ MainView {
                     currentFolderName: root.currentFolderName
                     onFolderOpened: root.openFolder(folderId, folderName)
                     onCreateFolderRequested: root.createFolder(folderName, parentFolderId)
+                    onDeleteFolderRequested: root.requestFolderDeletion(folderId, folderName)
                     onMoveRequested: root.requestFileMove(fileId)
                     files: root.filesForPage("files")
                     importMessage: root.importMessage
