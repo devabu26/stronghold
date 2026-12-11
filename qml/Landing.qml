@@ -705,31 +705,6 @@ MainView {
                         text: i18n.tr("No vaults yet. Tap + in the top-right corner to create your first vault.")
                         opacity: 0.7
                     }
-                    Label {
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: i18n.tr("External storage access test")
-                        font.bold: true
-                    }
-                    Button {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Check external storage")
-                        onClicked: {
-                            var locations = VaultManager.probeExternalStorage()
-                            externalStorageResults.text = locations.length > 0
-                                ? i18n.tr("Writable external Documents folders:") + "\n" + locations.join("\n")
-                                : VaultManager.lastError
-                        }
-                    }
-                    Label {
-                        id: externalStorageResults
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: i18n.tr("Connect a USB drive or SD card and check whether Stronghold can write to its Documents folder.")
-                        opacity: 0.8
-                    }
-
-
                     // A two-column grid of square vault cards. The card body
                     // opens the vault; the small delete control is independent.
                     GridView {
