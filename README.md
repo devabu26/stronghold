@@ -9,7 +9,7 @@ The project is under active development. The current backend includes:
 - libsodium-based Argon2id password derivation and XChaCha20-Poly1305 key wrapping.
 - Independent password and recovery-key wrapping of each vault master key.
 - Authenticated one-shot record encryption.
-- Authenticated, bounded-memory file streaming using libsodium secretstream.
+- Authenticated, bounded-memory SHS2 file encryption with independently authenticated 1 MiB chunks and random-access decryption.
 - A file-backed storage engine with opaque file identifiers, an authenticated encrypted metadata index, atomic file publication, verified temporary exports, process-level operation locking, private directory/file permissions, and startup cleanup of unreferenced encrypted files.
 - Category-aware nested folders, folder moves, bulk file/folder selection, and ZIP folder imports that stream each archive member directly into encrypted storage without extracting plaintext files.
 
