@@ -54,7 +54,7 @@ Item {
         VideoOutput {
             id: videoOutput
             anchors.fill: parent
-            source: VaultManager.playbackPlayer
+            source: VaultManager.playbackVideoSource
             fillMode: VideoOutput.PreserveAspectFit
             visible: true
             Component.onCompleted: console.log(
