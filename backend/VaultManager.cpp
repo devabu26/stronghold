@@ -28,7 +28,10 @@
 #include <QUrl>
 #include <QUuid>
 #include <QMimeDatabase>
+#include <QMimeType>
 #include <QSet>
+#include <QHash>
+#include <QStringList>
 
 #include <archive.h>
 #include <archive_entry.h>
