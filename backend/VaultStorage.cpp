@@ -70,6 +70,7 @@ QJsonObject folderToJson(const VaultFolderEntry &folder)
     object.insert(QStringLiteral("id"), folder.id);
     object.insert(QStringLiteral("name"), folder.name);
     object.insert(QStringLiteral("parent_id"), folder.parentId);
+    object.insert(QStringLiteral("category"), folder.category);
     object.insert(QStringLiteral("created_utc"), folder.createdUtc);
     return object;
 }
@@ -82,10 +83,13 @@ bool folderFromJson(const QJsonValue &value, VaultFolderEntry *folder)
     const QString id = object.value(QStringLiteral("id")).toString();
     const QString name = object.value(QStringLiteral("name")).toString();
     const QString parentId = object.value(QStringLiteral("parent_id")).toString();
+    const QString category = object.value(QStringLiteral("category")).toString();
     const QString createdUtc = object.value(QStringLiteral("created_utc")).toString();
     if (!object.value(QStringLiteral("id")).isString() ||
         !object.value(QStringLiteral("name")).isString() ||
         !object.value(QStringLiteral("parent_id")).isString() ||
+        (object.contains(QStringLiteral("category")) &&
+         !object.value(QStringLiteral("category")).isString()) ||
         !object.value(QStringLiteral("created_utc")).isString() ||
         QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id ||
         name.trimmed().isEmpty() || name.size() > MaximumFolderNameChars ||
@@ -96,6 +100,7 @@ bool folderFromJson(const QJsonValue &value, VaultFolderEntry *folder)
     folder->id = id;
     folder->name = name;
     folder->parentId = parentId;
+    folder->category = category;
     folder->createdUtc = createdUtc;
     return true;
 }
@@ -342,9 +347,9 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
     const QJsonObject root = document.object();
     const int indexVersion = root.value(QStringLiteral("version")).toInt(-1);
     if (root.value(QStringLiteral("format")).toString() != QStringLiteral("stronghold-index") ||
-        (indexVersion != 1 && indexVersion != 2) ||
+        (indexVersion != 1 && indexVersion != 2 && indexVersion != 3) ||
         !root.value(QStringLiteral("entries")).isArray() ||
-        (indexVersion == 2 && !root.value(QStringLiteral("folders")).isArray()) ||
+        (indexVersion >= 2 && !root.value(QStringLiteral("folders")).isArray()) ||
         (root.contains(QStringLiteral("vault_name")) &&
          !root.value(QStringLiteral("vault_name")).isString())) {
         setError(error, QStringLiteral("Unsupported or invalid vault index."));
@@ -377,7 +382,7 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
 
     QList<VaultFolderEntry> parsedFolders;
     QSet<QString> seenFolderIds;
-    const QJsonArray folderArray = indexVersion == 2
+    const QJsonArray folderArray = indexVersion >= 2
         ? root.value(QStringLiteral("folders")).toArray() : QJsonArray();
     if (folderArray.size() > MaximumIndexEntries) {
         setError(error, QStringLiteral("The vault contains too many folders."));
@@ -385,7 +390,12 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
     }
     for (const QJsonValue &value : folderArray) {
         VaultFolderEntry folder;
-        if (!folderFromJson(value, &folder) || seenFolderIds.contains(folder.id)) {
+        if (!folderFromJson(value, &folder) || seenFolderIds.contains(folder.id) ||
+            (indexVersion >= 3 &&
+             folder.category != QStringLiteral("Photos") &&
+             folder.category != QStringLiteral("Videos") &&
+             folder.category != QStringLiteral("Documents") &&
+             folder.category != QStringLiteral("All"))) {
             setError(error, QStringLiteral("The vault index contains an invalid folder."));
             return false;
         }
@@ -422,6 +432,27 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
             return false;
         }
     }
+
+    // Version-2 folders had no category. Infer a category from every file
+    // below each folder; mixed or empty legacy folders remain visible as "All".
+    if (indexVersion < 3) {
+        QHash<QString, QSet<QString>> categoriesByFolder;
+        QHash<QString, QString> parentByIdForMigration;
+        for (const VaultFolderEntry &folder : parsedFolders)
+            parentByIdForMigration.insert(folder.id, folder.parentId);
+        for (const VaultFileEntry &entry : parsed) {
+            QString current = entry.folderId;
+            while (!current.isEmpty()) {
+                categoriesByFolder[current].insert(entry.category);
+                current = parentByIdForMigration.value(current);
+            }
+        }
+        for (VaultFolderEntry &folder : parsedFolders) {
+            const QSet<QString> categories = categoriesByFolder.value(folder.id);
+            folder.category = categories.size() == 1
+                    ? *categories.constBegin() : QStringLiteral("All");
+        }
+    }
     m_folders = parsedFolders;
     m_vaultName = root.value(QStringLiteral("vault_name")).toString();
     *entries = parsed;
@@ -442,7 +473,7 @@ bool VaultStorage::saveIndex(const SecureKey &masterKey,
 
     QJsonObject root;
     root.insert(QStringLiteral("format"), QStringLiteral("stronghold-index"));
-    root.insert(QStringLiteral("version"), 2);
+    root.insert(QStringLiteral("version"), 3);
     root.insert(QStringLiteral("vault_name"), m_vaultName);
     root.insert(QStringLiteral("entries"), array);
     root.insert(QStringLiteral("folders"), folderArray);
@@ -771,8 +802,8 @@ bool VaultStorage::listFolders(const SecureKey &masterKey,
 }
 
 bool VaultStorage::createFolder(const SecureKey &masterKey, const QString &name,
-                                const QString &parentId, QString *folderId,
-                                QString *error)
+                                const QString &parentId, const QString &category,
+                                QString *folderId, QString *error)
 {
     QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
     lock.setStaleLockTime(30000);
@@ -781,19 +812,32 @@ bool VaultStorage::createFolder(const SecureKey &masterKey, const QString &name,
         return false;
     }
     if (!masterKey.isValid() || !folderId || name.trimmed().isEmpty() ||
-        name.size() > MaximumFolderNameChars) {
+        name.size() > MaximumFolderNameChars ||
+        (category != QStringLiteral("Photos") &&
+         category != QStringLiteral("Videos") &&
+         category != QStringLiteral("Documents"))) {
         setError(error, QStringLiteral("Enter a folder name of no more than 255 characters."));
         return false;
     }
     QList<VaultFileEntry> entries;
     if (!loadIndex(masterKey, &entries, error))
         return false;
+    QString folderCategory = category;
     if (!parentId.isEmpty()) {
         bool found = false;
-        for (const VaultFolderEntry &folder : m_folders)
-            found = found || folder.id == parentId;
+        for (const VaultFolderEntry &folder : m_folders) {
+            if (folder.id == parentId) {
+                found = true;
+                folderCategory = folder.category;
+                break;
+            }
+        }
         if (!found) {
             setError(error, QStringLiteral("The selected parent folder does not exist."));
+            return false;
+        }
+        if (folderCategory != category && folderCategory != QStringLiteral("All")) {
+            setError(error, QStringLiteral("A nested folder must remain in its parent folder's category."));
             return false;
         }
     }
@@ -812,6 +856,7 @@ bool VaultStorage::createFolder(const SecureKey &masterKey, const QString &name,
     folder.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     folder.name = name.trimmed();
     folder.parentId = parentId;
+    folder.category = folderCategory;
     folder.createdUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     m_folders.append(folder);
     if (!saveIndex(masterKey, entries, error)) {
@@ -840,17 +885,27 @@ bool VaultStorage::moveFileToFolder(const SecureKey &masterKey,
     QList<VaultFileEntry> entries;
     if (!loadIndex(masterKey, &entries, error))
         return false;
+    const VaultFolderEntry *destinationFolder = nullptr;
     if (!folderId.isEmpty()) {
-        bool found = false;
-        for (const VaultFolderEntry &folder : m_folders)
-            found = found || folder.id == folderId;
-        if (!found) {
+        for (const VaultFolderEntry &folder : m_folders) {
+            if (folder.id == folderId) {
+                destinationFolder = &folder;
+                break;
+            }
+        }
+        if (!destinationFolder) {
             setError(error, QStringLiteral("The destination folder does not exist."));
             return false;
         }
     }
     for (int i = 0; i < entries.size(); ++i) {
         if (entries[i].id == fileId) {
+            if (destinationFolder &&
+                destinationFolder->category != QStringLiteral("All") &&
+                destinationFolder->category != entries[i].category) {
+                setError(error, QStringLiteral("This file cannot be moved into a folder from another category."));
+                return false;
+            }
             const QString previous = entries[i].folderId;
             entries[i].folderId = folderId;
             if (!saveIndex(masterKey, entries, error)) {
@@ -924,6 +979,16 @@ bool VaultStorage::moveFolderToFolder(const SecureKey &masterKey,
         ancestorId = nextParent;
     }
 
+    const QString movingCategory = m_folders[movingIndex].category;
+    if (destinationIndex >= 0) {
+        const QString destinationCategory = m_folders[destinationIndex].category;
+        if (movingCategory != destinationCategory &&
+            movingCategory != QStringLiteral("All") &&
+            destinationCategory != QStringLiteral("All")) {
+            setError(error, QStringLiteral("A folder cannot be moved into a different library category."));
+            return false;
+        }
+    }
     const QString folderName = m_folders[movingIndex].name;
     for (const VaultFolderEntry &folder : m_folders) {
         if (folder.id != folderId && folder.parentId == parentId &&
