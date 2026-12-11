@@ -1617,6 +1617,11 @@ MainView {
         width: 16
         height: 16
         opacity: 0.01
+        // The preview player has its own MediaHub video surface. It is only
+        // needed for poster generation, not while the full-screen player is
+        // active. Hiding it during playback avoids keeping a second video
+        // surface attached to the scene graph and compositor.
+        visible: !videoViewer.opened
         source: VaultManager.previewVideoSource
         fillMode: VideoOutput.PreserveAspectFit
     }
