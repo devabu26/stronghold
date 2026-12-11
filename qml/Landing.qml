@@ -27,6 +27,7 @@ MainView {
     property var deletionDialogObject: null
     property var activeTransfer: null
     property bool activeTransferHandled: false
+    property bool pendingImportRestart: false
     property bool contentPickerVisible: false
     property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
@@ -360,22 +361,23 @@ MainView {
         VaultManager.setExternalTransferActive(true)
     }
 
-    /**
-     * Do not replace a live ContentTransfer with a new request.
-     *
-     * Replacing activeTransfer drops our state listener while Content Hub may
-     * still be completing or aborting the previous hand-off. The user can
-     * retry once the previous transfer reaches Charged or Aborted and is
-     * cleared by handleContentTransferState().
-     */
-    function hasActiveContentTransfer() {
-        return activeTransfer !== null && activeTransfer !== undefined
-    }
-
     /** Open the appropriate Content Hub provider chooser for this page. */
     function requestImport() {
-        if (hasActiveContentTransfer()) {
-            showImportMessage(i18n.tr("An import is already active. Wait for it to finish or cancel it in Content Hub before starting another."))
+        // Treat a second '+' tap as a restart. Ask Content Hub to abort the
+        // previous hand-off, then wait for its state notification before
+        // creating another transfer so the two requests cannot overlap.
+        if (activeTransfer !== null && activeTransfer !== undefined) {
+            pendingImportRestart = true
+            if (activeTransfer.state === ContentTransfer.Aborted ||
+                    activeTransfer.state === ContentTransfer.Finalized) {
+                activeTransfer.finalize()
+                activeTransfer = null
+                activeTransferHandled = false
+                pendingImportRestart = false
+                Qt.callLater(function() { root.requestImport() })
+            } else {
+                activeTransfer.state = ContentTransfer.Aborted
+            }
             return
         }
         importFolderId = currentFolderId
@@ -411,8 +413,8 @@ MainView {
 
     /** Request a ZIP archive through Content Hub for folder-tree import. */
     function requestFolderImport() {
-        if (hasActiveContentTransfer()) {
-            showImportMessage(i18n.tr("An import is already active. Wait for it to finish or cancel it in Content Hub before starting another."))
+        if (activeTransfer !== null && activeTransfer !== undefined) {
+            showImportMessage(i18n.tr("Finish the current import before starting a ZIP import."))
             return
         }
         importFolderId = currentFolderId
@@ -457,7 +459,13 @@ MainView {
 
         if (transfer.state === ContentTransfer.Collected) {
             transfer.finalize()
-            // Keep the foreground exception until Content Hub closes.
+            // A queued '+' restart can proceed once the previous hand-off
+            // has been finalized by Content Hub.
+            if (pendingImportRestart) {
+                activeTransfer = null
+                pendingImportRestart = false
+                Qt.callLater(function() { root.requestImport() })
+            }
             return
         }
 
@@ -512,8 +520,20 @@ MainView {
             activeTransferHandled = true
             root.importFolderId = ""
             root.folderArchiveImport = false
-            root.showImportMessage(i18n.tr("Import cancelled."))
             root.activeTransfer = null
+            if (root.pendingImportRestart) {
+                // Start the replacement only after Content Hub confirms the
+                // previous request is aborted, avoiding overlapping transfers.
+                root.pendingImportRestart = false
+                Qt.callLater(function() { root.requestImport() })
+            } else {
+                root.showImportMessage(i18n.tr("Import cancelled."))
+            }
+        } else if (transfer.state === ContentTransfer.Finalized &&
+                   pendingImportRestart) {
+            activeTransfer = null
+            pendingImportRestart = false
+            Qt.callLater(function() { root.requestImport() })
         }
     }
 
