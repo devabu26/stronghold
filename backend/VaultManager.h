@@ -90,6 +90,9 @@ public:
     /** Return a small, transient JPEG data URL for a stored photo; never writes plaintext to disk. */
     Q_INVOKABLE QString previewImage(const QString &fileId);
 
+    /** Return a bounded, transient data URL for opening a stored photo in the viewer. */
+    Q_INVOKABLE QString viewImage(const QString &fileId);
+
     /** Queue an authenticated, in-memory video poster-frame extraction. */
     Q_INVOKABLE void requestVideoPreview(const QString &fileId);
 
