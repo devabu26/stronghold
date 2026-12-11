@@ -505,6 +505,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     m_externalStorageAvailable = externalStorageMounted();
     connect(m_externalStorageMonitor, &QTimer::timeout,
             this, [this]() { checkExternalStorageState(); });
+    refreshExternalStorageLocations();
     m_externalStorageMonitor->start();
 }
 
@@ -639,6 +640,10 @@ bool VaultManager::ensureActiveStorageAvailable()
 /** Monitor card removal and reconnection while Stronghold remains running. */
 void VaultManager::checkExternalStorageState()
 {
+    // Refresh the picker as soon as a removable volume appears or disappears,
+    // even when no external location has been configured yet.
+    refreshExternalStorageLocations();
+
     bool activeVaultLost = false;
     if (m_activeVaultUsesExternalStorage)
         activeVaultLost = !ensureActiveStorageAvailable();
@@ -2379,15 +2384,20 @@ bool VaultManager::testExternalStorageAccess()
 {
     clearError();
 
-    const QString cardRoot = QStringLiteral("/media/phablet/VIT");
-    const QString documentsPath = QDir(cardRoot).filePath(QStringLiteral("Documents"));
-    const QFileInfo cardInfo(cardRoot);
-    const QFileInfo documentsInfo(documentsPath);
+    if (m_externalVaultDirectory.isEmpty()) {
+        setError(QStringLiteral("Select an SD card before testing external storage."));
+        return false;
+    }
 
-    // Refuse symlinked or missing locations; never follow an unexpected path.
-    if (cardInfo.isSymLink() || !cardInfo.isDir() ||
-        documentsInfo.isSymLink() || !documentsInfo.isDir()) {
-        setError(QStringLiteral("The SD card's Documents directory is not available."));
+    const QString documentsPath = QFileInfo(m_externalVaultDirectory).absolutePath();
+    const QFileInfo documentsInfo(documentsPath);
+    const QString mountRoot = removableMountRoot(documentsPath);
+
+    // Test only the selected removable volume's Documents directory.
+    if (documentsInfo.isSymLink() || !documentsInfo.isDir() ||
+        mountRoot.isEmpty() ||
+        !documentsInfo.canonicalFilePath().startsWith(mountRoot + QLatin1Char('/'))) {
+        setError(QStringLiteral("The selected SD card's Documents directory is not available."));
         return false;
     }
 
