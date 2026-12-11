@@ -35,24 +35,6 @@ ColumnLayout {
         fontSize: "x-large"
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        TextField {
-            id: newFolderName
-            Layout.fillWidth: true
-            placeholderText: i18n.tr("New folder name")
-            maximumLength: 255
-        }
-        Button {
-            text: i18n.tr("Create")
-            enabled: newFolderName.text.trim().length > 0
-            onClicked: {
-                root.createFolderRequested(newFolderName.text.trim(), root.currentFolderId)
-                newFolderName.text = ""
-            }
-        }
-    }
-
     Label {
         Layout.fillWidth: true
         visible: root.currentFolderName.length > 0
