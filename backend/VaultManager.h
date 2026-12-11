@@ -136,7 +136,7 @@ public:
     /** Queue an authenticated, in-memory video poster-frame extraction. */
     Q_INVOKABLE void requestVideoPreview(const QString &fileId);
 
-    /** Decrypt and play a stored video from a bounded in-memory buffer. */
+    /** Decrypt a bounded video and expose it through a private loopback HTTP source. */
     Q_INVOKABLE bool startVideoPlayback(const QString &fileId);
     Q_INVOKABLE void stopVideoPlayback();
     Q_INVOKABLE void toggleVideoPlayback();
