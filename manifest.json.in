@@ -9,7 +9,7 @@
             "desktop":  "stronghold.desktop"
         }
     },
-    "version": "1.1.3",
+    "version": "1.1.4",
     "maintainer": "madabu <devabu@tuta.io>",
     "framework" : "$ENV{CLICK_FRAMEWORK}"
 }
