@@ -120,7 +120,8 @@ public:
     bool verifyIntegrity(const SecureKey &masterKey,
                          qint64 *verifiedFiles = nullptr,
                          qint64 *verifiedBytes = nullptr,
-                         QString *error = nullptr) const;
+                         QString *error = nullptr,
+                         const std::function<void(qint64, qint64)> &progress = {}) const;
 
 
 private:
