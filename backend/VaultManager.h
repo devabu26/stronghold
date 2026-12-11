@@ -82,6 +82,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QMediaPlayer* playbackPlayer READ playbackPlayer CONSTANT)
     Q_PROPERTY(QObject* playbackVideoSource READ playbackVideoSource CONSTANT)
     Q_PROPERTY(QMediaPlayer* previewPlayer READ previewPlayer CONSTANT)
+    Q_PROPERTY(QObject* previewVideoSource READ previewVideoSource CONSTANT)
 
 public:
     explicit VaultManager(const QString &dataDirectory = QString(),
@@ -107,6 +108,7 @@ public:
     QMediaPlayer *playbackPlayer() const;
     QObject *playbackVideoSource() const;
     QMediaPlayer *previewPlayer() const;
+    QObject *previewVideoSource() const;
 
     /** Probe read/write access to the removable Documents directory and remove the test data. */
     Q_INVOKABLE bool testExternalStorageAccess();
@@ -271,6 +273,7 @@ private:
     SecureKey m_masterKey;
     std::unique_ptr<VaultStorage> m_activeStorage;
     QMediaPlayer *m_videoPlayer = nullptr;
+    VideoOutputSource *m_previewVideoSource = nullptr;
     QVideoProbe *m_videoProbe = nullptr;
     QBuffer *m_videoBuffer = nullptr;
     QTimer *m_videoPreviewTimeout = nullptr;
