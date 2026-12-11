@@ -37,6 +37,9 @@ MainView {
     property string pendingDeleteFileName: ""
     property var fileDeletionDialogObject: null
     property var folderCreationDialogObject: null
+    property string pendingDeleteFolderId: ""
+    property string pendingDeleteFolderName: ""
+    property var folderDeletionDialogObject: null
 
     function showVaults() {
         screen = "vaults"
@@ -107,6 +110,12 @@ MainView {
 
     function requestFolderCreation() {
         root.folderCreationDialogObject = PopupUtils.open(folderCreationDialogComponent)
+    }
+
+    function requestFolderDeletion(folderId, folderName) {
+        root.pendingDeleteFolderId = folderId
+        root.pendingDeleteFolderName = folderName
+        root.folderDeletionDialogObject = PopupUtils.open(folderDeletionDialogComponent)
     }
 
     function folderPath(folderId) {
@@ -232,8 +241,10 @@ MainView {
                     onTriggered: root.requestImport()
                 },
                 Action {
-                    // The folder-new symbolic icon includes a small plus mark.
-                    iconName: "folder-new"
+                    // Use a bundled icon so the folder-plus mark is available
+                    // even when the device icon theme lacks folder-new.
+                    iconName: "folder"
+                    iconSource: "qrc:/assets/folder-plus.svg"
                     text: i18n.tr("Create folder")
                     visible: root.screen === "photos" || root.screen === "videos" || root.screen === "files"
                     onTriggered: root.requestFolderCreation()
@@ -742,9 +753,13 @@ MainView {
                   : i18n.tr("Create a folder in the vault root.")
 
             function submitFolder() {
-                if (folderNameField.text.trim().length === 0)
+                // Commit any input-method pre-edit text before reading the field.
+                Qt.inputMethod.commit()
+                folderNameField.focus = false
+                var enteredName = folderNameField.text.trim()
+                if (enteredName.length === 0)
                     return
-                root.createFolder(folderNameField.text.trim(), root.currentFolderId)
+                root.createFolder(enteredName, root.currentFolderId)
                 folderNameField.text = ""
                 root.folderCreationDialogObject = null
                 PopupUtils.close(folderCreationDialog)
@@ -774,6 +789,55 @@ MainView {
             }
             Component.onCompleted: folderNameField.forceActiveFocus()
             Component.onDestruction: root.folderCreationDialogObject = null
+        }
+    }
+
+    // Folder deletion is confirmed and is limited to empty folders.
+    Component {
+        id: folderDeletionDialogComponent
+
+        Dialog {
+            id: folderDeletionDialog
+            title: i18n.tr("Delete folder?")
+            text: i18n.tr("Delete") + " \"" + root.pendingDeleteFolderName + "\"? " +
+                  i18n.tr("Only empty folders can be deleted. Move or delete their files and remove subfolders first.")
+
+            Label {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                visible: VaultManager.lastError.length > 0
+                text: VaultManager.lastError
+                color: theme.palette.normal.negative
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingDeleteFolderId = ""
+                    root.pendingDeleteFolderName = ""
+                    root.folderDeletionDialogObject = null
+                    PopupUtils.close(folderDeletionDialog)
+                }
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Delete folder")
+                color: theme.palette.normal.negative
+                onClicked: {
+                    if (VaultManager.removeFolder(root.pendingDeleteFolderId)) {
+                        root.importMessage = i18n.tr("Folder deleted.")
+                        root.pendingDeleteFolderId = ""
+                        root.pendingDeleteFolderName = ""
+                        root.folderDeletionDialogObject = null
+                        PopupUtils.close(folderDeletionDialog)
+                    }
+                }
+            }
+            Component.onDestruction: {
+                root.pendingDeleteFolderId = ""
+                root.pendingDeleteFolderName = ""
+                root.folderDeletionDialogObject = null
+            }
         }
     }
 
