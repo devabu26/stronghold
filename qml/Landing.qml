@@ -176,6 +176,7 @@ MainView {
     }
 
     function requestSelectedObjectsMove() {
+        root.importMessage = ""
         root.pendingMoveObjects = root.selectedObjects.slice(0)
         if (root.pendingMoveObjects.length > 0)
             root.moveDialogObject = PopupUtils.open(fileMoveDialogComponent)
@@ -355,6 +356,7 @@ MainView {
     }
 
     function deleteSelectedObject() {
+        root.importMessage = ""
         root.pendingDeleteObjects = root.selectedObjects.slice(0)
         if (root.pendingDeleteObjects.length > 0)
             root.fileDeletionDialogObject = PopupUtils.open(selectionDeletionDialogComponent)
@@ -1154,9 +1156,9 @@ MainView {
 
             Label {
                 width: parent.width
-                visible: VaultManager.lastError.length > 0
+                visible: root.importMessage.length > 0 || VaultManager.lastError.length > 0
                 wrapMode: Text.WordWrap
-                text: VaultManager.lastError
+                text: root.importMessage.length > 0 ? root.importMessage : VaultManager.lastError
                 color: theme.palette.normal.negative
             }
 
