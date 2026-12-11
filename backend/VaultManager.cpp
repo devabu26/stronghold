@@ -512,9 +512,29 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                         qInfo() << "Stronghold video: stream throughput"
                                 << (intervalBytes * 1000 / qMax<qint64>(1, interval))
                                 << "bytes/s; queued" << socket->bytesToWrite()
-                                << "remaining" << client->remaining;
+                                << "remaining" << client->remaining
+                                << "; decrypt avg/max ms"
+                                << (client->decryptCalls
+                                    ? client->decryptTimeMs / client->decryptCalls : 0)
+                                << client->decryptMaxMs
+                                << "calls" << client->decryptCalls
+                                << "; socket write avg/max ms"
+                                << (client->decryptCalls
+                                    ? client->writeTimeMs / qMax<qint64>(1, client->decryptCalls) : 0)
+                                << client->writeMaxMs
+                                << "; pump avg/max ms"
+                                << client->pumpTimeMs << client->pumpMaxMs
+                                << "; queue >=6MiB ms" << client->queueHighWaterMs;
                         client->lastReportedBytes = client->bytesWritten;
                         client->lastReportMs = elapsed;
+                        client->decryptTimeMs = 0;
+                        client->decryptMaxMs = 0;
+                        client->decryptCalls = 0;
+                        client->writeTimeMs = 0;
+                        client->writeMaxMs = 0;
+                        client->pumpTimeMs = 0;
+                        client->pumpMaxMs = 0;
+                        client->queueHighWaterMs = 0;
                     }
                 }
                 pumpPlaybackClient(socket);
@@ -2410,6 +2430,17 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         socket->state() != QAbstractSocket::ConnectedState)
         return;
 
+    // Track time spent with a nearly full socket queue. This is an
+    // approximation between pump callbacks, but shows whether MediaHub is
+    // applying sustained back-pressure to the producer.
+    const qint64 pumpStartedMs = it->transferTimer.elapsed();
+    if (it->lastQueueHigh && it->lastPumpMs > 0)
+        it->queueHighWaterMs += qMax<qint64>(0, pumpStartedMs - it->lastPumpMs);
+    it->lastPumpMs = pumpStartedMs;
+    it->lastQueueHigh = socket->bytesToWrite() >= 6 * 1024 * 1024;
+    QElapsedTimer pumpTimer;
+    pumpTimer.start();
+
     // Feed the local MediaHub client in larger bounded batches. The previous
     // 128 KiB high-water mark could starve playback on higher-bitrate clips;
     // this still bounds Qt's queued plaintext while reducing write wakeups.
@@ -2438,10 +2469,17 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
             decrypted = m_videoPlaintext.mid(static_cast<int>(it->offset), static_cast<int>(chunkSize));
         } else {
             QString rangeError;
-            if (!m_activeStorage || !isUnlocked() ||
-                !m_activeStorage->readFileRangeKnownSize(m_masterKey, m_activePlaybackFileId,
-                    m_activePlaybackSize, it->offset, chunkSize, &decrypted, &rangeError) ||
-                decrypted.size() != chunkSize) {
+            QElapsedTimer decryptTimer;
+            decryptTimer.start();
+            const bool rangeReadOk = m_activeStorage && isUnlocked() &&
+                m_activeStorage->readFileRangeKnownSize(m_masterKey, m_activePlaybackFileId,
+                    m_activePlaybackSize, it->offset, chunkSize, &decrypted, &rangeError) &&
+                decrypted.size() == chunkSize;
+            const qint64 decryptElapsed = decryptTimer.elapsed();
+            it->decryptTimeMs += decryptElapsed;
+            it->decryptMaxMs = qMax(it->decryptMaxMs, decryptElapsed);
+            ++it->decryptCalls;
+            if (!rangeReadOk) {
                 qWarning() << "Stronghold video: authenticated range read failed" << rangeError;
                 if (!decrypted.isEmpty())
                     sodium_memzero(decrypted.data(), static_cast<size_t>(decrypted.size()));
@@ -2449,7 +2487,12 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
                 return;
             }
         }
+        QElapsedTimer writeTimer;
+        writeTimer.start();
         const qint64 written = socket->write(decrypted.constData(), decrypted.size());
+        const qint64 writeElapsed = writeTimer.elapsed();
+        it->writeTimeMs += writeElapsed;
+        it->writeMaxMs = qMax(it->writeMaxMs, writeElapsed);
         if (!decrypted.isEmpty())
             sodium_memzero(decrypted.data(), static_cast<size_t>(decrypted.size()));
         decrypted.clear();
@@ -2465,6 +2508,10 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
     if (it->remaining == 0 && socket->bytesToWrite() == 0)
         socket->disconnectFromHost();
+
+    const qint64 pumpElapsed = pumpTimer.elapsed();
+    it->pumpTimeMs += pumpElapsed;
+    it->pumpMaxMs = qMax(it->pumpMaxMs, pumpElapsed);
 }
 
 void VaultManager::requestVideoPreview(const QString &fileId)
