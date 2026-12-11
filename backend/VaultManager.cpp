@@ -2730,7 +2730,6 @@ void VaultManager::cancelVideoPreviews()
     m_videoPreviewTimeout->stop();
     m_videoPlayer->stop();
     m_videoPlayer->setMedia(QMediaContent());
-    m_videoBuffer->close();
     // Stop accepting requests before wiping the preview's bearer token and
     // decrypted bytes. Preview and full playback never share the endpoint.
     if (m_playbackServer)
