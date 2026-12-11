@@ -773,12 +773,15 @@ MainView {
                 width: parent.width
                 placeholderText: i18n.tr("Folder name")
                 maximumLength: 255
+                inputMethodHints: Qt.ImhNoPredictiveText
                 onAccepted: folderCreationDialog.submitFolder()
             }
             Button {
                 width: parent.width
                 text: i18n.tr("Create")
-                enabled: folderNameField.text.trim().length > 0
+                // The final character may still be input-method pre-edit text.
+                enabled: folderNameField.text.trim().length > 0 ||
+                         folderNameField.inputMethodComposing
                 onClicked: folderCreationDialog.submitFolder()
             }
             Button {
