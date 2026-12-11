@@ -467,8 +467,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     }
 
     // A single muted decoder processes queued video previews one at a time.
-    // Its input remains a QBuffer backed by memory owned by this manager.
-    m_videoPlayer = new QMediaPlayer(this);
+    // Enable VideoSurface so Ubuntu Touch's MediaHub backend exposes decoded
+    // frames to QVideoProbe; without it, poster extraction silently gets none.
+    m_videoPlayer = new QMediaPlayer(this, QMediaPlayer::VideoSurface);
     // The Ubuntu Touch MediaHub backend only exposes a video renderer when
     // the player is created with VideoSurface enabled. Without this flag,
     // QML VideoOutput can bind to the player object but MediaHub keeps its
@@ -570,7 +571,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     m_videoPreviewTimeout->setInterval(8000);
     m_videoPlayer->setMuted(true);
     m_videoPlayer->setVolume(0);
-    m_videoProbe->setSource(m_videoPlayer);
+    if (!m_videoProbe->setSource(m_videoPlayer))
+        qWarning() << "Stronghold preview: could not attach video frame probe";
 
     connect(m_videoProbe, &QVideoProbe::videoFrameProbed,
             this, [this](const QVideoFrame &frame) {
@@ -2295,10 +2297,11 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         socket->state() != QAbstractSocket::ConnectedState)
         return;
 
-    // Keep Qt's pending socket buffer small; plaintext is copied only in
-    // bounded chunks rather than duplicating the complete video per request.
-    while (it->remaining > 0 && socket->bytesToWrite() < 128 * 1024) {
-        const qint64 chunkSize = qMin<qint64>(64 * 1024, it->remaining);
+    // Feed the local MediaHub client in larger bounded batches. The previous
+    // 128 KiB high-water mark could starve playback on higher-bitrate clips;
+    // this still bounds Qt's queued plaintext while reducing write wakeups.
+    while (it->remaining > 0 && socket->bytesToWrite() < 512 * 1024) {
+        const qint64 chunkSize = qMin<qint64>(256 * 1024, it->remaining);
         const QByteArray &activeVideoData = !m_activeVideoPreviewId.isEmpty()
             ? m_videoPlaintext : m_playbackPlaintext;
         if (activeVideoData.isEmpty() || it->offset >= activeVideoData.size()) {
