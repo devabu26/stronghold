@@ -360,8 +360,24 @@ MainView {
         VaultManager.setExternalTransferActive(true)
     }
 
+    /**
+     * Do not replace a live ContentTransfer with a new request.
+     *
+     * Replacing activeTransfer drops our state listener while Content Hub may
+     * still be completing or aborting the previous hand-off. The user can
+     * retry once the previous transfer reaches Charged or Aborted and is
+     * cleared by handleContentTransferState().
+     */
+    function hasActiveContentTransfer() {
+        return activeTransfer !== null && activeTransfer !== undefined
+    }
+
     /** Open the appropriate Content Hub provider chooser for this page. */
     function requestImport() {
+        if (hasActiveContentTransfer()) {
+            showImportMessage(i18n.tr("An import is already active. Wait for it to finish or cancel it in Content Hub before starting another."))
+            return
+        }
         importFolderId = currentFolderId
         folderArchiveImport = false
         VaultManager.setExternalTransferActive(true)
@@ -395,6 +411,10 @@ MainView {
 
     /** Request a ZIP archive through Content Hub for folder-tree import. */
     function requestFolderImport() {
+        if (hasActiveContentTransfer()) {
+            showImportMessage(i18n.tr("An import is already active. Wait for it to finish or cancel it in Content Hub before starting another."))
+            return
+        }
         importFolderId = currentFolderId
         importCategory = screen === "all"
                 ? categoryForFolder(currentFolderId)
