@@ -20,8 +20,13 @@ set(QT_IMPORTS_DIR "lib/${ARCH_TRIPLET}")
 
 find_path(SODIUM_INCLUDE_DIR sodium.h)
 find_library(SODIUM_LIBRARY NAMES sodium)
+find_path(ARCHIVE_INCLUDE_DIR archive.h)
+find_library(ARCHIVE_LIBRARY NAMES archive)
 if(NOT SODIUM_INCLUDE_DIR OR NOT SODIUM_LIBRARY)
     message(FATAL_ERROR "libsodium development files are required")
+endif()
+if(NOT ARCHIVE_INCLUDE_DIR OR NOT ARCHIVE_LIBRARY)
+    message(FATAL_ERROR "libarchive development files are required for ZIP folder import")
 endif()
 
 set(PROJECT_NAME "stronghold")
@@ -45,9 +50,9 @@ add_executable(${PROJECT_NAME}
     backend/VaultManager.cpp
     ${QT_RESOURCES}
 )
-target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR})
+target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR} ${ARCHIVE_INCLUDE_DIR})
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
-target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 Qt5::Multimedia ${SODIUM_LIBRARY})
+target_link_libraries(${PROJECT_NAME} Qt5::Gui Qt5::Qml Qt5::Quick Qt5::QuickControls2 Qt5::Multimedia ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY})
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_PREFIX})
 
 # Optional unit tests. Keep them out of production app builds unless requested.
@@ -84,8 +89,8 @@ if(STRONGHOLD_BUILD_TESTS)
         backend/VaultStorage.cpp
         backend/VaultManager.cpp
     )
-    target_include_directories(tst_VaultManager PRIVATE ${SODIUM_INCLUDE_DIR})
-    target_link_libraries(tst_VaultManager Qt5::Core Qt5::Gui Qt5::Multimedia Qt5::Test ${SODIUM_LIBRARY})
+    target_include_directories(tst_VaultManager PRIVATE ${SODIUM_INCLUDE_DIR} ${ARCHIVE_INCLUDE_DIR})
+    target_link_libraries(tst_VaultManager Qt5::Core Qt5::Gui Qt5::Multimedia Qt5::Test ${SODIUM_LIBRARY} ${ARCHIVE_LIBRARY})
     add_test(NAME VaultManagerTests COMMAND tst_VaultManager)
 endif()
 
