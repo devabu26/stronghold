@@ -9,6 +9,7 @@
 
 #include <QDir>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QEventLoop>
 #include <QBuffer>
 #include <QMediaContent>
