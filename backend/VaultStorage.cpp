@@ -785,6 +785,42 @@ bool VaultStorage::importFileFromDevice(const SecureKey &masterKey,
     return true;
 }
 
+bool VaultStorage::readFileRange(const SecureKey &masterKey,
+                                 const QString &fileId,
+                                 qint64 offset, qint64 length,
+                                 QByteArray *plaintext,
+                                 QString *error) const
+{
+    if (!plaintext || !masterKey.isValid() || !validFileId(fileId) ||
+        offset < 0 || length < 0) {
+        setError(error, QStringLiteral("Invalid key, file identifier, or playback range."));
+        return false;
+    }
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error) || !validateIndexedFiles(entries, error))
+        return false;
+    qint64 fileSize = -1;
+    for (const VaultFileEntry &entry : entries)
+        if (entry.id == fileId) { fileSize = entry.size; break; }
+    if (fileSize < 0 || offset > fileSize || length > fileSize - offset) {
+        setError(error, QStringLiteral("The requested range is outside the stored file."));
+        return false;
+    }
+    QFile encryptedFile(dataPath(fileId));
+    if (!encryptedFile.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("The encrypted file is missing or unreadable."));
+        return false;
+    }
+    return CryptoManager::decryptStreamRange(masterKey, QByteArray(FileContext, 8),
+        fileId.toUtf8(), &encryptedFile, fileSize, offset, length, plaintext, error);
+}
+
 bool VaultStorage::readFileToMemory(const SecureKey &masterKey,
                                        const QString &fileId,
                                        QByteArray *plaintext,
