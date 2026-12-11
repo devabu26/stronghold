@@ -87,6 +87,9 @@ public:
                       const QString &parentId, QString *folderId, QString *error = nullptr);
     bool moveFileToFolder(const SecureKey &masterKey, const QString &fileId,
                           const QString &folderId, QString *error = nullptr);
+    /** Move a folder and its entire subtree without changing file payloads. */
+    bool moveFolderToFolder(const SecureKey &masterKey, const QString &folderId,
+                            const QString &parentId, QString *error = nullptr);
     bool removeFolder(const SecureKey &masterKey, const QString &folderId,
                       QString *error = nullptr);
 
