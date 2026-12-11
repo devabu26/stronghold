@@ -32,6 +32,8 @@ MainView {
     property var folderHistory: []
     property string importFolderId: ""
     property string pendingMoveFileId: ""
+    property string pendingMoveFolderId: ""
+    property string pendingMoveObjectType: "file"
     property var moveDialogObject: null
     property string pendingDeleteFileId: ""
     property string pendingDeleteFileName: ""
@@ -171,7 +173,16 @@ MainView {
     }
 
     function requestFileMove(fileId) {
+        root.pendingMoveObjectType = "file"
         root.pendingMoveFileId = fileId
+        root.pendingMoveFolderId = ""
+        root.moveDialogObject = PopupUtils.open(fileMoveDialogComponent)
+    }
+
+    function requestFolderMove(folderId) {
+        root.pendingMoveObjectType = "folder"
+        root.pendingMoveFolderId = folderId
+        root.pendingMoveFileId = ""
         root.moveDialogObject = PopupUtils.open(fileMoveDialogComponent)
     }
 
@@ -338,9 +349,14 @@ MainView {
                     font.bold: true
                 }
                 Button {
-                    visible: root.selectedObjectType === "file"
+                    visible: root.selectedObjectType === "file" || root.selectedObjectType === "folder"
                     text: i18n.tr("Move")
-                    onClicked: root.requestFileMove(root.selectedObjectId)
+                    onClicked: {
+                        if (root.selectedObjectType === "folder")
+                            root.requestFolderMove(root.selectedObjectId)
+                        else
+                            root.requestFileMove(root.selectedObjectId)
+                    }
                 }
                 Button {
                     text: i18n.tr("Delete")
@@ -955,22 +971,40 @@ MainView {
         }
     }
 
-    // Moving a file changes only its encrypted folder metadata.
+    // Files and folders share one destination picker. Moving a folder
+    // changes its parent metadata; its descendants and contents move with it.
     Component {
         id: fileMoveDialogComponent
 
         Dialog {
             id: fileMoveDialog
-            title: i18n.tr("Move file")
-            text: i18n.tr("Choose a destination folder. The file remains encrypted in the vault.")
+            title: root.pendingMoveObjectType === "folder"
+                   ? i18n.tr("Move folder") : i18n.tr("Move file")
+            text: root.pendingMoveObjectType === "folder"
+                  ? i18n.tr("Choose a new parent folder. All nested folders and files will move with it.")
+                  : i18n.tr("Choose a destination folder. The file remains encrypted in the vault.")
+
+            Label {
+                width: parent.width
+                visible: VaultManager.lastError.length > 0
+                wrapMode: Text.WordWrap
+                text: VaultManager.lastError
+                color: theme.palette.normal.negative
+            }
+
             Button {
                 width: parent.width
                 text: i18n.tr("Vault root")
                 onClicked: {
-                    if (VaultManager.moveFileToFolder(root.pendingMoveFileId, "")) {
-                        root.importMessage = i18n.tr("File moved.")
+                    var moved = root.pendingMoveObjectType === "folder"
+                            ? VaultManager.moveFolderToFolder(root.pendingMoveFolderId, "")
+                            : VaultManager.moveFileToFolder(root.pendingMoveFileId, "")
+                    if (moved) {
+                        root.importMessage = root.pendingMoveObjectType === "folder"
+                                ? i18n.tr("Folder moved.") : i18n.tr("File moved.")
                         root.clearSelection()
                         root.pendingMoveFileId = ""
+                        root.pendingMoveFolderId = ""
                         root.moveDialogObject = null
                         PopupUtils.close(fileMoveDialog)
                     }
@@ -984,10 +1018,20 @@ MainView {
                 delegate: Button {
                     width: ListView.view.width
                     text: root.folderPath(modelData.id)
+                    visible: root.pendingMoveObjectType !== "folder" ||
+                             (modelData.id !== root.pendingMoveFolderId &&
+                              root.folderPath(modelData.id).indexOf(
+                                  root.folderPath(root.pendingMoveFolderId) + " / ") !== 0)
                     onClicked: {
-                        if (VaultManager.moveFileToFolder(root.pendingMoveFileId, modelData.id)) {
-                            root.importMessage = i18n.tr("File moved.")
+                        var moved = root.pendingMoveObjectType === "folder"
+                                ? VaultManager.moveFolderToFolder(root.pendingMoveFolderId, modelData.id)
+                                : VaultManager.moveFileToFolder(root.pendingMoveFileId, modelData.id)
+                        if (moved) {
+                            root.importMessage = root.pendingMoveObjectType === "folder"
+                                    ? i18n.tr("Folder moved.") : i18n.tr("File moved.")
+                            root.clearSelection()
                             root.pendingMoveFileId = ""
+                            root.pendingMoveFolderId = ""
                             root.moveDialogObject = null
                             PopupUtils.close(fileMoveDialog)
                         }
@@ -999,9 +1043,16 @@ MainView {
                 text: i18n.tr("Cancel")
                 onClicked: {
                     root.pendingMoveFileId = ""
+                    root.pendingMoveFolderId = ""
                     root.moveDialogObject = null
                     PopupUtils.close(fileMoveDialog)
                 }
+            }
+            Component.onDestruction: {
+                root.pendingMoveFileId = ""
+                root.pendingMoveFolderId = ""
+                root.pendingMoveObjectType = "file"
+                root.moveDialogObject = null
             }
         }
     }
