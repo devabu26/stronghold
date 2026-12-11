@@ -1736,16 +1736,13 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
         ? sourceUrl.toLocalFile() : sourcePath;
     const QFileInfo sourceInfo(localPath);
     const QString canonicalPath = sourceInfo.canonicalFilePath();
-    const qint64 MaximumArchiveBytes = 512LL * 1024 * 1024;
-    const qint64 MaximumArchiveEntryBytes = 256LL * 1024 * 1024;
-    const qint64 MaximumExpandedBytes = 512LL * 1024 * 1024;
-    const int MaximumArchiveEntries = 2000;
-
+    // ZIP import is streamed directly into encrypted storage. Do not impose
+    // arbitrary archive, per-file, expanded-size, or entry-count ceilings.
+    // Keep path/type/link validation below to prevent unsafe archive contents.
     if (localPath.isEmpty() || sourceInfo.isSymLink() ||
         !sourceInfo.isFile() || !sourceInfo.isReadable() ||
-        canonicalPath.isEmpty() || sourceInfo.size() <= 0 ||
-        sourceInfo.size() > MaximumArchiveBytes) {
-        setError(QStringLiteral("Choose a readable ZIP archive no larger than 512 MiB."));
+        canonicalPath.isEmpty() || sourceInfo.size() <= 0) {
+        setError(QStringLiteral("Choose a readable, non-empty ZIP archive."));
         return false;
     }
 
@@ -1760,8 +1757,7 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
     struct stat archiveStat {};
     if (::fstat(archiveFd, &archiveStat) != 0 ||
         !S_ISREG(archiveStat.st_mode) ||
-        archiveStat.st_size <= 0 ||
-        archiveStat.st_size > MaximumArchiveBytes) {
+        archiveStat.st_size <= 0) {
         ::close(archiveFd);
         setError(QStringLiteral("The selected archive is not a valid regular file."));
         return false;
@@ -1783,7 +1779,6 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
     QList<ZipMemberInfo> members;
     QSet<QString> seenPaths;
     QSet<QString> filePaths;
-    qint64 expandedBytes = 0;
     QString archiveError;
     struct archive *reader = newZipReader();
     if (!reader) {
@@ -1820,10 +1815,8 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
         }
 
         const qint64 memberSize = isDirectory ? 0 : archive_entry_size(entry);
-        if (memberSize < 0 || memberSize > MaximumArchiveEntryBytes ||
-            expandedBytes > MaximumExpandedBytes - memberSize ||
-            members.size() >= MaximumArchiveEntries) {
-            archiveError = QStringLiteral("The ZIP exceeds the safe folder-import limits.");
+        if (memberSize < 0) {
+            archiveError = QStringLiteral("The ZIP contains an entry with an invalid size.");
             scanOk = false;
             break;
         }
@@ -1831,7 +1824,6 @@ bool VaultManager::importZipArchive(const QString &sourcePath,
         seenPaths.insert(memberPath);
         if (!isDirectory) {
             filePaths.insert(memberPath);
-            expandedBytes += memberSize;
         }
         ZipMemberInfo member;
         member.path = memberPath;
