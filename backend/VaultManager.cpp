@@ -548,16 +548,25 @@ bool VaultManager::ensureActiveStorageAvailable()
 /** Monitor card removal and reconnection while Stronghold remains running. */
 void VaultManager::checkExternalStorageState()
 {
+    bool activeVaultLost = false;
     if (m_activeVaultUsesExternalStorage)
-        ensureActiveStorageAvailable();
+        activeVaultLost = !ensureActiveStorageAvailable();
 
     const bool available = externalStorageMounted();
-    if (available == m_externalStorageAvailable)
-        return;
+    if (available != m_externalStorageAvailable) {
+        m_externalStorageAvailable = available;
 
-    m_externalStorageAvailable = available;
-    if (available && !isUnlocked())
-        refreshVaults();
+        // Refresh on both removal and reconnection so stale cards disappear
+        // promptly and the original vaults reappear when the card returns.
+        if (!isUnlocked())
+            refreshVaults();
+    }
+
+    // refreshVaults() clears ordinary errors; restore the important removal
+    // message after any refresh caused by this same mount transition.
+    if (activeVaultLost) {
+        setError(QStringLiteral("The SD card was removed or its storage changed. The vault has been locked; reconnect the original card and unlock it again."));
+    }
 }
 
 /**
