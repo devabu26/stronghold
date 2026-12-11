@@ -45,6 +45,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QVariantList files READ files NOTIFY filesChanged)
     Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    Q_PROPERTY(QMediaPlayer* playbackPlayer READ playbackPlayer CONSTANT)
 
 public:
     explicit VaultManager(const QString &dataDirectory = QString(),
@@ -62,6 +63,7 @@ public:
     QVariantList files() const;
     QVariantList folders() const;
     QString lastError() const;
+    QMediaPlayer *playbackPlayer() const;
 
     /** Scan vault metadata without opening or decrypting vault contents. */
     Q_INVOKABLE bool refreshVaults();
@@ -95,6 +97,12 @@ public:
 
     /** Queue an authenticated, in-memory video poster-frame extraction. */
     Q_INVOKABLE void requestVideoPreview(const QString &fileId);
+
+    /** Decrypt and play a stored video from a bounded in-memory buffer. */
+    Q_INVOKABLE bool startVideoPlayback(const QString &fileId);
+    Q_INVOKABLE void stopVideoPlayback();
+    Q_INVOKABLE void toggleVideoPlayback();
+    Q_INVOKABLE void seekVideoPlayback(qint64 positionMs);
 
     /** Import a local source file into encrypted storage; the original is never deleted. */
     Q_INVOKABLE bool importFile(const QString &sourcePath,
@@ -144,6 +152,7 @@ private:
     void startNextVideoPreview();
     void finishVideoPreview(const QString &dataUrl = QString());
     void cancelVideoPreviews();
+    void clearVideoPlayback();
 
     QString m_dataDirectory;
     QStringList m_availableVaultIds;
@@ -168,6 +177,10 @@ private:
     QString m_activeVideoPreviewId;
     QQueue<QString> m_pendingVideoPreviewIds;
     QSet<QString> m_videoPreviewQueued;
+    QMediaPlayer *m_playbackPlayer = nullptr;
+    QBuffer *m_playbackBuffer = nullptr;
+    QByteArray m_playbackPlaintext;
+    QString m_activePlaybackFileId;
 };
 
 } // namespace Stronghold
