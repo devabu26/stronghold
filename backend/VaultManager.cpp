@@ -513,6 +513,31 @@ bool VaultManager::externalStorageMounted() const
  * A mount at the same pathname is not sufficient: its device ID must match
  * the filesystem captured when the vault was opened.
  */
+/**
+ * Refuse operations on a discovered external vault when its removable volume
+ * is absent. This also protects locked-vault deletion from stale picker entries.
+ */
+bool VaultManager::externalVaultPathAvailable(const QString &vaultPath) const
+{
+    if (m_externalVaultDirectory.isEmpty())
+        return true;
+
+    const QString externalRoot = QFileInfo(m_externalVaultDirectory).canonicalFilePath();
+    const QString expectedVaults = externalRoot.isEmpty()
+        ? QString()
+        : QDir(externalRoot).filePath(QStringLiteral("vaults"));
+    if (expectedVaults.isEmpty() ||
+        !vaultPath.startsWith(expectedVaults + QLatin1Char('/')))
+        return true;
+
+    const QString configuredMount = removableMountRoot(m_externalVaultDirectory);
+    const QString vaultMount = removableMountRoot(vaultPath);
+    struct stat vaultStat {};
+    return !configuredMount.isEmpty() &&
+           configuredMount == vaultMount &&
+           ::stat(QFile::encodeName(vaultPath).constData(), &vaultStat) == 0;
+}
+
 bool VaultManager::ensureActiveStorageAvailable()
 {
     if (!m_activeVaultUsesExternalStorage)
@@ -2062,6 +2087,11 @@ bool VaultManager::beginVaultDeletion(const QString &vaultId)
     const QString vaultsPath = QFileInfo(vaultPath).absolutePath();
     const QFileInfo rootInfo(vaultsPath);
     const QFileInfo vaultInfo(vaultPath);
+    if (!externalVaultPathAvailable(vaultPath)) {
+        refreshVaults();
+        setError(QStringLiteral("The SD card containing this vault is unavailable. Reconnect it before removing the vault."));
+        return false;
+    }
     if (vaultPath.isEmpty() || rootInfo.isSymLink() || !rootInfo.isDir() ||
         vaultInfo.isSymLink() || !vaultInfo.isDir()) {
         setError(QStringLiteral("The selected vault storage path is invalid."));
