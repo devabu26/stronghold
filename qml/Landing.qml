@@ -585,6 +585,13 @@ MainView {
                         root.showVaults()
                     }
                 }
+                ,
+                Action {
+                    iconName: "info"
+                    text: i18n.tr("About Stronghold")
+                    visible: root.screen === "vaults"
+                    onTriggered: PopupUtils.open(aboutDialogComponent)
+                }
             ]
         }
 
@@ -1583,6 +1590,23 @@ MainView {
                 VaultManager.cancelVaultDeletion()
                 root.pendingDeleteVaultId = ""
                 root.deletionDialogObject = null
+            }
+        }
+    }
+
+    // Display the application version from the version embedded at build time.
+    Component {
+        id: aboutDialogComponent
+
+        Dialog {
+            id: aboutDialog
+            title: i18n.tr("About Stronghold")
+            text: i18n.tr("Version %1").arg(Qt.application.version)
+
+            Button {
+                width: parent.width
+                text: i18n.tr("OK")
+                onClicked: PopupUtils.close(aboutDialog)
             }
         }
     }
