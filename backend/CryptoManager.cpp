@@ -414,7 +414,7 @@ bool writeAll(QIODevice *device, const char *data, qint64 size)
  * Reads an exact byte count. cleanEof is true only when EOF occurs before
  * any byte is read; EOF in the middle of a field is always a truncation.
  */
-bool readExact(QIODevice *device, char *data, qint64 size, bool *cleanEof = nullptr)
+bool readExact(QIODevice *device, char *data, qint64 size, bool *cleanEof)
 {
     qint64 received = 0;
     if (cleanEof)
