@@ -24,6 +24,7 @@
 #include <QLockFile>
 #include <QIODevice>
 #include <QSaveFile>
+#include <QTemporaryFile>
 #include <QStandardPaths>
 #include <QVariantMap>
 #include <QUrl>
@@ -426,6 +427,46 @@ void VaultManager::setError(const QString &message)
 void VaultManager::clearError()
 {
     setError(QString());
+}
+
+/**
+ * Probe the only removable-media area exposed by Ubuntu Touch's
+ * document_files policy group. A successful result means this process can
+ * create, write, flush, and remove a temporary file in that Documents folder.
+ * No vault data or persistent marker is written by this check.
+ */
+QStringList VaultManager::probeExternalStorage()
+{
+    clearError();
+    QStringList candidates;
+    const QString mediaRoot = QStringLiteral("/media/phablet");
+    const QDir mediaDirectory(mediaRoot);
+    const QStringList mounts = mediaDirectory.entryList(
+        QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
+
+    for (const QString &mountName : mounts) {
+        const QString documentsPath = QDir(mediaRoot).filePath(
+            mountName + QStringLiteral("/Documents"));
+        const QFileInfo info(documentsPath);
+        if (!info.exists() || !info.isDir() || info.isSymLink())
+            continue;
+
+        QTemporaryFile probe(QDir(documentsPath).filePath(
+            QStringLiteral(".stronghold-access-test-XXXXXX")));
+        probe.setAutoRemove(true);
+        if (!probe.open())
+            continue;
+        const QByteArray marker("Stronghold external storage access test");
+        if (probe.write(marker) != marker.size() || !probe.flush())
+            continue;
+        probe.close();
+        candidates.append(QDir::cleanPath(info.absoluteFilePath()));
+    }
+
+    if (candidates.isEmpty()) {
+        setError(QStringLiteral("No writable external Documents folder was found. Connect or mount a drive, create its Documents folder, and try again."));
+    }
+    return candidates;
 }
 
 bool VaultManager::refreshVaults()
