@@ -44,6 +44,8 @@ const qint64 MaximumEnvelopeBytes = 64 * 1024;
 const qint64 MaximumVaultInfoBytes = 4096;
 // Avoid loading arbitrarily large media files into RAM just to make a poster.
 const qint64 MaximumVideoPreviewBytes = 64 * 1024 * 1024;
+// Full-resolution image viewing is bounded to avoid excessive mobile memory use.
+const qint64 MaximumImageViewBytes = 32 * 1024 * 1024;
 const QString VaultInfoFileName = QStringLiteral("vault.info");
 
 /** Best-effort wipe of this object's private QString storage. */
@@ -651,6 +653,79 @@ QString VaultManager::previewImage(const QString &fileId)
 
     const QString dataUrl = QStringLiteral("data:image/jpeg;base64,")
         + QString::fromLatin1(encoded.toBase64());
+    if (!encoded.isEmpty())
+        sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+    encoded.clear();
+    return dataUrl;
+}
+
+QString VaultManager::viewImage(const QString &fileId)
+{
+    clearError();
+    if (!isUnlocked() || !m_activeStorage || fileId.isEmpty()) {
+        setError(QStringLiteral("Unlock a vault before viewing images."));
+        return QString();
+    }
+
+    QString mimeType;
+    qint64 sourceSize = -1;
+    bool found = false;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() != fileId)
+            continue;
+        found = true;
+        if (item.value(QStringLiteral("category")).toString()
+                .compare(QStringLiteral("Photos"), Qt::CaseInsensitive) != 0) {
+            setError(QStringLiteral("The selected item is not an image."));
+            return QString();
+        }
+        mimeType = item.value(QStringLiteral("mimeType")).toString().toLower();
+        sourceSize = item.value(QStringLiteral("size")).toLongLong();
+        break;
+    }
+
+    if (!found) {
+        setError(QStringLiteral("The selected image is not in this vault."));
+        return QString();
+    }
+    if (sourceSize <= 0 || sourceSize > MaximumImageViewBytes) {
+        setError(QStringLiteral("This image is too large to open safely in memory (maximum 32 MiB)."));
+        return QString();
+    }
+
+    // Use a conservative raster-image allowlist. SVG is intentionally excluded
+    // because it can reference external resources and is not needed for photos.
+    static const QStringList supportedTypes = {
+        QStringLiteral("image/jpeg"),
+        QStringLiteral("image/png"),
+        QStringLiteral("image/gif"),
+        QStringLiteral("image/webp"),
+        QStringLiteral("image/bmp"),
+        QStringLiteral("image/tiff"),
+        QStringLiteral("image/x-icon")
+    };
+    if (!supportedTypes.contains(mimeType)) {
+        setError(QStringLiteral("This image format is not supported by the viewer."));
+        return QString();
+    }
+
+    QByteArray plaintext;
+    QString error;
+    if (!m_activeStorage->readFileToMemory(m_masterKey, fileId, &plaintext, &error)) {
+        setError(error);
+        return QString();
+    }
+
+    // The viewer receives an in-memory data URL only. No decrypted file is
+    // written to disk; both byte buffers are overwritten before this returns.
+    QByteArray encoded = plaintext.toBase64();
+    if (!plaintext.isEmpty())
+        sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+    plaintext.clear();
+
+    QString dataUrl = QStringLiteral("data:") + mimeType
+        + QStringLiteral(";base64,") + QString::fromLatin1(encoded);
     if (!encoded.isEmpty())
         sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
     encoded.clear();
