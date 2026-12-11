@@ -33,6 +33,7 @@ private slots:
     void rejectsOversizedEncryptedIndex();
     void refusesSymbolicLinkImport();
     void createsNestedFoldersAndMovesFiles();
+    void importsSequentialDeviceWithoutPlaintextStaging();
 };
 
 static bool makeKey(SecureKey *key, QString *error)
@@ -102,6 +103,43 @@ void VaultStorageTests::createImportListExportAndRemove()
     QVERIFY(storage.listFiles(key, &entries, &error));
     QVERIFY(entries.isEmpty());
     QVERIFY(!QFile::exists(QDir(vaultPath).filePath(id + QStringLiteral(".shs"))));
+}
+
+void VaultStorageTests::importsSequentialDeviceWithoutPlaintextStaging()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    VaultStorage storage(temporary.filePath(QStringLiteral("vault")));
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    const QByteArray original("streamed archive member\\0with binary data", 42);
+    QBuffer source;
+    source.setData(original);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+
+    QString fileId;
+    QVERIFY2(storage.importFileFromDevice(
+                 key, &source, original.size(), QStringLiteral("member.bin"),
+                 QStringLiteral("application/octet-stream"),
+                 QStringLiteral("Documents"), QString(), &fileId, &error),
+             qPrintable(error));
+    QVERIFY(!fileId.isEmpty());
+
+    QByteArray recovered;
+    QVERIFY2(storage.readFileToMemory(key, fileId, &recovered, &error),
+             qPrintable(error));
+    QCOMPARE(recovered, original);
+
+    qint64 verifiedFiles = 0;
+    qint64 verifiedBytes = 0;
+    QVERIFY2(storage.verifyIntegrity(key, &verifiedFiles, &verifiedBytes, &error),
+             qPrintable(error));
+    QCOMPARE(verifiedFiles, qint64(1));
+    QCOMPARE(verifiedBytes, qint64(original.size()));
 }
 
 void VaultStorageTests::refusesMissingOrUnauthenticatedIndex()
