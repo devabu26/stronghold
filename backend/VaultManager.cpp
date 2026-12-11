@@ -472,11 +472,18 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // MediaHub needs a normal URL source. This server is bound exclusively to
     // IPv4 loopback and serves only the active, authenticated in-memory video.
     m_playbackServer = new QTcpServer(this);
+    m_playbackServer->setMaxPendingConnections(4);
     connect(m_playbackServer, &QTcpServer::newConnection, this, [this]() {
         while (m_playbackServer->hasPendingConnections()) {
             QTcpSocket *socket = m_playbackServer->nextPendingConnection();
             if (!socket)
                 continue;
+            if (m_playbackClients.size() >= 4) {
+                socket->abort();
+                socket->deleteLater();
+                continue;
+            }
+            socket->setReadBufferSize(16384);
             m_playbackClients.insert(socket, PlaybackClientState());
             connect(socket, &QTcpSocket::readyRead, this,
                     [this, socket]() { handlePlaybackClient(socket); });
