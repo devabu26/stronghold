@@ -88,6 +88,16 @@ public:
                        qint64 offset, qint64 length, QByteArray *plaintext,
                        QString *error = nullptr) const;
 
+    /**
+     * Playback fast path. The caller supplies the plaintext size from the
+     * authenticated in-memory vault index, avoiding a full index reload and
+     * whole-vault file scan for every media chunk.
+     */
+    bool readFileRangeKnownSize(const SecureKey &masterKey, const QString &fileId,
+                                qint64 plaintextSize, qint64 offset, qint64 length,
+                                QByteArray *plaintext,
+                                QString *error = nullptr) const;
+
     /** Decrypt one payload into a caller-owned memory buffer for transient preview decoding. */
     bool readFileToMemory(const SecureKey &masterKey, const QString &fileId,
                           QByteArray *plaintext, QString *error = nullptr) const;
