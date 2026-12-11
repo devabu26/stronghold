@@ -28,6 +28,7 @@ int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
     app.setApplicationName("stronghold.madabu");
+    app.setApplicationVersion(QStringLiteral(STRONGHOLD_VERSION));
 
     // Keep the vault key owner in the C++ layer. QML receives only the
     // controller's narrow invokable API and read-only status properties.
