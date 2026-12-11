@@ -1,4 +1,4 @@
 {
-    "policy_groups": [ "content_exchange", "audio", "video", "document_files" ],
+    "policy_groups": [ "content_exchange", "audio", "video", "document_files", "networking" ],
     "policy_version": "$ENV{APPARMOR_POLICY}"
 }
