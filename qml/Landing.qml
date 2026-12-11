@@ -180,6 +180,10 @@ MainView {
             return
         importMessage = ""
         root.clearSelection()
+        // Each library category has its own folder navigation context.
+        root.currentFolderId = ""
+        root.currentFolderName = ""
+        root.folderHistory = []
         screen = page
     }
 
@@ -210,11 +214,43 @@ MainView {
         return false
     }
 
+    function categoryForObject(item) {
+        if (item.type === "folder") {
+            var folders = VaultManager.folders
+            for (var i = 0; i < folders.length; ++i) {
+                if (folders[i].id === item.id)
+                    return folders[i].category
+            }
+        } else {
+            var files = VaultManager.files
+            for (var j = 0; j < files.length; ++j) {
+                if (files[j].id === item.id)
+                    return files[j].category
+            }
+        }
+        return ""
+    }
+
     function destinationIsAllowed(folderId) {
+        var destinationCategory = ""
+        if (folderId.length > 0) {
+            var folders = VaultManager.folders
+            for (var d = 0; d < folders.length; ++d) {
+                if (folders[d].id === folderId) {
+                    destinationCategory = folders[d].category
+                    break
+                }
+            }
+        }
         for (var i = 0; i < root.pendingMoveObjects.length; ++i) {
             var item = root.pendingMoveObjects[i]
             if (item.type === "folder" && folderId.length > 0 &&
                     root.isFolderWithin(folderId, item.id))
+                return false
+            var itemCategory = root.categoryForObject(item)
+            if (folderId.length > 0 &&
+                    destinationCategory !== "All" &&
+                    (itemCategory === "All" || itemCategory !== destinationCategory))
                 return false
         }
         return true
