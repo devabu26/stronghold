@@ -426,10 +426,32 @@ bool VaultStorage::loadIndex(const SecureKey &masterKey,
         }
         validatedFolderIds.unite(ancestry);
     }
+    QHash<QString, QString> categoryByFolder;
+    for (const VaultFolderEntry &folder : parsedFolders)
+        categoryByFolder.insert(folder.id, folder.category);
+    for (const VaultFolderEntry &folder : parsedFolders) {
+        if (folder.parentId.isEmpty())
+            continue;
+        const QString parentCategory = categoryByFolder.value(folder.parentId);
+        if (indexVersion >= 3 && folder.category != QStringLiteral("All") &&
+            parentCategory != QStringLiteral("All") &&
+            folder.category != parentCategory) {
+            setError(error, QStringLiteral("A nested folder has a category different from its parent."));
+            return false;
+        }
+    }
     for (const VaultFileEntry &entry : parsed) {
         if (!entry.folderId.isEmpty() && !seenFolderIds.contains(entry.folderId)) {
             setError(error, QStringLiteral("A file references a missing folder."));
             return false;
+        }
+        if (indexVersion >= 3 && !entry.folderId.isEmpty()) {
+            const QString folderCategory = categoryByFolder.value(entry.folderId);
+            if (folderCategory != QStringLiteral("All") &&
+                folderCategory != entry.category) {
+                setError(error, QStringLiteral("A file is stored in a folder from another category."));
+                return false;
+            }
         }
     }
 
