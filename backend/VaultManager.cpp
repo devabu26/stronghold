@@ -583,10 +583,35 @@ public:
         QString error;
         QByteArray plaintext;
         VaultStorage storage(m_vaultPath);
-        const bool read = storage.readFileRangeKnownSize(
+        // Prefer the small encrypted sidecar. A failed authentication or
+        // invalid image means it is missing/corrupt, so regenerate it below.
+        QByteArray encoded;
+        bool haveThumbnail = storage.readFileThumbnail(
+            m_key, m_fileId, &encoded, &error);
+        if (haveThumbnail) {
+            QImageReader cachedReader;
+            QBuffer cachedInput(&encoded);
+            if (cachedInput.open(QIODevice::ReadOnly)) {
+                cachedReader.setDevice(&cachedInput);
+                QImage cachedImage = cachedReader.read();
+                haveThumbnail = !cachedImage.isNull();
+                if (haveThumbnail) {
+                    dataUrl = QStringLiteral("data:image/jpeg;base64,")
+                        + QString::fromLatin1(encoded.toBase64());
+                    sodium_memzero(cachedImage.bits(),
+                                   static_cast<size_t>(cachedImage.sizeInBytes()));
+                }
+            } else {
+                haveThumbnail = false;
+            }
+            sodium_memzero(encoded.data(), static_cast<size_t>(encoded.size()));
+            encoded.clear();
+        }
+
+        const bool read = haveThumbnail || storage.readFileRangeKnownSize(
             m_key, m_fileId, m_sourceSize, 0, m_sourceSize,
             &plaintext, &error);
-        if (read && plaintext.size() == m_sourceSize) {
+        if (!haveThumbnail && read && plaintext.size() == m_sourceSize) {
             QImage thumbnail;
             if (m_kind == QStringLiteral("photo")) {
                 // Ask the image plugin for a thumbnail-sized decode when the
@@ -619,6 +644,12 @@ public:
                 const int quality = m_kind == QStringLiteral("photo") ? 78 : 72;
                 if (output.open(QIODevice::WriteOnly) &&
                     thumbnail.save(&output, "JPG", quality)) {
+                    // Cache the encrypted sidecar for later sessions and
+                    // folder visits. Failure is non-fatal: this preview can
+                    // still be displayed and regenerated on the next request.
+                    QString cacheError;
+                    storage.writeFileThumbnail(m_key, m_fileId, encoded,
+                                                &cacheError);
                     dataUrl = QStringLiteral("data:image/jpeg;base64,")
                         + QString::fromLatin1(encoded.toBase64());
                 }
@@ -628,7 +659,7 @@ public:
                 sodium_memzero(thumbnail.bits(),
                                static_cast<size_t>(thumbnail.sizeInBytes()));
             }
-        } else if (error.isEmpty()) {
+        } else if (!haveThumbnail && error.isEmpty()) {
             error = QStringLiteral("The preview source could not be authenticated.");
         }
 
@@ -3837,7 +3868,7 @@ bool VaultManager::importFile(const QString &sourcePath,
     // Queue completion back to the manager thread and reject stale callbacks
     // if the vault is being shut down or a newer import supersedes this task.
     QPointer<VaultManager> guard(this);
-    auto completion = [guard](quint64 taskGeneration, bool verified,
+    auto completion = [guard, fileId](quint64 taskGeneration, bool verified,
                               const QString &verificationError,
                               const QString &rollbackError) {
         if (!guard)
@@ -3858,11 +3889,31 @@ bool VaultManager::importFile(const QString &sourcePath,
                             "Import verification failed; the incomplete import was removed. %1")
                             .arg(verificationError));
                     }
-                } else if (!guard->refreshFiles()) {
-                    // A verified import remains stored if only the visible
-                    // metadata refresh fails. The next refresh can recover it.
+                } else if (guard->refreshFiles()) {
+                    // Warm the encrypted thumbnail sidecar immediately after
+                    // successful verification. This is deliberately best
+                    // effort and never changes the import's success result.
+                    for (const QVariant &value : guard->m_files) {
+                        const QVariantMap item = value.toMap();
+                        if (item.value(QStringLiteral("id")).toString() !=
+                            fileId)
+                            continue;
+                        const QString category =
+                            item.value(QStringLiteral("category")).toString();
+                        const QString mime = item.value(QStringLiteral("mimeType")).toString();
+                        if (category.compare(QStringLiteral("Photos"), Qt::CaseInsensitive) == 0 ||
+                            mime.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive)) {
+                            guard->requestFilePreview(guard->m_pendingVerifiedImportId,
+                                                      QStringLiteral("photo"));
+                        } else if (category.compare(QStringLiteral("Documents"), Qt::CaseInsensitive) == 0) {
+                            guard->requestFilePreview(guard->m_pendingVerifiedImportId,
+                                                      QStringLiteral("document"));
+                        }
+                        break;
+                    }
                 }
 
+                guard->m_pendingVerifiedImportId.clear();
                 guard->endImportProgress();
             }, Qt::QueuedConnection);
     };
