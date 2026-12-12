@@ -553,6 +553,204 @@ private:
     Completion m_completion;
 };
 
+
+/**
+ * Decode one bounded photo/document thumbnail away from the GUI thread.
+ * Each job owns a guarded key copy and a fresh storage handle. The worker
+ * returns only a small JPEG data URL; decrypted source bytes stay transient.
+ */
+class FilePreviewTask final : public QRunnable
+{
+public:
+    using Completion = std::function<void(
+        const QString &, const QString &, quint64, const QString &)>;
+
+    FilePreviewTask(QString vaultPath, QString fileId, QString kind,
+                    QString fileName, QString mimeType, qint64 sourceSize,
+                    SecureKey key, quint64 generation, Completion completion)
+        : m_vaultPath(std::move(vaultPath)), m_fileId(std::move(fileId)),
+          m_kind(std::move(kind)), m_fileName(std::move(fileName)),
+          m_mimeType(std::move(mimeType)), m_sourceSize(sourceSize),
+          m_key(std::move(key)), m_generation(generation),
+          m_completion(std::move(completion))
+    {
+        setAutoDelete(true);
+    }
+
+    void run() override
+    {
+        QString dataUrl;
+        QString error;
+        QByteArray plaintext;
+        VaultStorage storage(m_vaultPath);
+        const bool read = storage.readFileRangeKnownSize(
+            m_key, m_fileId, m_sourceSize, 0, m_sourceSize,
+            &plaintext, &error);
+        if (read && plaintext.size() == m_sourceSize) {
+            QImage thumbnail;
+            if (m_kind == QStringLiteral("photo")) {
+                QImage image = QImage::fromData(plaintext);
+                if (!image.isNull()) {
+                    thumbnail = image.scaled(320, 320, Qt::KeepAspectRatio,
+                                             Qt::SmoothTransformation);
+                    sodium_memzero(image.bits(),
+                                   static_cast<size_t>(image.sizeInBytes()));
+                }
+            } else {
+                thumbnail = renderDocumentThumbnail(
+                    plaintext, m_fileName, m_mimeType);
+            }
+
+            if (!thumbnail.isNull()) {
+                QByteArray encoded;
+                QBuffer output(&encoded);
+                const int quality = m_kind == QStringLiteral("photo") ? 78 : 72;
+                if (output.open(QIODevice::WriteOnly) &&
+                    thumbnail.save(&output, "JPG", quality)) {
+                    dataUrl = QStringLiteral("data:image/jpeg;base64,")
+                        + QString::fromLatin1(encoded.toBase64());
+                }
+                if (!encoded.isEmpty())
+                    sodium_memzero(encoded.data(),
+                                   static_cast<size_t>(encoded.size()));
+                sodium_memzero(thumbnail.bits(),
+                               static_cast<size_t>(thumbnail.sizeInBytes()));
+            }
+        } else if (error.isEmpty()) {
+            error = QStringLiteral("The preview source could not be authenticated.");
+        }
+
+        if (!plaintext.isEmpty())
+            sodium_memzero(plaintext.data(), static_cast<size_t>(plaintext.size()));
+        plaintext.clear();
+        m_completion(m_fileId, m_kind, m_generation, dataUrl);
+        // m_key is wiped when this task is destroyed.
+    }
+
+private:
+    static QImage renderDocumentThumbnail(const QByteArray &plaintext,
+                                          const QString &fileName,
+                                          const QString &mimeType)
+    {
+        const QString suffix = QFileInfo(fileName).suffix().toLower();
+        const bool isPdf = mimeType.compare(QStringLiteral("application/pdf"),
+                                            Qt::CaseInsensitive) == 0 ||
+                           suffix == QStringLiteral("pdf");
+        static const QSet<QString> textSuffixes = {
+            QStringLiteral("txt"), QStringLiteral("text"), QStringLiteral("log"),
+            QStringLiteral("md"), QStringLiteral("markdown"), QStringLiteral("csv"),
+            QStringLiteral("tsv"), QStringLiteral("json"), QStringLiteral("xml"),
+            QStringLiteral("yaml"), QStringLiteral("yml"), QStringLiteral("ini"),
+            QStringLiteral("conf"), QStringLiteral("cfg"), QStringLiteral("html"),
+            QStringLiteral("htm"), QStringLiteral("css"), QStringLiteral("js"),
+            QStringLiteral("qml"), QStringLiteral("sh"), QStringLiteral("py"),
+            QStringLiteral("c"), QStringLiteral("h"), QStringLiteral("cpp"),
+            QStringLiteral("hpp"), QStringLiteral("rs"), QStringLiteral("sql"),
+            QStringLiteral("toml")
+        };
+        const bool isText = mimeType.startsWith(QStringLiteral("text/"),
+                                                 Qt::CaseInsensitive) ||
+            mimeType.compare(QStringLiteral("application/json"), Qt::CaseInsensitive) == 0 ||
+            mimeType.compare(QStringLiteral("application/xml"), Qt::CaseInsensitive) == 0 ||
+            mimeType.compare(QStringLiteral("application/javascript"), Qt::CaseInsensitive) == 0 ||
+            textSuffixes.contains(suffix);
+        if (!isPdf && !isText)
+            return QImage();
+
+        QImage thumbnail;
+        if (isPdf) {
+            // Require the PDF signature before passing untrusted bytes to Poppler.
+            if (plaintext.left(1024).indexOf("%PDF-") < 0)
+                return QImage();
+            std::unique_ptr<Poppler::Document> document(
+                Poppler::Document::loadFromData(plaintext));
+            if (!document || document->isLocked() || document->numPages() <= 0)
+                return QImage();
+            std::unique_ptr<Poppler::Page> page(document->page(0));
+            if (!page)
+                return QImage();
+            const QSizeF points = page->pageSizeF();
+            if (!std::isfinite(points.width()) || !std::isfinite(points.height()) ||
+                points.width() <= 0.0 || points.height() <= 0.0)
+                return QImage();
+            double dpi = 48.0;
+            const double longest = qMax(points.width(), points.height());
+            dpi = qMin(dpi, 1024.0 * 72.0 / longest);
+            const double pixelBudgetDpi = std::sqrt(
+                2.0 * 1024.0 * 1024.0 * 72.0 * 72.0 /
+                (points.width() * points.height()));
+            dpi = qMin(dpi, pixelBudgetDpi);
+            if (dpi >= 12.0) {
+                QImage pageImage = page->renderToImage(dpi, dpi);
+                if (!pageImage.isNull()) {
+                    thumbnail = pageImage.scaled(320, 400, Qt::KeepAspectRatio,
+                                                 Qt::SmoothTransformation);
+                    sodium_memzero(pageImage.bits(),
+                                   static_cast<size_t>(pageImage.sizeInBytes()));
+                }
+            }
+            return thumbnail;
+        }
+
+        QString decoded;
+        const bool hasUtf16Bom = plaintext.size() >= 2 &&
+            ((static_cast<unsigned char>(plaintext.at(0)) == 0xFF &&
+              static_cast<unsigned char>(plaintext.at(1)) == 0xFE) ||
+             (static_cast<unsigned char>(plaintext.at(0)) == 0xFE &&
+              static_cast<unsigned char>(plaintext.at(1)) == 0xFF));
+        if (hasUtf16Bom) {
+            QTextCodec *utf16 = QTextCodec::codecForName("UTF-16");
+            decoded = utf16 ? utf16->toUnicode(plaintext) :
+                QString::fromUtf8(plaintext.constData(), plaintext.size());
+        } else {
+            decoded = QString::fromUtf8(plaintext.constData(), plaintext.size());
+            if (!decoded.isEmpty() && decoded.at(0) == QChar(0xFEFF))
+                decoded.remove(0, 1);
+        }
+
+        SafeTextDocument document;
+        document.setDocumentMargin(28.0);
+        QFont documentFont(QStringLiteral("Noto Sans"));
+        documentFont.setPointSize(10);
+        document.setDefaultFont(documentFont);
+        document.setPageSize(QSizeF(TextDocumentPageWidth, TextDocumentPageHeight));
+        if (suffix == QStringLiteral("html") || suffix == QStringLiteral("htm") ||
+            mimeType.compare(QStringLiteral("text/html"), Qt::CaseInsensitive) == 0)
+            document.setHtml(decoded);
+        else
+            document.setPlainText(decoded);
+        decoded.fill(QChar(0));
+        decoded.clear();
+
+        QImage pageImage(TextDocumentPageWidth, TextDocumentPageHeight,
+                         QImage::Format_ARGB32_Premultiplied);
+        if (!pageImage.isNull()) {
+            pageImage.fill(Qt::white);
+            QPainter painter(&pageImage);
+            painter.setRenderHint(QPainter::TextAntialiasing, true);
+            document.drawContents(&painter, QRectF(0, 0,
+                TextDocumentPageWidth, TextDocumentPageHeight));
+            painter.end();
+            thumbnail = pageImage.scaled(320, 400, Qt::KeepAspectRatio,
+                                         Qt::SmoothTransformation);
+            sodium_memzero(pageImage.bits(),
+                           static_cast<size_t>(pageImage.sizeInBytes()));
+        }
+        document.clear();
+        return thumbnail;
+    }
+
+    QString m_vaultPath;
+    QString m_fileId;
+    QString m_kind;
+    QString m_fileName;
+    QString m_mimeType;
+    qint64 m_sourceSize = 0;
+    SecureKey m_key;
+    quint64 m_generation = 0;
+    Completion m_completion;
+};
+
 } // namespace
 
 VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
@@ -563,6 +761,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
 {
     // Serialise range jobs to bound CPU use, storage-lock contention and key copies.
     m_playbackReadPool.setMaxThreadCount(1);
+    // Two workers improve preview throughput while bounding concurrent memory use.
+    m_filePreviewPool.setMaxThreadCount(2);
     // Only one integrity scan runs at a time; imports are already serialised.
     m_importVerificationPool.setMaxThreadCount(1);
 
@@ -1153,6 +1353,7 @@ VaultManager::~VaultManager()
     m_importInProgress = false;
     m_lockRequestedDuringImport = false;
     m_playbackReadPool.waitForDone();
+    m_filePreviewPool.waitForDone();
     lockVault();
 }
 
@@ -3104,6 +3305,92 @@ void VaultManager::finishPlaybackRange(
     pumpPlaybackClient(socket);
 }
 
+
+/**
+ * Queue a photo or document preview for background generation.
+ * Metadata is copied on the manager thread; workers never inspect QML-facing
+ * lists or touch QObject state owned by the GUI thread.
+ */
+void VaultManager::requestFilePreview(const QString &fileId, const QString &kind)
+{
+    if (!ensureActiveStorageAvailable() || !isUnlocked() ||
+        !m_activeStorage || fileId.isEmpty() ||
+        (kind != QStringLiteral("photo") && kind != QStringLiteral("document")))
+        return;
+
+    QString fileName;
+    QString mimeType;
+    qint64 sourceSize = -1;
+    bool found = false;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() != fileId)
+            continue;
+        found = true;
+        fileName = item.value(QStringLiteral("name")).toString();
+        mimeType = item.value(QStringLiteral("mimeType")).toString();
+        sourceSize = item.value(QStringLiteral("size")).toLongLong();
+        break;
+    }
+    if (!found)
+        return;
+
+    // Keep concurrent source buffers bounded on mobile hardware.
+    const qint64 maximumSize = kind == QStringLiteral("photo")
+        ? MaximumImageViewBytes
+        : ((mimeType.compare(QStringLiteral("application/pdf"),
+                             Qt::CaseInsensitive) == 0 ||
+            QFileInfo(fileName).suffix().compare(QStringLiteral("pdf"),
+                                                 Qt::CaseInsensitive) == 0)
+            ? MaximumPdfBytes : MaximumTextDocumentBytes);
+    if (sourceSize <= 0 || sourceSize > maximumSize)
+        return;
+
+    const QString queueKey = kind + QLatin1Char(':') + fileId;
+    if (m_filePreviewQueued.contains(queueKey))
+        return;
+
+    SecureKey workerKey;
+    QString error;
+    if (!CryptoManager::cloneKey(m_masterKey, &workerKey, &error)) {
+        qWarning() << "Stronghold: could not prepare background preview key:" << error;
+        return;
+    }
+
+    m_filePreviewQueued.insert(queueKey);
+    const quint64 generation = m_filePreviewGeneration;
+    QPointer<VaultManager> manager(this);
+    auto completion = [manager](const QString &completedId,
+                                const QString &completedKind,
+                                quint64 completedGeneration,
+                                const QString &dataUrl) {
+        if (!manager)
+            return;
+        QMetaObject::invokeMethod(manager.data(),
+            [manager, completedId, completedKind, completedGeneration, dataUrl]() {
+                if (manager)
+                    manager->handleFilePreviewReady(completedId, completedKind,
+                                                    completedGeneration, dataUrl);
+            }, Qt::QueuedConnection);
+    };
+
+    m_filePreviewPool.start(new FilePreviewTask(
+        m_activeVaultPath, fileId, kind, fileName, mimeType, sourceSize,
+        std::move(workerKey), generation, std::move(completion)));
+}
+
+/** Publish a completed thumbnail only if the same vault session is still active. */
+void VaultManager::handleFilePreviewReady(const QString &fileId,
+                                          const QString &kind,
+                                          quint64 generation,
+                                          const QString &dataUrl)
+{
+    m_filePreviewQueued.remove(kind + QLatin1Char(':') + fileId);
+    if (generation != m_filePreviewGeneration || !isUnlocked())
+        return;
+    emit filePreviewReady(fileId, kind, dataUrl);
+}
+
 void VaultManager::requestVideoPreview(const QString &fileId)
 {
     if (!ensureActiveStorageAvailable() || !isUnlocked() || !m_activeStorage || fileId.isEmpty() ||
@@ -4208,6 +4495,10 @@ void VaultManager::lockVault()
     // AEAD cannot be interrupted mid-record. Wait for the single bounded read;
     // its now-stale result is discarded before the master key is wiped.
     m_playbackReadPool.waitForDone();
+    // Preview jobs own guarded key copies; finish them before wiping the vault key.
+    ++m_filePreviewGeneration;
+    m_filePreviewPool.waitForDone();
+    m_filePreviewQueued.clear();
     if (m_externalTransferActive) {
         m_externalTransferActive = false;
         emit externalTransferActiveChanged();
