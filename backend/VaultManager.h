@@ -149,6 +149,8 @@ public:
     Q_INVOKABLE QString previewImage(const QString &fileId);
     /** Render the first page of a supported PDF or text document as a transient thumbnail. */
     Q_INVOKABLE QString previewDocument(const QString &fileId);
+    /** Queue an authenticated photo or document thumbnail on a bounded worker pool. */
+    Q_INVOKABLE void requestFilePreview(const QString &fileId, const QString &kind);
 
     /** Return a bounded, transient data URL for opening a stored photo in the viewer. */
     Q_INVOKABLE QString viewImage(const QString &fileId);
@@ -224,6 +226,7 @@ signals:
     void lastErrorChanged();
     void vaultCreated();
     void videoPreviewReady(const QString &fileId, const QString &dataUrl);
+    void filePreviewReady(const QString &fileId, const QString &kind, const QString &dataUrl);
 
 private:
     // Takes a private credential copy so it can be wiped on every exit path.
@@ -236,6 +239,8 @@ private:
     bool externalVaultPathAvailable(const QString &vaultPath) const;
     bool ensureActiveStorageAvailable();
     void checkExternalStorageState();
+    void handleFilePreviewReady(const QString &fileId, const QString &kind,
+                                quint64 generation, const QString &dataUrl);
     void startNextVideoPreview();
     void finishVideoPreview(const QString &dataUrl = QString());
     void cancelVideoPreviews();
@@ -350,6 +355,10 @@ private:
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     // A single worker serialises authenticated range reads and bounds key copies.
     QThreadPool m_playbackReadPool;
+    // Two independent workers decode photo/document previews without blocking QML.
+    QThreadPool m_filePreviewPool;
+    QSet<QString> m_filePreviewQueued;
+    quint64 m_filePreviewGeneration = 0;
     // Keep full-vault integrity verification off the UI thread.
     QThreadPool m_importVerificationPool;
     quint64 m_importVerificationGeneration = 0;
