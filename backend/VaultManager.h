@@ -334,6 +334,9 @@ private:
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     // A single worker serialises authenticated range reads and bounds key copies.
     QThreadPool m_playbackReadPool;
+    // Keep full-vault integrity verification off the UI thread.
+    QThreadPool m_importVerificationPool;
+    quint64 m_importVerificationGeneration = 0;
     quint64 m_playbackGeneration = 0;
     QByteArray m_playbackToken;
     QString m_playbackMimeType;
