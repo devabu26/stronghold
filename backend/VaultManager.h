@@ -309,8 +309,9 @@ private:
         qint64 remaining = 0;
         qint64 nextReadOffset = 0;
         qint64 nextReadRemaining = 0;
+        // Counts both worker reads and completed ranges awaiting socket writes.
         int readAheadCount = 0;
-        qint64 pendingWriteOffset = 0;
+        // Completed ranges are keyed by their original plaintext file offset.
         QMap<qint64, std::shared_ptr<PlaybackPlaintext>> readyRanges;
         qint64 bytesWritten = 0;
         qint64 lastReportedBytes = 0;
