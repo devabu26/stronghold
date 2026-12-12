@@ -3940,8 +3940,13 @@ bool VaultManager::importFile(const QString &sourcePath,
                         const QString category =
                             item.value(QStringLiteral("category")).toString();
                         const QString mime = item.value(QStringLiteral("mimeType")).toString();
-                        if (category.compare(QStringLiteral("Photos"), Qt::CaseInsensitive) == 0 ||
-                            mime.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive)) {
+                        if (category.compare(QStringLiteral("Videos"),
+                                                 Qt::CaseInsensitive) == 0 ||
+                            mime.startsWith(QStringLiteral("video/"),
+                                            Qt::CaseInsensitive)) {
+                            guard->requestVideoPreview(fileId);
+                        } else if (category.compare(QStringLiteral("Photos"), Qt::CaseInsensitive) == 0 ||
+                                   mime.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive)) {
                             guard->requestFilePreview(fileId,
                                                       QStringLiteral("photo"));
                         } else {
