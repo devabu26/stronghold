@@ -178,8 +178,8 @@ ColumnLayout {
         previewQueueTimer.restart()
     }
 
-    // Process one task per timer turn so off-screen work cannot monopolise a
-    // single QML event-loop pass. Video extraction continues asynchronously.
+    // Submit one task per timer turn. Photo/document decoding uses bounded
+    // workers, while video posters retain their separate single-decoder queue.
     function processNextPreviewTask() {
         if (!root.visible || !VaultManager.unlocked) {
             previewQueueTimer.stop()
