@@ -181,8 +181,10 @@ ColumnLayout {
     // Process one task per timer turn so off-screen work cannot monopolise a
     // single QML event-loop pass. Video extraction continues asynchronously.
     function processNextPreviewTask() {
-        if (!root.visible || !VaultManager.unlocked)
+        if (!root.visible || !VaultManager.unlocked) {
+            previewQueueTimer.stop()
             return
+        }
         if (root.nextPreviewTask >= root.pendingPreviewTasks.length) {
             previewQueueTimer.stop()
             return
@@ -392,6 +394,14 @@ ColumnLayout {
             else
                 delete updated[fileId]
             root.videoPreviews = updated
+
+            // A failed preview is still a completed attempt. Do not retry it
+            // on every scroll event; a vault unlock starts a fresh schedule.
+            var completed = {}
+            for (var completedKey in root.completedPreviewKeys)
+                completed[completedKey] = root.completedPreviewKeys[completedKey]
+            completed["video:" + fileId] = true
+            root.completedPreviewKeys = completed
         }
     }
 
