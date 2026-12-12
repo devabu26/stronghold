@@ -588,6 +588,10 @@ public:
         QByteArray encoded;
         bool haveThumbnail = storage.readFileThumbnail(
             m_key, m_fileId, &encoded, &error);
+        qInfo() << "Stronghold thumbnail: encrypted cache"
+                << (haveThumbnail ? "hit" : "miss")
+                << "kind" << m_kind << "file" << m_fileId
+                << (haveThumbnail ? QString() : error);
         if (haveThumbnail) {
             QImageReader cachedReader;
             QBuffer cachedInput(&encoded);
@@ -648,8 +652,17 @@ public:
                     // folder visits. Failure is non-fatal: this preview can
                     // still be displayed and regenerated on the next request.
                     QString cacheError;
-                    storage.writeFileThumbnail(m_key, m_fileId, encoded,
-                                                &cacheError);
+                    const bool cached = storage.writeFileThumbnail(
+                        m_key, m_fileId, encoded, &cacheError);
+                    if (cached) {
+                        qInfo() << "Stronghold thumbnail: encrypted cache saved"
+                                << "kind" << m_kind << "file" << m_fileId
+                                << "bytes" << encoded.size();
+                    } else {
+                        qWarning() << "Stronghold thumbnail: encrypted cache save failed"
+                                   << "kind" << m_kind << "file" << m_fileId
+                                   << cacheError;
+                    }
                     dataUrl = QStringLiteral("data:image/jpeg;base64,")
                         + QString::fromLatin1(encoded.toBase64());
                 }
@@ -3502,8 +3515,14 @@ void VaultManager::startNextVideoPreview()
     // Reuse a previously generated encrypted video poster before starting
     // MediaHub. Invalid or unauthenticated sidecars fall through to decoding.
     QByteArray cachedPoster;
-    if (m_activeStorage->readFileThumbnail(m_masterKey, fileId,
-                                           &cachedPoster, nullptr)) {
+    QString thumbnailReadError;
+    const bool haveCachedPoster = m_activeStorage->readFileThumbnail(
+        m_masterKey, fileId, &cachedPoster, &thumbnailReadError);
+    qInfo() << "Stronghold thumbnail: encrypted video cache"
+            << (haveCachedPoster ? "hit" : "miss")
+            << "file" << fileId
+            << (haveCachedPoster ? QString() : thumbnailReadError);
+    if (haveCachedPoster) {
         QImage cachedImage = QImage::fromData(cachedPoster, "JPG");
         if (!cachedImage.isNull()) {
             const QString cachedUrl =
@@ -3616,7 +3635,15 @@ void VaultManager::finishVideoPreview(const QString &dataUrl)
             dataUrl.mid(jpegPrefix.size()).toLatin1());
         QImage poster = QImage::fromData(jpeg, "JPG");
         if (!poster.isNull()) {
-            m_activeStorage->writeFileThumbnail(m_masterKey, fileId, jpeg, nullptr);
+            QString cacheError;
+            if (!m_activeStorage->writeFileThumbnail(
+                    m_masterKey, fileId, jpeg, &cacheError)) {
+                qWarning() << "Stronghold thumbnail: encrypted video cache save failed"
+                           << "file" << fileId << cacheError;
+            } else {
+                qInfo() << "Stronghold thumbnail: encrypted video cache saved"
+                        << "file" << fileId << "bytes" << jpeg.size();
+            }
             sodium_memzero(poster.bits(),
                            static_cast<size_t>(poster.sizeInBytes()));
         }
