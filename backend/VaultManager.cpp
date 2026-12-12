@@ -484,6 +484,9 @@ public:
         if (!ok || plaintext->bytes.size() != m_length) {
             if (error.isEmpty())
                 error = QStringLiteral("The authenticated playback range was incomplete.");
+            if (!plaintext->bytes.isEmpty())
+                sodium_memzero(plaintext->bytes.data(),
+                               static_cast<size_t>(plaintext->bytes.size()));
             plaintext->bytes.clear();
         }
         // m_key is destroyed with this task, wiping the worker's guarded copy.
@@ -2757,6 +2760,14 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         it->readPending || socket->state() != QAbstractSocket::ConnectedState)
         return;
 
+    // Once all requested bytes have entered Qt's socket queue, close only
+    // after that queue drains so MediaHub receives the complete HTTP body.
+    if (it->remaining <= 0) {
+        if (socket->bytesToWrite() == 0)
+            socket->disconnectFromHost();
+        return;
+    }
+
     // Track time spent with a nearly full socket queue. This is an
     // approximation between pump callbacks, but shows whether MediaHub is
     // applying sustained back-pressure to the producer.
@@ -2770,9 +2781,6 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         it->queueHighWaterMs += qMax<qint64>(0, pumpStartedMs - it->lastPumpMs);
     it->lastPumpMs = pumpStartedMs;
     it->lastQueueHigh = socket->bytesToWrite() >= 6 * 1024 * 1024;
-    QElapsedTimer pumpTimer;
-    pumpTimer.start();
-
     // Only one authenticated record read may be outstanding for this socket.
     // Disk I/O and AEAD work run on the worker; socket writes stay on this thread.
     if (it->remaining <= 0 || socket->bytesToWrite() >= 8 * 1024 * 1024)
