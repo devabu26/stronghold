@@ -242,7 +242,8 @@ private:
     void handleFilePreviewReady(const QString &fileId, const QString &kind,
                                 quint64 generation, const QString &dataUrl);
     void startNextVideoPreview();
-    void finishVideoPreview(const QString &dataUrl = QString());
+    void finishVideoPreview(const QString &dataUrl = QString(),
+                            bool persistThumbnail = true);
     void cancelVideoPreviews();
     void clearVideoPlayback();
     void handlePlaybackClient(QTcpSocket *socket);
