@@ -746,10 +746,17 @@ MainView {
                     root.isFolderWithin(folderId, item.id))
                 return false
             var itemCategory = root.categoryForObject(item)
-            if (folderId.length > 0 &&
-                    destinationCategory !== "All" &&
-                    (itemCategory === "All" || itemCategory !== destinationCategory))
-                return false
+            if (folderId.length > 0 && destinationCategory !== "All") {
+                // The storage layer checks every descendant before allowing
+                // an All folder to adopt the destination category. Files and
+                // already category-specific folders remain category-bound.
+                if (item.type !== "folder" && itemCategory !== destinationCategory)
+                    return false
+                if (item.type === "folder" &&
+                        itemCategory !== "All" &&
+                        itemCategory !== destinationCategory)
+                    return false
+            }
         }
         return true
     }
