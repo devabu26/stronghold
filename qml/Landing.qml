@@ -354,6 +354,8 @@ MainView {
 
     function showVaults() {
         root.clearSelection()
+        root.librarySearchText = ""
+        root.librarySearchVisible = false
         screen = "vaults"
         selectedVaultId = ""
         useRecoveryKey = false
@@ -1067,8 +1069,11 @@ MainView {
                              root.screen === "videos" || root.screen === "files"
                     onTriggered: {
                         root.librarySearchVisible = !root.librarySearchVisible
-                        if (!root.librarySearchVisible)
+                        if (!root.librarySearchVisible) {
                             root.librarySearchText = ""
+                        } else {
+                            Qt.callLater(function() { librarySearchField.forceActiveFocus() })
+                        }
                     }
                 },
                 Action {
@@ -1136,7 +1141,10 @@ MainView {
                 left: parent.left
                 right: parent.right
             }
-            height: root.librarySearchVisible ? units.gu(7) : 0
+            height: root.librarySearchVisible &&
+                    (root.screen === "all" || root.screen === "photos" ||
+                     root.screen === "videos" || root.screen === "files")
+                    ? units.gu(7) : 0
             visible: height > 0
             clip: true
             color: theme.palette.normal.background
