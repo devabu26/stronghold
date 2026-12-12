@@ -589,12 +589,24 @@ public:
         if (read && plaintext.size() == m_sourceSize) {
             QImage thumbnail;
             if (m_kind == QStringLiteral("photo")) {
-                QImage image = QImage::fromData(plaintext);
-                if (!image.isNull()) {
-                    thumbnail = image.scaled(320, 320, Qt::KeepAspectRatio,
-                                             Qt::SmoothTransformation);
-                    sodium_memzero(image.bits(),
-                                   static_cast<size_t>(image.sizeInBytes()));
+                // Ask the image plugin for a thumbnail-sized decode when the
+                // format supports it, avoiding a full-resolution raster copy.
+                QBuffer imageInput(&plaintext);
+                if (imageInput.open(QIODevice::ReadOnly)) {
+                    QImageReader reader(&imageInput);
+                    const QSize sourceSize = reader.size();
+                    if (sourceSize.isValid() && sourceSize.width() > 0 &&
+                        sourceSize.height() > 0) {
+                        reader.setScaledSize(sourceSize.scaled(
+                            QSize(320, 320), Qt::KeepAspectRatio));
+                        thumbnail = reader.read();
+                    } else {
+                        thumbnail = QImage::fromData(plaintext);
+                        if (!thumbnail.isNull())
+                            thumbnail = thumbnail.scaled(
+                                320, 320, Qt::KeepAspectRatio,
+                                Qt::SmoothTransformation);
+                    }
                 }
             } else {
                 thumbnail = renderDocumentThumbnail(
