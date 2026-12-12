@@ -46,6 +46,7 @@ MainView {
     property bool folderArchiveImport: false
     property string activeVideoFileId: ""
     property string pendingVideoStartFileId: ""
+    property string pendingVideoPreviewFileId: ""
     property string pendingMoveFileId: ""
     property string pendingMoveFolderId: ""
     property string pendingMoveObjectType: "file"
@@ -100,6 +101,22 @@ MainView {
                 root.showImportMessage(VaultManager.lastError.length > 0
                         ? VaultManager.lastError : i18n.tr("Could not play this video."))
             }
+        }
+    }
+
+    // Reattach the preview VideoOutput after the full-screen viewer has
+    // closed. The close callback runs before Qt Quick has necessarily applied
+    // the visibility binding that restores the preview player's surface.
+    Timer {
+        id: videoPreviewStartTimer
+        interval: 250
+        repeat: false
+        onTriggered: {
+            var fileId = root.pendingVideoPreviewFileId
+            root.pendingVideoPreviewFileId = ""
+            if (fileId.length === 0 || !VaultManager.unlocked || videoViewer.opened)
+                return
+            VaultManager.requestVideoPreview(fileId)
         }
     }
 
@@ -176,6 +193,11 @@ MainView {
         if (!VaultManager.unlocked || imageViewer.opened || videoViewer.opened)
             return
 
+        // A newly opened video takes priority over a poster request waiting
+        // for the previous viewer's close transition to finish.
+        videoPreviewStartTimer.stop()
+        pendingVideoPreviewFileId = ""
+
         // Show the viewer first so its VideoOutput creates the MediaHub
         // surface before playback is requested.
         activeVideoFileId = fileId
@@ -191,8 +213,14 @@ MainView {
         videoViewer.opened = false
         videoViewer.fileName = ""
         VaultManager.stopVideoPlayback()
-        if (VaultManager.unlocked && activeVideoFileId.length > 0)
-            VaultManager.requestVideoPreview(activeVideoFileId)
+
+        // Defer poster extraction until the preview VideoOutput's visibility
+        // binding has reattached its MediaHub surface after viewer dismissal.
+        videoPreviewStartTimer.stop()
+        pendingVideoPreviewFileId =
+                VaultManager.unlocked ? activeVideoFileId : ""
+        if (pendingVideoPreviewFileId.length > 0)
+            videoPreviewStartTimer.restart()
         activeVideoFileId = ""
     }
 
