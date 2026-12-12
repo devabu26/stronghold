@@ -852,8 +852,18 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     });
     connect(m_videoPlayer, &QMediaPlayer::durationChanged, this,
             [this](qint64 duration) {
-        if (!m_activeVideoPreviewId.isEmpty())
-            qInfo() << "Stronghold preview: duration" << duration;
+        if (m_activeVideoPreviewId.isEmpty())
+            return;
+
+        qInfo() << "Stronghold preview: duration" << duration;
+        // Seek once the container duration is known so the poster represents
+        // the middle of the clip rather than its opening frame.
+        if (duration > 0 && m_videoPreviewTargetPositionMs < 0) {
+            m_videoPreviewTargetPositionMs = duration / 2;
+            m_videoPlayer->setPosition(m_videoPreviewTargetPositionMs);
+            qInfo() << "Stronghold preview: seeking to midpoint"
+                    << m_videoPreviewTargetPositionMs << "ms";
+        }
     });
     connect(m_videoPlayer,
             QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error),
@@ -867,6 +877,16 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             this, [this](const QVideoFrame &frame) {
         if (m_activeVideoPreviewId.isEmpty())
             return;
+
+        // Ignore opening frames and wait until the asynchronous seek has
+        // reached the requested midpoint before extracting the thumbnail.
+        if (m_videoPreviewTargetPositionMs < 0 ||
+            m_videoPlayer->position() + 500 < m_videoPreviewTargetPositionMs)
+            return;
+
+        qInfo() << "Stronghold preview: decoded midpoint frame"
+                << "position" << m_videoPlayer->position()
+                << "target" << m_videoPreviewTargetPositionMs;
         qInfo() << "Stronghold preview: decoded frame"
                 << frame.width() << "x" << frame.height()
                 << "pixel format" << frame.pixelFormat();
@@ -2870,6 +2890,7 @@ void VaultManager::startNextVideoPreview()
     // it needs, and each range is authenticated/decrypted on demand just like
     // full playback. This also removes the old 64 MiB preview size ceiling.
     m_activeVideoPreviewSize = sourceSize;
+    m_videoPreviewTargetPositionMs = -1;
 
     if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive)) {
         QMimeDatabase mimeDatabase;
@@ -2953,6 +2974,7 @@ void VaultManager::finishVideoPreview(const QString &dataUrl)
 
     m_activeVideoPreviewId.clear();
     m_activeVideoPreviewSize = 0;
+    m_videoPreviewTargetPositionMs = -1;
     m_videoPreviewQueued.remove(fileId);
     emit videoPreviewReady(fileId, dataUrl);
     QTimer::singleShot(0, this, [this]() { startNextVideoPreview(); });
@@ -2987,6 +3009,7 @@ void VaultManager::cancelVideoPreviews()
         emit videoPreviewReady(m_activeVideoPreviewId, QString());
     m_activeVideoPreviewId.clear();
     m_activeVideoPreviewSize = 0;
+    m_videoPreviewTargetPositionMs = -1;
     m_pendingVideoPreviewIds.clear();
     m_videoPreviewQueued.clear();
 }
