@@ -40,6 +40,7 @@ MainView {
     property int pendingFileImportCount: 0
     property int pendingFileImportFailures: 0
     property string pendingFileImportError: ""
+    property bool startingQueuedFileImport: false
     property bool contentPickerVisible: false
     property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
@@ -478,8 +479,14 @@ MainView {
         }
 
         var item = root.pendingFileImportQueue[root.pendingFileImportIndex]
-        if (VaultManager.importFile(item.url, item.name, item.mimeType,
-                                    item.category, item.folderId)) {
+        // importFile may emit its final progress notification synchronously
+        // on an early error. Suppress the queue listener during this call so
+        // the same failed item is not counted twice.
+        root.startingQueuedFileImport = true
+        var accepted = VaultManager.importFile(item.url, item.name, item.mimeType,
+                                               item.category, item.folderId)
+        root.startingQueuedFileImport = false
+        if (accepted) {
             root.pendingFileImportCount++
             root.pendingFileImportIndex++
             // The next item is scheduled by onImportProgressChanged once
@@ -2186,7 +2193,8 @@ MainView {
                 root.showErrorNotification(VaultManager.lastError)
         }
         onImportProgressChanged: {
-            if (!VaultManager.importInProgress &&
+            if (!root.startingQueuedFileImport &&
+                    !VaultManager.importInProgress &&
                     root.pendingFileImportQueue.length > 0) {
                 if (VaultManager.lastError.length > 0) {
                     root.pendingFileImportFailures++
