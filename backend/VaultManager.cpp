@@ -878,16 +878,38 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                         << "to" << targetPositionMs << "ms";
                 m_videoPlayer->setPosition(targetPositionMs);
 
-                // Keep the requested midpoint as the preferred poster. If
-                // this backend cannot seek the authenticated HTTP stream,
-                // accept the next decoded frame rather than timing out.
+                // Some containers (notably certain WebM files) report that
+                // they are seekable but MediaHub never advances after a seek.
+                // For short clips, recover by restarting from the beginning
+                // and decoding forward until the midpoint. Keep the midpoint
+                // target active so opening frames are still rejected.
                 QTimer::singleShot(2500, this, [this, previewFileId, targetPositionMs]() {
-                    if (m_activeVideoPreviewId == previewFileId &&
-                        m_videoPreviewTargetPositionMs == targetPositionMs) {
+                    if (m_activeVideoPreviewId != previewFileId ||
+                        m_videoPreviewTargetPositionMs != targetPositionMs)
+                        return;
+
+                    const qint64 durationMs = m_videoPlayer->duration();
+                    if (durationMs > 0 && durationMs <= 30000) {
+                        qWarning() << "Stronghold preview: midpoint seek stalled;"
+                                      " decoding short clip from start"
+                                   << "position" << m_videoPlayer->position()
+                                   << "target" << targetPositionMs
+                                   << "duration" << durationMs;
+
+                        // Stop the stalled seek, rewind, and let MediaHub decode
+                        // sequentially. Extend the deadline enough to reach the
+                        // midpoint plus a small allowance for frame delivery.
+                        m_videoPlayer->stop();
+                        m_videoPlayer->setPosition(0);
+                        m_videoPlayer->play();
+                        m_videoPreviewTimeout->start(
+                            static_cast<int>(targetPositionMs + 5000));
+                    } else {
                         qWarning() << "Stronghold preview: midpoint seek did not"
                                        " produce a frame; using next available frame"
                                     << "position" << m_videoPlayer->position()
-                                    << "target" << targetPositionMs;
+                                    << "target" << targetPositionMs
+                                    << "duration" << durationMs;
                         m_videoPreviewTargetPositionMs = 0;
                     }
                 });
