@@ -81,7 +81,10 @@ Item {
             // Disable this full-viewport hit area when the viewer is closed so
             // it cannot intercept touches intended for the rest of the app.
             enabled: root.opened
+            // A single tap toggles playback controls; a double tap exits
+            // the viewer and returns to the vault content list.
             onClicked: root.controlsVisible = !root.controlsVisible
+            onDoubleClicked: root.closeRequested()
         }
 
         // Keep the video viewport free of diagnostic graphics. Even a
