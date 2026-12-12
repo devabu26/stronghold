@@ -150,7 +150,7 @@ public:
     /** Render the first page of a supported PDF or text document as a transient thumbnail. */
     Q_INVOKABLE QString previewDocument(const QString &fileId);
     /** Queue an authenticated photo or document thumbnail on a bounded worker pool. */
-    Q_INVOKABLE void requestFilePreview(const QString &fileId, const QString &kind);
+    Q_INVOKABLE bool requestFilePreview(const QString &fileId, const QString &kind);
 
     /** Return a bounded, transient data URL for opening a stored photo in the viewer. */
     Q_INVOKABLE QString viewImage(const QString &fileId);
