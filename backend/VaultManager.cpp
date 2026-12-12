@@ -3874,7 +3874,7 @@ bool VaultManager::importFile(const QString &sourcePath,
         if (!guard)
             return;
         QMetaObject::invokeMethod(guard.data(),
-            [guard, taskGeneration, verified, verificationError, rollbackError]() {
+            [guard, taskGeneration, verified, verificationError, rollbackError, fileId]() {
                 if (!guard || taskGeneration != guard->m_importVerificationGeneration ||
                     !guard->m_importInProgress)
                     return;
@@ -3903,17 +3903,32 @@ bool VaultManager::importFile(const QString &sourcePath,
                         const QString mime = item.value(QStringLiteral("mimeType")).toString();
                         if (category.compare(QStringLiteral("Photos"), Qt::CaseInsensitive) == 0 ||
                             mime.startsWith(QStringLiteral("image/"), Qt::CaseInsensitive)) {
-                            guard->requestFilePreview(guard->m_pendingVerifiedImportId,
+                            guard->requestFilePreview(fileId,
                                                       QStringLiteral("photo"));
-                        } else if (category.compare(QStringLiteral("Documents"), Qt::CaseInsensitive) == 0) {
-                            guard->requestFilePreview(guard->m_pendingVerifiedImportId,
-                                                      QStringLiteral("document"));
+                        } else {
+                            const QString suffix =
+                                QFileInfo(item.value(QStringLiteral("name")).toString())
+                                    .suffix().toLower();
+                            const bool isDocument =
+                                category.compare(QStringLiteral("Documents"),
+                                                 Qt::CaseInsensitive) == 0 ||
+                                mime.compare(QStringLiteral("application/pdf"),
+                                             Qt::CaseInsensitive) == 0 ||
+                                mime.startsWith(QStringLiteral("text/"),
+                                                Qt::CaseInsensitive) ||
+                                suffix == QStringLiteral("pdf") ||
+                                suffix == QStringLiteral("txt") ||
+                                suffix == QStringLiteral("md") ||
+                                suffix == QStringLiteral("csv") ||
+                                suffix == QStringLiteral("json");
+                            if (isDocument)
+                                guard->requestFilePreview(fileId,
+                                                          QStringLiteral("document"));
                         }
                         break;
                     }
                 }
 
-                guard->m_pendingVerifiedImportId.clear();
                 guard->endImportProgress();
             }, Qt::QueuedConnection);
     };
