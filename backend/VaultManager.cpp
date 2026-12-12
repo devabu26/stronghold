@@ -3451,8 +3451,11 @@ void VaultManager::requestVideoPreview(const QString &fileId)
     for (const QVariant &value : m_files) {
         const QVariantMap item = value.toMap();
         if (item.value(QStringLiteral("id")).toString() == fileId) {
-            isVideo = item.value(QStringLiteral("category")).toString()
-                .compare(QStringLiteral("Videos"), Qt::CaseInsensitive) == 0;
+            isVideo =
+                item.value(QStringLiteral("category")).toString()
+                    .compare(QStringLiteral("Videos"), Qt::CaseInsensitive) == 0 ||
+                item.value(QStringLiteral("mimeType")).toString()
+                    .startsWith(QStringLiteral("video/"), Qt::CaseInsensitive);
             break;
         }
     }
