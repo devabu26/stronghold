@@ -2386,6 +2386,58 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     qInfo() << "Stronghold video: assigning media URL" << playbackUrl.toString();
     m_playbackPlayer->setMedia(QMediaContent(playbackUrl));
     m_playbackPlayer->play();
+
+    // Inspect the attached renderer once, after MediaHub has had time to
+    // initialise the VideoOutput surface. This deliberately avoids a
+    // QVideoProbe: observing every decoded frame can perturb the path we are
+    // trying to measure. The surface format and accepted handle types tell
+    // us whether the renderer can consume GL/EGL-backed frames directly.
+    const QString inspectedFileId = fileId;
+    QTimer::singleShot(1000, this, [this, inspectedFileId]() {
+        if (m_activePlaybackFileId != inspectedFileId || !m_playbackPlayer)
+            return;
+
+        QMediaService *service = m_playbackPlayer->service();
+        if (!service) {
+            qInfo() << "Stronghold video: renderer diagnostic: no media service";
+            return;
+        }
+
+        QMediaControl *control = service->requestControl(QVideoRendererControl_iid);
+        QVideoRendererControl *renderer =
+            qobject_cast<QVideoRendererControl *>(control);
+        if (!renderer) {
+            qInfo() << "Stronghold video: renderer diagnostic: no renderer control";
+            if (control)
+                service->releaseControl(control);
+            return;
+        }
+
+        QAbstractVideoSurface *surface = renderer->surface();
+        if (!surface) {
+            qInfo() << "Stronghold video: renderer diagnostic: surface not attached";
+        } else {
+            const QVideoSurfaceFormat format = surface->surfaceFormat();
+            const QList<QVideoFrame::PixelFormat> cpuFormats =
+                surface->supportedPixelFormats(QAbstractVideoBuffer::NoHandle);
+            const QList<QVideoFrame::PixelFormat> glFormats =
+                surface->supportedPixelFormats(QAbstractVideoBuffer::GLTextureHandle);
+            const QList<QVideoFrame::PixelFormat> eglFormats =
+                surface->supportedPixelFormats(QAbstractVideoBuffer::EGLImageHandle);
+
+            qInfo() << "Stronghold video: renderer diagnostic"
+                    << "surface" << surface->metaObject()->className()
+                    << "active" << surface->isActive()
+                    << "format" << int(format.pixelFormat())
+                    << "surface handle type" << int(format.handleType())
+                    << "CPU formats" << cpuFormats.size()
+                    << "GL formats" << glFormats.size()
+                    << "EGL formats" << eglFormats.size();
+        }
+
+        service->releaseControl(control);
+    });
+
     return true;
 }
 
