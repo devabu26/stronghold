@@ -892,6 +892,20 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         if (m_activeVideoPreviewId.isEmpty())
             return;
 
+        // Log a small sample before applying the midpoint filter. This tells
+        // us whether MediaHub is delivering frames at all, independently of
+        // whether the seek position is ready for poster extraction.
+        static qint64 previewProbeFrameCount = 0;
+        ++previewProbeFrameCount;
+        if (previewProbeFrameCount <= 3 || previewProbeFrameCount % 25 == 0) {
+            qInfo() << "Stronghold preview: probe frame"
+                    << previewProbeFrameCount
+                    << "frame" << frame.width() << "x" << frame.height()
+                    << "position" << m_videoPlayer->position()
+                    << "target" << m_videoPreviewTargetPositionMs
+                    << "pixel format" << frame.pixelFormat();
+        }
+
         // Ignore opening frames and wait until the asynchronous seek has
         // reached the requested midpoint before extracting the thumbnail.
         if (m_videoPreviewTargetPositionMs < 0 ||
