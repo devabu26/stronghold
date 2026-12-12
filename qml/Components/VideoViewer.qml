@@ -137,9 +137,11 @@ Item {
                 anchors.margins: units.gu(2)
                 spacing: units.gu(1)
 
+                // Use a generous touch target around the thin visual seek track.
+                // A 2-gu MouseArea is too easy to miss on a phone screen.
                 Item {
                     width: parent.width
-                    height: units.gu(2)
+                    height: units.gu(6)
 
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
@@ -161,10 +163,19 @@ Item {
                     MouseArea {
                         anchors.fill: parent
                         onClicked: {
-                            if (VaultManager.playbackPlayer.duration > 0)
-                                VaultManager.seekVideoPlayback(
-                                    VaultManager.playbackPlayer.duration *
-                                    Math.max(0, Math.min(1, mouse.x / width)))
+                            var duration = VaultManager.playbackPlayer.duration
+                            if (duration > 0) {
+                                var target = duration *
+                                    Math.max(0, Math.min(1, mouse.x / width))
+                                console.log("Stronghold video UI: seek bar clicked",
+                                            "x =", mouse.x, "width =", width,
+                                            "duration =", duration,
+                                            "target =", Math.round(target))
+                                VaultManager.seekVideoPlayback(Math.round(target))
+                            } else {
+                                console.log("Stronghold video UI: seek ignored; duration is",
+                                            duration)
+                            }
                         }
                     }
                 }
