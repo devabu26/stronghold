@@ -2393,18 +2393,9 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     cancelVideoPreviews();
     clearVideoPlayback();
 
-    // Validate the SHS2 header, footer and first authenticated chunk without
-    // decrypting the complete video into memory.
-    QString error;
-    QByteArray playbackProbe;
-    if (!m_activeStorage->readFileRangeKnownSize(m_masterKey, fileId, sourceSize,
-                                                  0, 1, &playbackProbe, &error)) {
-        setError(error);
-        return false;
-    }
-    if (!playbackProbe.isEmpty())
-        sodium_memzero(playbackProbe.data(), static_cast<size_t>(playbackProbe.size()));
-    playbackProbe.clear();
+    // Do not decrypt even the first SHS2 record on the GUI thread. The
+    // loopback server's first worker request authenticates the header, footer
+    // and requested record before any plaintext is delivered to MediaHub.
 
     // Prefer the authenticated file metadata, but infer a video MIME type
     // from the original display name when older imports stored a generic type.
