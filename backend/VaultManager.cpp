@@ -2702,11 +2702,15 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // This is a bounded read-ahead queue, not a second copy of the whole file.
     // Keep a little more compressed media queued ahead to absorb short
     // scheduling hiccups, while retaining a strict memory ceiling.
-    // Bound synchronous decryption work per event-loop turn. bytesWritten
-    // schedules the next batch, allowing touch input, audio and QML to run
-    // between batches instead of decrypting the full 8 MiB queue at once.
+    // Range reads authenticate complete 1 MiB SHS2 records even when the
+    // caller asks for a smaller slice. Keep each event-loop turn to one
+    // record: decrypting two records synchronously can occupy the UI thread
+    // for 80-90 ms on slower devices and make Qt Quick miss presentation
+    // deadlines. The next bytesWritten callback continues filling the bounded
+    // socket queue, so this yields between authenticated records without
+    // changing the on-disk format, encryption, or byte-range semantics.
     qint64 pumpedThisTurn = 0;
-    const qint64 maxPerTurn = 2 * 1024 * 1024;
+    const qint64 maxPerTurn = 1024 * 1024;
     while (it->remaining > 0 &&
            socket->bytesToWrite() < 8 * 1024 * 1024 &&
            pumpedThisTurn < maxPerTurn) {
