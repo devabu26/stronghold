@@ -33,6 +33,7 @@ private slots:
     void rejectsOversizedEncryptedIndex();
     void refusesSymbolicLinkImport();
     void createsNestedFoldersAndMovesFiles();
+    void movesAllFoldersIntoMatchingCategoryFolders();
     void importsSequentialDeviceWithoutPlaintextStaging();
 };
 
@@ -103,6 +104,58 @@ void VaultStorageTests::createImportListExportAndRemove()
     QVERIFY(storage.listFiles(key, &entries, &error));
     QVERIFY(entries.isEmpty());
     QVERIFY(!QFile::exists(QDir(vaultPath).filePath(id + QStringLiteral(".shs"))));
+}
+
+/**
+ * An All folder can be moved into a category folder when its entire
+ * descendant tree contains only files belonging to that category.
+ */
+void VaultStorageTests::movesAllFoldersIntoMatchingCategoryFolders()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    VaultStorage storage(temporary.filePath(QStringLiteral("vault")));
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    QString allFolderId;
+    QString childFolderId;
+    QString videosFolderId;
+    QVERIFY2(storage.createFolder(key, QStringLiteral("From All"), QString(),
+                                  QStringLiteral("All"), &allFolderId, &error), qPrintable(error));
+    QVERIFY2(storage.createFolder(key, QStringLiteral("Nested"), allFolderId,
+                                  QStringLiteral("All"), &childFolderId, &error), qPrintable(error));
+    QVERIFY2(storage.createFolder(key, QStringLiteral("Video collection"), QString(),
+                                  QStringLiteral("Videos"), &videosFolderId, &error), qPrintable(error));
+
+    const QString videoPath = temporary.filePath(QStringLiteral("clip.mp4"));
+    QFile video(videoPath);
+    QVERIFY(video.open(QIODevice::WriteOnly));
+    QCOMPARE(video.write("video-data"), qint64(10));
+    video.close();
+
+    QString videoId;
+    QVERIFY2(storage.importFile(key, videoPath, QStringLiteral("clip.mp4"),
+                                QStringLiteral("video/mp4"), QStringLiteral("Videos"),
+                                childFolderId, &videoId, &error), qPrintable(error));
+
+    QVERIFY2(storage.moveFolderToFolder(key, allFolderId, videosFolderId, &error),
+             qPrintable(error));
+
+    QList<VaultFolderEntry> folders;
+    QVERIFY2(storage.listFolders(key, &folders, &error), qPrintable(error));
+    for (const VaultFolderEntry &folder : folders) {
+        if (folder.id == allFolderId || folder.id == childFolderId)
+            QCOMPARE(folder.category, QStringLiteral("Videos"));
+    }
+    QList<VaultFileEntry> files;
+    QVERIFY2(storage.listFiles(key, &files, &error), qPrintable(error));
+    QCOMPARE(files.size(), 1);
+    QCOMPARE(files.first().folderId, childFolderId);
+    QCOMPARE(files.first().category, QStringLiteral("Videos"));
 }
 
 void VaultStorageTests::importsSequentialDeviceWithoutPlaintextStaging()
