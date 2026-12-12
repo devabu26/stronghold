@@ -295,6 +295,8 @@ private:
     qint64 m_activeVideoPreviewSize = 0;
     // Requested seek target; remains -1 until the media duration is available.
     qint64 m_videoPreviewTargetPositionMs = -1;
+    // First valid frame retained in memory in case MediaHub stalls on seeking.
+    QByteArray m_videoPreviewFallbackJpeg;
     QQueue<QString> m_pendingVideoPreviewIds;
     QSet<QString> m_videoPreviewQueued;
     struct PlaybackClientState {
