@@ -548,7 +548,7 @@ void VaultStorageTests::storesAuthenticatedEncryptedThumbnails()
     QVERIFY2(storage.writeFileThumbnail(key, fileId, thumbnail, &error),
              qPrintable(error));
     const QString sidecar = QDir(vaultPath).filePath(fileId + QStringLiteral(".sht"));
-    QVERIFY(QFileInfo::isFile(sidecar));
+    QVERIFY(QFileInfo(sidecar).isFile());
     QFile encrypted(sidecar);
     QVERIFY(encrypted.open(QIODevice::ReadOnly));
     const QByteArray sealed = encrypted.readAll();
