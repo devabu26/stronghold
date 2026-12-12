@@ -1473,6 +1473,9 @@ MainView {
 
                 Pages.Files {
                     Layout.fillWidth: true
+                    viewportTop: libraryFlickable.contentY
+                    viewportHeight: libraryFlickable.height
+                    viewportOffset: mapToItem(libraryFlickable.contentItem, 0, 0).y
                     title: i18n.tr("All vault contents")
                     mediaType: "all"
                     emptyText: i18n.tr("This vault is empty. Import items from a category to get started.")
@@ -1506,6 +1509,9 @@ MainView {
                 }
                 Pages.Photos {
                     Layout.fillWidth: true
+                    viewportTop: libraryFlickable.contentY
+                    viewportHeight: libraryFlickable.height
+                    viewportOffset: mapToItem(libraryFlickable.contentItem, 0, 0).y
                     selectedObjectId: root.selectedObjectId
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
@@ -1536,6 +1542,9 @@ MainView {
                 }
                 Pages.Videos {
                     Layout.fillWidth: true
+                    viewportTop: libraryFlickable.contentY
+                    viewportHeight: libraryFlickable.height
+                    viewportOffset: mapToItem(libraryFlickable.contentItem, 0, 0).y
                     selectedObjectId: root.selectedObjectId
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
