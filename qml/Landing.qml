@@ -1635,23 +1635,25 @@ MainView {
         onCloseRequested: root.closeVideoViewer()
     }
 
-    // Keep a real VideoOutput attached to the preview player's documented
-    // mediaObject adapter. MediaHub needs this renderer surface before it can
-    // deliver frames to the C++ QVideoProbe used to create poster thumbnails.
+    // Keep the preview player's VideoOutput attached to a real, on-window
+    // surface. MediaHub can report PlayingState and 100% buffering while
+    // silently withholding decoded frames if this surface is only a tiny
+    // off-screen item. A full-window surface mirrors the working main player;
+    // its very low opacity and negative stacking order keep it unobtrusive.
     VideoOutput {
         id: previewVideoOutput
-        x: -2
-        y: -2
-        width: 16
-        height: 16
+        anchors.fill: parent
+        z: -1
         opacity: 0.01
-        // The preview player has its own MediaHub video surface. It is only
-        // needed for poster generation, not while the full-screen player is
-        // active. Hiding it during playback avoids keeping a second video
-        // surface attached to the scene graph and compositor.
         visible: !videoViewer.opened
         source: VaultManager.previewVideoSource
         fillMode: VideoOutput.PreserveAspectFit
+        Component.onCompleted: console.log(
+            "Stronghold preview UI: VideoOutput created; source =", source,
+            "visible =", visible, "size =", width, "x", height)
+        onVisibleChanged: console.log(
+            "Stronghold preview UI: VideoOutput visible =", visible,
+            "size =", width, "x", height)
     }
 
     Components.PdfViewer {
