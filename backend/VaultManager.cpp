@@ -641,164 +641,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             message = QStringLiteral("The device media backend could not play this video.");
         setError(QStringLiteral("Video playback failed: %1").arg(message));
     });
-    // Temporarily observe decoded playback frames. The callback only records
-    // timestamps and format metadata: it never maps, copies, or converts frames.
-    // This diagnostic is enabled only while a video is actively playing.
-    m_playbackProbe = new QVideoProbe(this);
-    if (!m_playbackProbe->setSource(m_playbackPlayer))
-        qWarning() << "Stronghold video: could not attach playback frame probe";
-    connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
-            this, [this](const QVideoFrame &frame) {
-        if (m_activePlaybackFileId.isEmpty() || !m_playbackFrameClock.isValid())
-            return;
-
-        const qint64 now = m_playbackFrameClock.elapsed();
-        if (m_playbackLastFrameMs >= 0) {
-            const qint64 gap = now - m_playbackLastFrameMs;
-            m_playbackFrameGapTotalMs += gap;
-            m_playbackFrameGapMaxMs = qMax(m_playbackFrameGapMaxMs, gap);
-        }
-        m_playbackLastFrameMs = now;
-        ++m_playbackFrameCount;
-
-        // Probe arrival time and presentation time measure different stages:
-        // arrival gaps describe when MediaHub emits frames, while startTime()
-        // describes when each frame is intended to be displayed. Comparing
-        // them helps distinguish irregular decode delivery from irregular PTS.
-        const qint64 ptsUs = frame.startTime();
-        if (ptsUs < 0) {
-            ++m_playbackInvalidPtsCount;
-        } else {
-            ++m_playbackValidPtsCount;
-            if (m_playbackLastFramePtsUs >= 0) {
-                const qint64 ptsGapUs = ptsUs - m_playbackLastFramePtsUs;
-                if (ptsGapUs > 0) {
-                    m_playbackPtsGapTotalUs += ptsGapUs;
-                    m_playbackPtsGapMaxUs = qMax(m_playbackPtsGapMaxUs, ptsGapUs);
-                    ++m_playbackPtsFrameCount;
-                } else {
-                    // Repeated or backwards timestamps can reveal timestamp
-                    // resets, duplicate frames, or an unusual backend clock.
-                    ++m_playbackPtsDiscontinuities;
-                }
-            }
-            m_playbackLastFramePtsUs = ptsUs;
-        }
-
-        m_playbackFrameWidth = frame.width();
-        m_playbackFrameHeight = frame.height();
-        m_playbackPixelFormat = int(frame.pixelFormat());
-        // Record the decoder's buffer type without mapping or copying the frame.
-        // NoHandle generally means CPU-accessible memory; GL/EGL handles indicate
-        // that the backend supplied a graphics-backed frame.
-        m_playbackFrameHandleType = int(frame.handleType());
-        m_playbackFrameFieldType = int(frame.fieldType());
-        m_playbackFrameMapped = frame.isMapped();
-    });
-
-    // Report once per second, including zero-frame windows, so a stalled
-    // decoder is distinguishable from a healthy decoder feeding a slow renderer.
-    m_playbackFrameReportTimer = new QTimer(this);
-    m_playbackFrameReportTimer->setInterval(1000);
-    connect(m_playbackFrameReportTimer, &QTimer::timeout, this, [this]() {
-        if (m_activePlaybackFileId.isEmpty() || !m_playbackFrameReportClock.isValid())
-            return;
-
-        const qint64 elapsed = qMax<qint64>(1, m_playbackFrameReportClock.elapsed());
-        const qint64 averageGap = m_playbackFrameCount > 1
-            ? m_playbackFrameGapTotalMs / (m_playbackFrameCount - 1) : 0;
-        const qint64 averagePtsGapMs = m_playbackPtsFrameCount > 0
-            ? m_playbackPtsGapTotalUs / m_playbackPtsFrameCount / 1000 : 0;
-        const qint64 maximumPtsGapMs = m_playbackPtsGapMaxUs / 1000;
-        qInfo() << "Stronghold video: decoded frames"
-                << m_playbackFrameCount
-                << "fps" << (m_playbackFrameCount * 1000 / elapsed)
-                << "arrival gap avg/max ms" << averageGap << m_playbackFrameGapMaxMs
-                << "PTS gap avg/max ms" << averagePtsGapMs << maximumPtsGapMs
-                << "PTS valid/invalid" << m_playbackValidPtsCount
-                << m_playbackInvalidPtsCount
-                << "PTS discontinuities" << m_playbackPtsDiscontinuities
-                << "size" << m_playbackFrameWidth << "x" << m_playbackFrameHeight
-                << "format" << m_playbackPixelFormat
-                << "handle type" << m_playbackFrameHandleType
-                << "field type" << m_playbackFrameFieldType
-                << "mapped" << m_playbackFrameMapped
-                << "position" << m_playbackPlayer->position()
-                << "buffer" << m_playbackPlayer->bufferStatus()
-                << "state" << m_playbackPlayer->state();
-
-        m_playbackFrameReportClock.restart();
-        m_playbackLastFrameMs = -1;
-        m_playbackFrameGapTotalMs = 0;
-        m_playbackFrameGapMaxMs = 0;
-        m_playbackFrameCount = 0;
-        m_playbackLastFramePtsUs = -1;
-        m_playbackPtsGapTotalUs = 0;
-        m_playbackPtsGapMaxUs = 0;
-        m_playbackPtsFrameCount = 0;
-        m_playbackValidPtsCount = 0;
-        m_playbackInvalidPtsCount = 0;
-        m_playbackPtsDiscontinuities = 0;
-    });
-
-    // Inspect the renderer that QML VideoOutput has attached to MediaHub.
-    // This is read-only: we never replace its surface or map/copy video frames.
-    m_playbackSurfaceReportTimer = new QTimer(this);
-    m_playbackSurfaceReportTimer->setInterval(1000);
-    connect(m_playbackSurfaceReportTimer, &QTimer::timeout, this, [this]() {
-        if (m_activePlaybackFileId.isEmpty() || !m_playbackPlayer)
-            return;
-
-        QMediaService *service = m_playbackPlayer->service();
-        if (!service) {
-            qInfo() << "Stronghold video: renderer service unavailable";
-            return;
-        }
-
-        QMediaControl *control = service->requestControl(QVideoRendererControl_iid);
-        QVideoRendererControl *renderer =
-            qobject_cast<QVideoRendererControl *>(control);
-        if (!renderer) {
-            if (control)
-                service->releaseControl(control);
-            qInfo() << "Stronghold video: renderer control unavailable";
-        } else {
-            QAbstractVideoSurface *surface = renderer->surface();
-            if (!surface) {
-                qInfo() << "Stronghold video: renderer surface null";
-            } else {
-                const QVideoSurfaceFormat format = surface->surfaceFormat();
-                const QList<QVideoFrame::PixelFormat> cpuFormats =
-                    surface->supportedPixelFormats(QAbstractVideoBuffer::NoHandle);
-                const QList<QVideoFrame::PixelFormat> glFormats =
-                    surface->supportedPixelFormats(QAbstractVideoBuffer::GLTextureHandle);
-                const QList<QVideoFrame::PixelFormat> eglFormats =
-                    surface->supportedPixelFormats(QAbstractVideoBuffer::EGLImageHandle);
-
-                qInfo() << "Stronghold video: renderer surface"
-                        << surface->metaObject()->className()
-                        << "active" << surface->isActive()
-                        << "size" << format.frameSize()
-                        << "pixel format" << int(format.pixelFormat())
-                        << "handle type" << int(format.handleType())
-                        << "frame rate" << format.frameRate()
-                        << "viewport" << format.viewport()
-                        << "pixel aspect" << format.pixelAspectRatio()
-                        << "supported formats CPU/GL/EGL"
-                        << cpuFormats.size() << glFormats.size() << eglFormats.size();
-            }
-            service->releaseControl(control);
-        }
-
-        QMediaControl *windowControl = service->requestControl(QVideoWindowControl_iid);
-        QVideoWindowControl *window =
-            qobject_cast<QVideoWindowControl *>(windowControl);
-        qInfo() << "Stronghold video: native window control"
-                << (window != nullptr)
-                << "window id" << (window ? quintptr(window->winId()) : quintptr(0));
-        if (windowControl)
-            service->releaseControl(windowControl);
-    });
+    // Keep playback free of diagnostic probes and renderer polling. The stock
+    // MediaHub/Qt Quick presentation path should receive frames without an
+    // additional application-side observer or periodic renderer inspection.
     connect(m_playbackPlayer, &QMediaPlayer::stateChanged,
             this, [](QMediaPlayer::State state) {
         qInfo() << "Stronghold video: player state" << state;
@@ -2532,28 +2377,6 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     playbackUrl.setPath(QStringLiteral("/") + QString::fromLatin1(m_playbackToken)
                         + QStringLiteral("/media.") + extension);
 
-    // Start a fresh one-second decoded-frame measurement window for this session.
-    m_playbackFrameClock.start();
-    m_playbackFrameReportClock.start();
-    m_playbackLastFrameMs = -1;
-    m_playbackFrameGapTotalMs = 0;
-    m_playbackFrameGapMaxMs = 0;
-    m_playbackFrameCount = 0;
-    m_playbackLastFramePtsUs = -1;
-    m_playbackPtsGapTotalUs = 0;
-    m_playbackPtsGapMaxUs = 0;
-    m_playbackPtsFrameCount = 0;
-    m_playbackValidPtsCount = 0;
-    m_playbackInvalidPtsCount = 0;
-    m_playbackPtsDiscontinuities = 0;
-    m_playbackFrameWidth = 0;
-    m_playbackFrameHeight = 0;
-    m_playbackPixelFormat = -1;
-    if (m_playbackFrameReportTimer)
-        m_playbackFrameReportTimer->start();
-    if (m_playbackSurfaceReportTimer)
-        m_playbackSurfaceReportTimer->start();
-
     // Reduce positionChanged traffic from MediaHub. The viewer only needs
     // smooth-enough progress updates; frequent notifications can trigger
     // avoidable QML binding and layout work on lower-powered devices.
@@ -2592,25 +2415,6 @@ void VaultManager::stopVideoPlayback()
 
 void VaultManager::clearVideoPlayback()
 {
-    // Stop diagnostics before detaching the media source; no probe data is
-    // retained after playback ends.
-    if (m_playbackFrameReportTimer)
-        m_playbackFrameReportTimer->stop();
-    if (m_playbackSurfaceReportTimer)
-        m_playbackSurfaceReportTimer->stop();
-    m_playbackFrameClock.invalidate();
-    m_playbackFrameReportClock.invalidate();
-    m_playbackLastFrameMs = -1;
-    m_playbackFrameGapTotalMs = 0;
-    m_playbackFrameGapMaxMs = 0;
-    m_playbackFrameCount = 0;
-    m_playbackLastFramePtsUs = -1;
-    m_playbackPtsGapTotalUs = 0;
-    m_playbackPtsGapMaxUs = 0;
-    m_playbackPtsFrameCount = 0;
-    m_playbackInvalidPtsCount = 0;
-    m_playbackPtsDiscontinuities = 0;
-
     // Detach the player before closing the private HTTP endpoint.
     m_activePlaybackFileId.clear();
     m_activePlaybackSize = 0;
