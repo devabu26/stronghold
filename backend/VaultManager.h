@@ -340,6 +340,13 @@ private:
     QString m_playbackExtension;
     QString m_activePlaybackFileId;
     qint64 m_activePlaybackSize = 0;
+    // State for WebM seek recovery; generations invalidate stale callbacks.
+    QTimer *m_playbackSeekTimer = nullptr;
+    QElapsedTimer m_playbackSeekClock;
+    quint64 m_playbackSeekGeneration = 0;
+    qint64 m_playbackSeekTargetMs = 0;
+    bool m_playbackSeekFallbackActive = false;
+    bool m_playbackSeekRestorePaused = false;
     Poppler::Document *m_pdfDocument = nullptr;
     QString m_activePdfFileId;
     QTextDocument *m_textDocument = nullptr;
