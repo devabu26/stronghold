@@ -1353,6 +1353,62 @@ bool VaultStorage::removeFolder(const SecureKey &masterKey,
     return false;
 }
 
+/**
+ * Authenticate exactly one payload after import. The encrypted index was
+ * already authenticated and updated by the import transaction; this focused
+ * check avoids decrypting every unrelated file in the vault.
+ */
+bool VaultStorage::verifyFileIntegrity(const SecureKey &masterKey,
+                                       const QString &fileId,
+                                       qint64 expectedPlaintextSize,
+                                       QString *error) const
+{
+    if (!masterKey.isValid() || !validFileId(fileId) ||
+        expectedPlaintextSize < 0) {
+        setError(error, QStringLiteral("Invalid key, file identifier, or expected file size."));
+        return false;
+    }
+
+    // Serialize with imports/deletions and reject symlinks before opening the
+    // exact payload being checked.
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    const QString path = dataPath(fileId);
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink()) {
+        setError(error, QStringLiteral("The imported encrypted file is missing or invalid."));
+        return false;
+    }
+
+    QFile encryptedFile(path);
+    if (!encryptedFile.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("Could not read the imported encrypted file."));
+        return false;
+    }
+
+    CountingSink sink;
+    if (!CryptoManager::decryptStream(masterKey, QByteArray(FileContext, 8),
+                                      fileId.toUtf8(), &encryptedFile,
+                                      &sink, error)) {
+        if (error && !error->isEmpty())
+            *error = QStringLiteral("Integrity verification failed for imported file %1: %2")
+                         .arg(fileId, *error);
+        return false;
+    }
+
+    if (sink.bytesWritten() != expectedPlaintextSize) {
+        setError(error, QStringLiteral("Integrity verification found a size mismatch for imported file %1.")
+                            .arg(fileId));
+        return false;
+    }
+    return true;
+}
+
 bool VaultStorage::verifyIntegrity(const SecureKey &masterKey,
                                   qint64 *verifiedFiles,
                                   qint64 *verifiedBytes,
