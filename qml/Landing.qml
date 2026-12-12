@@ -29,8 +29,8 @@ MainView {
     property var activeTransfer: null
     property bool activeTransferHandled: false
     property bool pendingImportRestart: false
-    // Prevent the Collected state signal from finalizing files while the
-    // synchronous VaultManager import is still reading Content Hub's cache.
+    // Prevent the Collected state signal from finalizing files while queued
+    // imports still need access to Content Hub's cached source files.
     property bool processingTransferItems: false
     property bool transferCollectedPending: false
     // Preserve Content Hub's cached source files until each asynchronous
