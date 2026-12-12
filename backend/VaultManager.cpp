@@ -2408,8 +2408,29 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
             qobject_cast<QVideoRendererControl *>(control);
         if (!renderer) {
             qInfo() << "Stronghold video: renderer diagnostic: no renderer control";
+
+            // VideoOutput also supports backends that render through a native
+            // overlay window instead of a QAbstractVideoSurface. Check that
+            // interface before concluding that no video output is attached.
             if (control)
                 service->releaseControl(control);
+
+            QMediaControl *windowControl =
+                service->requestControl(QVideoWindowControl_iid);
+            QVideoWindowControl *window =
+                qobject_cast<QVideoWindowControl *>(windowControl);
+            if (window) {
+                qInfo() << "Stronghold video: window diagnostic"
+                        << "control" << window->metaObject()->className()
+                        << "active" << window->isActive()
+                        << "native window id" << quintptr(window->winId())
+                        << "native size" << window->nativeSize()
+                        << "display rect" << window->displayRect();
+            } else {
+                qInfo() << "Stronghold video: window diagnostic: no window control";
+            }
+            if (windowControl)
+                service->releaseControl(windowControl);
             return;
         }
 
