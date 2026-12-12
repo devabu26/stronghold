@@ -169,6 +169,8 @@ public:
 
     /** Queue an authenticated, in-memory video poster-frame extraction. */
     Q_INVOKABLE void requestVideoPreview(const QString &fileId);
+    /** Reorder queued video previews to match the current viewport priority. */
+    Q_INVOKABLE void prioritizeVideoPreviews(const QStringList &orderedFileIds);
 
     /** Decrypt a bounded video and expose it through a private loopback HTTP source. */
     Q_INVOKABLE bool startVideoPlayback(const QString &fileId);
