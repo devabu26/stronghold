@@ -815,7 +815,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
           ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
           : QDir::cleanPath(QFileInfo(dataDirectory).absoluteFilePath()))
 {
-    // Serialise range jobs to bound CPU use, storage-lock contention and key copies.
+    // VaultStorage uses an exclusive lock for authenticated range reads.
+    // Queue two records ahead on this single worker to hide scheduling gaps
+    // without making concurrent reads contend for the vault lock.
     m_playbackReadPool.setMaxThreadCount(1);
     // Two workers improve preview throughput while bounding concurrent memory use.
     m_filePreviewPool.setMaxThreadCount(2);
@@ -3264,6 +3266,10 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
     it->headersSent = true;
     it->offset = firstByte;
     it->remaining = requestParts.at(0) == "HEAD" ? 0 : contentLength;
+    it->nextReadOffset = firstByte;
+    it->nextReadRemaining = it->remaining;
+    it->readAheadCount = 0;
+    it->readyRanges.clear();
     if (it->remaining == 0)
         socket->disconnectFromHost();
     else
@@ -3274,20 +3280,54 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 {
     auto it = m_playbackClients.find(socket);
     if (it == m_playbackClients.end() || !it->headersSent ||
-        it->readPending || socket->state() != QAbstractSocket::ConnectedState)
+        socket->state() != QAbstractSocket::ConnectedState)
         return;
 
-    // Once all requested bytes have entered Qt's socket queue, close only
-    // after that queue drains so MediaHub receives the complete HTTP body.
+    // First hand the next in-order plaintext range to Qt. A partially accepted
+    // range stays in readyRanges and resumes at the next bytesWritten signal.
+    auto ready = it->readyRanges.find(it->offset);
+    if (ready != it->readyRanges.end()) {
+        const std::shared_ptr<PlaybackPlaintext> plaintext = ready.value();
+        if (!plaintext || plaintext->bytes.isEmpty()) {
+            socket->abort();
+            return;
+        }
+        const qint64 written = socket->write(
+            plaintext->bytes.constData(), plaintext->bytes.size());
+        if (written <= 0) {
+            socket->abort();
+            return;
+        }
+
+        if (written < plaintext->bytes.size()) {
+            // Qt accepted only a prefix. Wipe that prefix before compacting
+            // the remaining plaintext; keep it queued at its new byte offset.
+            sodium_memzero(plaintext->bytes.data(), static_cast<size_t>(written));
+            plaintext->bytes.remove(0, static_cast<int>(written));
+            it->readyRanges.erase(ready);
+            it->offset += written;
+            it->remaining -= written;
+            it->readyRanges.insert(it->offset, plaintext);
+            return;
+        }
+
+        it->readyRanges.erase(ready);
+        it->offset += written;
+        it->remaining -= written;
+        --it->readAheadCount;
+        // Continue below: a second already-authenticated range may be ready.
+        pumpPlaybackClient(socket);
+        return;
+    }
+
+    // All requested bytes have entered Qt's socket queue. Close only after
+    // queued writes drain and no authenticated range remains in flight.
     if (it->remaining <= 0) {
-        if (socket->bytesToWrite() == 0)
+        if (it->readAheadCount == 0 && socket->bytesToWrite() == 0)
             socket->disconnectFromHost();
         return;
     }
 
-    // Track time spent with a nearly full socket queue. This is an
-    // approximation between pump callbacks, but shows whether MediaHub is
-    // applying sustained back-pressure to the producer.
     const qint64 pumpStartedMs = it->transferTimer.elapsed();
     ++it->pumpCallbackCount;
     const qint64 queuedAtPump = socket->bytesToWrite();
@@ -3297,10 +3337,13 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     if (it->lastQueueHigh && it->lastPumpMs > 0)
         it->queueHighWaterMs += qMax<qint64>(0, pumpStartedMs - it->lastPumpMs);
     it->lastPumpMs = pumpStartedMs;
-    it->lastQueueHigh = socket->bytesToWrite() >= 6 * 1024 * 1024;
-    // Only one authenticated record read may be outstanding for this socket.
-    // Disk I/O and AEAD work run on the worker; socket writes stay on this thread.
-    if (it->remaining <= 0 || socket->bytesToWrite() >= 8 * 1024 * 1024)
+    it->lastQueueHigh = queuedAtPump >= 6 * 1024 * 1024;
+
+    // Keep at most two 1 MiB records in flight or waiting to be written.
+    // The worker pool remains single-threaded because VaultStorage serialises
+    // authenticated reads with its exclusive vault lock.
+    if (socket->bytesToWrite() >= 8 * 1024 * 1024 ||
+        it->readAheadCount >= 2 || it->nextReadRemaining <= 0)
         return;
 
     const bool previewActive = !m_activeVideoPreviewId.isEmpty();
@@ -3314,11 +3357,9 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         return;
     }
 
-    // Align each request to one SHS2 record. This caps worker occupancy and
-    // the amount of plaintext held while the GUI thread is busy elsewhere.
     const qint64 recordRemaining = 1024 * 1024 -
-        (it->offset % (1024 * 1024));
-    const qint64 chunkSize = qMin(recordRemaining, it->remaining);
+        (it->nextReadOffset % (1024 * 1024));
+    const qint64 chunkSize = qMin(recordRemaining, it->nextReadRemaining);
     SecureKey workerKey;
     QString cloneError;
     if (!CryptoManager::cloneKey(m_masterKey, &workerKey, &cloneError)) {
@@ -3329,8 +3370,11 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     }
 
     const quint64 generation = m_playbackGeneration;
-    const qint64 requestedOffset = it->offset;
-    it->readPending = true;
+    const qint64 requestedOffset = it->nextReadOffset;
+    it->nextReadOffset += chunkSize;
+    it->nextReadRemaining -= chunkSize;
+    ++it->readAheadCount;
+
     QPointer<VaultManager> manager(this);
     auto completion = [manager](QTcpSocket *target, quint64 jobGeneration,
                                 qint64 offset,
@@ -3357,19 +3401,17 @@ void VaultManager::finishPlaybackRange(
     const std::shared_ptr<PlaybackPlaintext> &plaintext, const QString &error)
 {
     // Ignore work from an earlier media session, including reads that finish
-    // after stop or lock. The shared buffer wipes itself when this returns.
+    // after stop or lock. The shared buffer wipes itself when discarded.
     if (generation != m_playbackGeneration)
         return;
 
     auto it = m_playbackClients.find(socket);
     if (it == m_playbackClients.end())
         return;
-    it->readPending = false;
 
     if (!isUnlocked() || !m_masterKey.isValid() ||
         socket->state() != QAbstractSocket::ConnectedState ||
-        it->offset != requestedOffset || !plaintext ||
-        !error.isEmpty() || plaintext->bytes.isEmpty()) {
+        !plaintext || !error.isEmpty() || plaintext->bytes.isEmpty()) {
         if (!error.isEmpty())
             qWarning() << "Stronghold video: authenticated background range read failed"
                        << error;
@@ -3377,23 +3419,24 @@ void VaultManager::finishPlaybackRange(
         return;
     }
 
-    it->decryptTimeMs += plaintext->elapsedMs;
-    it->decryptMaxMs = qMax(it->decryptMaxMs, plaintext->elapsedMs);
-    ++it->decryptCalls;
-    const qint64 written = socket->write(
-        plaintext->bytes.constData(), plaintext->bytes.size());
-    if (written <= 0) {
+    // Multiple worker completions may be queued in either order. Retain each
+    // result by its authenticated file offset; pumpPlaybackClient sends only
+    // the range matching the next unsent byte offset.
+    if (requestedOffset < it->offset ||
+        it->readyRanges.contains(requestedOffset) ||
+        requestedOffset >= it->nextReadOffset) {
+        qWarning() << "Stronghold video: invalid or duplicate read-ahead range"
+                   << requestedOffset << "next" << it->offset;
         socket->abort();
         return;
     }
 
-    // A partial socket write is safe: the next worker request starts exactly
-    // where Qt stopped accepting bytes. No plaintext remainder is retained.
-    it->offset += written;
-    it->remaining -= written;
+    it->decryptTimeMs += plaintext->elapsedMs;
+    it->decryptMaxMs = qMax(it->decryptMaxMs, plaintext->elapsedMs);
+    ++it->decryptCalls;
+    it->readyRanges.insert(requestedOffset, plaintext);
     pumpPlaybackClient(socket);
 }
-
 
 /**
  * Queue a photo or document preview for background generation.
