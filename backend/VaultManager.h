@@ -330,6 +330,20 @@ private:
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
     VideoOutputSource *m_playbackVideoSource = nullptr;
+    QVideoProbe *m_playbackProbe = nullptr;
+    // Opt-in decoded-frame telemetry; all counters are reset each reporting window.
+    QElapsedTimer m_playbackFrameWindow;
+    qint64 m_playbackFrameCount = 0;
+    qint64 m_playbackLastArrivalMs = -1;
+    qint64 m_playbackArrivalGapTotalMs = 0;
+    qint64 m_playbackArrivalGapMaxMs = 0;
+    qint64 m_playbackArrivalGapCount = 0;
+    qint64 m_playbackPtsValidCount = 0;
+    qint64 m_playbackLastPtsUs = -1;
+    qint64 m_playbackPtsGapTotalUs = 0;
+    qint64 m_playbackPtsGapMaxUs = 0;
+    qint64 m_playbackPtsGapCount = 0;
+    qint64 m_playbackPtsDiscontinuities = 0;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     // A single worker serialises authenticated range reads and bounds key copies.
