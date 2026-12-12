@@ -860,9 +860,23 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         // the middle of the clip rather than its opening frame.
         if (duration > 0 && m_videoPreviewTargetPositionMs < 0) {
             m_videoPreviewTargetPositionMs = duration / 2;
+            const QString previewFileId = m_activeVideoPreviewId;
             m_videoPlayer->setPosition(m_videoPreviewTargetPositionMs);
             qInfo() << "Stronghold preview: seeking to midpoint"
                     << m_videoPreviewTargetPositionMs << "ms";
+            // Some MediaHub builds report a duration but do not complete an
+            // HTTP range seek. Keep posters working: if no midpoint frame
+            // arrives shortly, accept the next decoded frame as a fallback.
+            QTimer::singleShot(2500, this, [this, previewFileId]() {
+                if (m_activeVideoPreviewId == previewFileId &&
+                    m_videoPreviewTargetPositionMs > 0) {
+                    qWarning() << "Stronghold preview: midpoint seek did not"
+                                   " produce a frame; using next available frame"
+                                << "position" << m_videoPlayer->position()
+                                << "target" << m_videoPreviewTargetPositionMs;
+                    m_videoPreviewTargetPositionMs = 0;
+                }
+            });
         }
     });
     connect(m_videoPlayer,
@@ -881,10 +895,11 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         // Ignore opening frames and wait until the asynchronous seek has
         // reached the requested midpoint before extracting the thumbnail.
         if (m_videoPreviewTargetPositionMs < 0 ||
-            m_videoPlayer->position() + 500 < m_videoPreviewTargetPositionMs)
+            (m_videoPreviewTargetPositionMs > 0 &&
+             m_videoPlayer->position() + 500 < m_videoPreviewTargetPositionMs))
             return;
 
-        qInfo() << "Stronghold preview: decoded midpoint frame"
+        qInfo() << "Stronghold preview: decoded frame accepted"
                 << "position" << m_videoPlayer->position()
                 << "target" << m_videoPreviewTargetPositionMs;
         qInfo() << "Stronghold preview: decoded frame"
