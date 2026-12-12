@@ -2907,9 +2907,13 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     // avoidable QML binding and layout work on lower-powered devices.
     m_playbackPlayer->setNotifyInterval(500);
 
-    // Attach the observer only for explicit diagnostic sessions. Normal
-    // playback remains on the unobserved MediaHub/VideoOutput path.
-    if (qgetenv("STRONGHOLD_VIDEO_FRAME_DIAGNOSTICS") == QByteArrayLiteral("1")) {
+    // TEMPORARY PLAYBACK INVESTIGATION:
+    // Always attach the decoded-frame observer so diagnostics also work when
+    // Stronghold is launched normally from the Ubuntu Touch app drawer.
+    // QVideoProbe can add some overhead, so remove this forced enablement
+    // after collecting the comparison measurements.
+    {
+        qInfo() << "Stronghold video: decoded-frame diagnostics enabled (temporary)";
         m_playbackFrameWindow.start();
         m_playbackFrameCount = 0;
         m_playbackLastArrivalMs = -1;
@@ -2917,7 +2921,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
         if (!m_playbackProbe || !m_playbackProbe->setSource(m_playbackPlayer)) {
             qWarning() << "Stronghold video: decoded-frame diagnostic probe unavailable";
         } else {
-            qInfo() << "Stronghold video: decoded-frame diagnostics enabled";
+            qInfo() << "Stronghold video: decoded-frame probe attached";
         }
     }
 
