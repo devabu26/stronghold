@@ -21,7 +21,15 @@ ColumnLayout {
     property string currentFolderName: ""
     property string mediaType: "files"
     property var videoPreviews: ({})
+    property var photoPreviews: ({})
     property var documentPreviews: ({})
+    // Viewport coordinates are supplied by the containing library Flickable.
+    property real viewportTop: 0
+    property real viewportHeight: 0
+    property real viewportOffset: 0
+    property var pendingPreviewTasks: []
+    property int nextPreviewTask: 0
+    property var completedPreviewKeys: ({})
     property string selectedObjectId: ""
     property string selectedObjectType: ""
     property var selectedObjects: []
@@ -70,6 +78,165 @@ ColumnLayout {
         }
         return false
     }
+
+    // Debounce scroll/layout changes so fast swipes do not rebuild the
+    // preview schedule for every individual contentY notification.
+    function schedulePreviewQueueUpdate() {
+        previewQueueUpdateTimer.restart()
+    }
+
+    function previewTaskKey(task) {
+        return task.kind + ":" + task.id
+    }
+
+    // Keep every preview in the backlog, but sort work into visible, near,
+    // and off-screen tiers. Near means within one viewport in either direction.
+    function rebuildPreviewQueue() {
+        if (!root.visible || !VaultManager.unlocked) {
+            previewQueueTimer.stop()
+            return
+        }
+
+        var visibleTasks = []
+        var nearTasks = []
+        var offscreenTasks = []
+        var gridTop = root.viewportOffset + mediaGrid.y
+        var viewTop = root.viewportTop
+        var viewBottom = viewTop + Math.max(0, root.viewportHeight)
+        var nearTop = viewTop - Math.max(1, root.viewportHeight)
+        var nearBottom = viewBottom + Math.max(1, root.viewportHeight)
+
+        for (var i = 0; i < root.files.length; ++i) {
+            var file = root.files[i]
+            var kind = ""
+            if ((root.mediaType === "photos" || root.mediaType === "all") &&
+                    root.isPhotoFile(file))
+                kind = "photo"
+            else if ((root.mediaType === "videos" || root.mediaType === "all") &&
+                     root.isVideoFile(file))
+                kind = "video"
+            else if (root.isPdfFile(file) || root.isTextFile(file))
+                kind = "document"
+            if (kind.length === 0)
+                continue
+
+            var task = { id: file.id, kind: kind, index: i, distance: 0 }
+            var rowTop = gridTop + Math.floor(i / 2) * mediaGrid.cellHeight
+            var rowBottom = rowTop + mediaGrid.cellHeight
+            var tier = 2
+            if (rowBottom > viewTop && rowTop < viewBottom) {
+                tier = 0
+            } else if (rowBottom > nearTop && rowTop < nearBottom) {
+                tier = 1
+                task.distance = rowBottom <= viewTop
+                        ? viewTop - rowBottom : rowTop - viewBottom
+            } else {
+                task.distance = rowBottom <= viewTop
+                        ? viewTop - rowBottom : rowTop - viewBottom
+            }
+
+            var key = previewTaskKey(task)
+            var done = completedPreviewKeys[key] === true
+            if (kind === "photo")
+                done = done || root.photoPreviews[file.id] !== undefined
+            else if (kind === "document")
+                done = done || root.documentPreviews[file.id] !== undefined
+            else
+                done = done || root.videoPreviews[file.id] !== undefined
+            if (done)
+                continue
+
+            if (tier === 0)
+                visibleTasks.push(task)
+            else if (tier === 1)
+                nearTasks.push(task)
+            else
+                offscreenTasks.push(task)
+        }
+
+        // Keep near/off-screen work closest to the viewport first, retaining
+        // original file order for items at the same distance.
+        var byDistance = function(a, b) {
+            if (a.distance !== b.distance)
+                return a.distance - b.distance
+            return a.index - b.index
+        }
+        nearTasks.sort(byDistance)
+        offscreenTasks.sort(byDistance)
+
+        root.pendingPreviewTasks = visibleTasks.concat(nearTasks).concat(offscreenTasks)
+        root.nextPreviewTask = 0
+
+        // The video decoder has its own asynchronous queue. Keep that queue in
+        // the same order and submit new requests as the shared scheduler runs.
+        var videoOrder = []
+        for (var j = 0; j < root.pendingPreviewTasks.length; ++j) {
+            if (root.pendingPreviewTasks[j].kind === "video")
+                videoOrder.push(root.pendingPreviewTasks[j].id)
+        }
+        VaultManager.prioritizeVideoPreviews(videoOrder)
+        previewQueueTimer.restart()
+    }
+
+    // Process one task per timer turn so off-screen work cannot monopolise a
+    // single QML event-loop pass. Video extraction continues asynchronously.
+    function processNextPreviewTask() {
+        if (!root.visible || !VaultManager.unlocked)
+            return
+        if (root.nextPreviewTask >= root.pendingPreviewTasks.length) {
+            previewQueueTimer.stop()
+            return
+        }
+
+        var task = root.pendingPreviewTasks[root.nextPreviewTask++]
+        var key = previewTaskKey(task)
+        if (task.kind === "video") {
+            VaultManager.requestVideoPreview(task.id)
+        } else if (task.kind === "photo") {
+            var photo = VaultManager.previewImage(task.id)
+            if (photo.length > 0) {
+                var photoMap = {}
+                for (var photoKey in root.photoPreviews)
+                    photoMap[photoKey] = root.photoPreviews[photoKey]
+                photoMap[task.id] = photo
+                root.photoPreviews = photoMap
+            }
+            root.completedPreviewKeys[key] = true
+        } else if (task.kind === "document") {
+            var document = VaultManager.previewDocument(task.id)
+            if (document.length > 0) {
+                var documentMap = {}
+                for (var documentKey in root.documentPreviews)
+                    documentMap[documentKey] = root.documentPreviews[documentKey]
+                documentMap[task.id] = document
+                root.documentPreviews = documentMap
+            }
+            root.completedPreviewKeys[key] = true
+        }
+    }
+
+    Timer {
+        id: previewQueueUpdateTimer
+        interval: 90
+        repeat: false
+        onTriggered: root.rebuildPreviewQueue()
+    }
+
+    Timer {
+        id: previewQueueTimer
+        interval: 20
+        repeat: true
+        onTriggered: root.processNextPreviewTask()
+    }
+
+    onVisibleChanged: root.schedulePreviewQueueUpdate()
+    onFilesChanged: root.schedulePreviewQueueUpdate()
+    onMediaTypeChanged: root.schedulePreviewQueueUpdate()
+    onViewportTopChanged: root.schedulePreviewQueueUpdate()
+    onViewportHeightChanged: root.schedulePreviewQueueUpdate()
+    onViewportOffsetChanged: root.schedulePreviewQueueUpdate()
+
+    Component.onCompleted: root.schedulePreviewQueueUpdate()
 
     spacing: units.gu(2)
 
@@ -200,30 +367,21 @@ ColumnLayout {
         target: VaultManager
         onUnlockedChanged: {
             if (!VaultManager.unlocked) {
+                previewQueueTimer.stop()
+                previewQueueUpdateTimer.stop()
                 root.videoPreviews = ({})
+                root.photoPreviews = ({})
                 root.documentPreviews = ({})
+                root.completedPreviewKeys = ({})
+                root.pendingPreviewTasks = []
+                root.nextPreviewTask = 0
                 return
             }
 
-            // Rebuild transient previews after unlock; never retain decrypted
-            // document thumbnails across a vault lock.
-            for (var i = 0; i < root.files.length; ++i) {
-                var file = root.files[i]
-                if (root.mediaType === "videos" || root.mediaType === "all") {
-                    if (root.mediaType === "videos" || root.isVideoFile(file))
-                        VaultManager.requestVideoPreview(file.id)
-                }
-                if (root.isPdfFile(file) || root.isTextFile(file)) {
-                    var preview = VaultManager.previewDocument(file.id)
-                    if (preview.length > 0) {
-                        var updated = {}
-                        for (var key in root.documentPreviews)
-                            updated[key] = root.documentPreviews[key]
-                        updated[file.id] = preview
-                        root.documentPreviews = updated
-                    }
-                }
-            }
+            // Rebuild the queue in viewport order after unlock. Decrypted
+            // previews are discarded on lock and regenerated on demand.
+            root.completedPreviewKeys = ({})
+            root.schedulePreviewQueueUpdate()
         }
         onVideoPreviewReady: {
             var updated = {}
@@ -271,10 +429,9 @@ ColumnLayout {
                         visible: (root.mediaType === "photos" ||
                                   (root.mediaType === "all" && root.isPhotoFile(modelData))) &&
                                  source.toString().length > 0
-                        source: (root.mediaType === "photos" ||
-                                 (root.mediaType === "all" && root.isPhotoFile(modelData))) &&
-                                VaultManager.unlocked
-                                ? VaultManager.previewImage(modelData.id) : ""
+                        source: VaultManager.unlocked &&
+                                root.photoPreviews[modelData.id] !== undefined
+                                ? root.photoPreviews[modelData.id] : ""
                         fillMode: Image.PreserveAspectFit
                         asynchronous: false
                         cache: false
@@ -336,22 +493,7 @@ ColumnLayout {
                         }
                     }
 
-                    Component.onCompleted: {
-                        if (root.mediaType === "videos" ||
-                                (root.mediaType === "all" && root.isVideoFile(modelData)))
-                            VaultManager.requestVideoPreview(modelData.id)
-                        if ((root.isPdfFile(modelData) || root.isTextFile(modelData)) &&
-                                VaultManager.unlocked) {
-                            var preview = VaultManager.previewDocument(modelData.id)
-                            if (preview.length > 0) {
-                                var updated = {}
-                                for (var key in root.documentPreviews)
-                                    updated[key] = root.documentPreviews[key]
-                                updated[modelData.id] = preview
-                                root.documentPreviews = updated
-                            }
-                        }
-                    }
+                    // Preview generation is centrally scheduled by viewport priority.
                 }
 
                 Label {
