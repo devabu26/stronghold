@@ -50,6 +50,9 @@ MainView {
     property string currentFolderId: ""
     property string currentFolderName: ""
     property var folderHistory: []
+    // Search is limited to the currently displayed vault location and category.
+    property bool librarySearchVisible: false
+    property string librarySearchText: ""
     property string importFolderId: ""
     property bool folderArchiveImport: false
     property string activeVideoFileId: ""
@@ -390,10 +393,16 @@ MainView {
                 : root.categoryForPage(page)
         var matching = []
         var allFiles = VaultManager.files
+        var query = root.librarySearchText.trim().toLowerCase()
         for (var i = 0; i < allFiles.length; ++i) {
-            if (allFiles[i].folderId === root.currentFolderId &&
-                    (category === "All" || allFiles[i].category === category))
-                matching.push(allFiles[i])
+            var file = allFiles[i]
+            if (file.folderId !== root.currentFolderId ||
+                    (category !== "All" && file.category !== category))
+                continue
+            if (query.length > 0 &&
+                    String(file.name || "").toLowerCase().indexOf(query) < 0)
+                continue
+            matching.push(file)
         }
         return matching
     }
@@ -403,11 +412,15 @@ MainView {
         var allFolders = VaultManager.folders
         var category = root.categoryForPage(root.screen)
         for (var i = 0; i < allFolders.length; ++i) {
-            if (allFolders[i].parentId === root.currentFolderId &&
+            var folder = allFolders[i]
+            var query = root.librarySearchText.trim().toLowerCase()
+            if (folder.parentId === root.currentFolderId &&
                     (category === "All" ||
-                     allFolders[i].category === category ||
-                     allFolders[i].category === "All"))
-                matching.push(allFolders[i])
+                     folder.category === category ||
+                     folder.category === "All") &&
+                    (query.length === 0 ||
+                     String(folder.name || "").toLowerCase().indexOf(query) >= 0))
+                matching.push(folder)
         }
         return matching
     }
@@ -417,6 +430,7 @@ MainView {
         next.push({ id: root.currentFolderId, name: root.currentFolderName })
         root.folderHistory = next
         root.clearSelection()
+        root.librarySearchText = ""
         root.currentFolderId = folderId
         root.currentFolderName = folderName
     }
@@ -428,6 +442,7 @@ MainView {
             return
         }
         root.clearSelection()
+        root.librarySearchText = ""
         var next = root.folderHistory.slice(0)
         var previous = next.pop()
         root.folderHistory = next
@@ -761,6 +776,8 @@ MainView {
             return
         importMessage = ""
         root.clearSelection()
+        root.librarySearchText = ""
+        root.librarySearchVisible = false
         // Each library category has its own folder navigation context.
         root.currentFolderId = ""
         root.currentFolderName = ""
@@ -1044,6 +1061,17 @@ MainView {
             ]
             trailingActionBar.actions: [
                 Action {
+                    iconName: "search"
+                    text: i18n.tr("Search vault contents")
+                    visible: root.screen === "all" || root.screen === "photos" ||
+                             root.screen === "videos" || root.screen === "files"
+                    onTriggered: {
+                        root.librarySearchVisible = !root.librarySearchVisible
+                        if (!root.librarySearchVisible)
+                            root.librarySearchText = ""
+                    }
+                },
+                Action {
                     iconName: "reload"
                     text: i18n.tr("Refresh vault list")
                     visible: root.screen === "vaults"
@@ -1102,9 +1130,46 @@ MainView {
         }
 
         Rectangle {
-            id: selectionBar
+            id: librarySearchBar
             anchors {
                 top: pageHeader.bottom
+                left: parent.left
+                right: parent.right
+            }
+            height: root.librarySearchVisible ? units.gu(7) : 0
+            visible: height > 0
+            clip: true
+            color: theme.palette.normal.background
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: units.gu(2)
+                anchors.rightMargin: units.gu(2)
+                spacing: units.gu(1)
+
+                TextField {
+                    id: librarySearchField
+                    Layout.fillWidth: true
+                    placeholderText: i18n.tr("Search files and folders")
+                    text: root.librarySearchText
+                    onTextChanged: root.librarySearchText = text
+                    inputMethodHints: Qt.ImhNoPredictiveText
+                }
+                Button {
+                    text: i18n.tr("Clear")
+                    visible: root.librarySearchText.length > 0
+                    onClicked: {
+                        root.librarySearchText = ""
+                        librarySearchField.forceActiveFocus()
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            id: selectionBar
+            anchors {
+                top: librarySearchBar.bottom
                 left: parent.left
                 right: parent.right
             }
