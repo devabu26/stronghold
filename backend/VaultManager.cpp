@@ -1083,7 +1083,12 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
 VaultManager::~VaultManager()
 {
     // Wait for background work before the manager's key and storage state die.
+    // Queued completion callbacks cannot be relied on during destruction, so
+    // invalidate them and clear the import guard before performing final lock.
     m_importVerificationPool.waitForDone();
+    ++m_importVerificationGeneration;
+    m_importInProgress = false;
+    m_lockRequestedDuringImport = false;
     m_playbackReadPool.waitForDone();
     lockVault();
 }
