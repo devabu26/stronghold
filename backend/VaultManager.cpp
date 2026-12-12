@@ -3311,12 +3311,12 @@ void VaultManager::finishPlaybackRange(
  * Metadata is copied on the manager thread; workers never inspect QML-facing
  * lists or touch QObject state owned by the GUI thread.
  */
-void VaultManager::requestFilePreview(const QString &fileId, const QString &kind)
+bool VaultManager::requestFilePreview(const QString &fileId, const QString &kind)
 {
     if (!ensureActiveStorageAvailable() || !isUnlocked() ||
         !m_activeStorage || fileId.isEmpty() ||
         (kind != QStringLiteral("photo") && kind != QStringLiteral("document")))
-        return;
+        return false;
 
     QString fileName;
     QString mimeType;
@@ -3333,7 +3333,7 @@ void VaultManager::requestFilePreview(const QString &fileId, const QString &kind
         break;
     }
     if (!found)
-        return;
+        return false;
 
     // Keep concurrent source buffers bounded on mobile hardware.
     const qint64 maximumSize = kind == QStringLiteral("photo")
@@ -3344,17 +3344,22 @@ void VaultManager::requestFilePreview(const QString &fileId, const QString &kind
                                                  Qt::CaseInsensitive) == 0)
             ? MaximumPdfBytes : MaximumTextDocumentBytes);
     if (sourceSize <= 0 || sourceSize > maximumSize)
-        return;
+        return false;
 
     const QString queueKey = kind + QLatin1Char(':') + fileId;
     if (m_filePreviewQueued.contains(queueKey))
-        return;
+        return true;
+
+    // Bound active plus waiting jobs so a large folder cannot accumulate an
+    // unbounded number of guarded key copies and decrypted source buffers.
+    if (m_filePreviewQueued.size() >= 4)
+        return false;
 
     SecureKey workerKey;
     QString error;
     if (!CryptoManager::cloneKey(m_masterKey, &workerKey, &error)) {
         qWarning() << "Stronghold: could not prepare background preview key:" << error;
-        return;
+        return false;
     }
 
     m_filePreviewQueued.insert(queueKey);
@@ -3377,6 +3382,7 @@ void VaultManager::requestFilePreview(const QString &fileId, const QString &kind
     m_filePreviewPool.start(new FilePreviewTask(
         m_activeVaultPath, fileId, kind, fileName, mimeType, sourceSize,
         std::move(workerKey), generation, std::move(completion)));
+    return true;
 }
 
 /** Publish a completed thumbnail only if the same vault session is still active. */
