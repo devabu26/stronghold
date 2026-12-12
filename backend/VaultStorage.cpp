@@ -1230,15 +1230,47 @@ bool VaultStorage::moveFolderToFolder(const SecureKey &masterKey,
         ancestorId = nextParent;
     }
 
+    // Moving an All folder into a category-specific folder is supported,
+    // but only when every file in its complete subtree belongs to that
+    // destination category. This prevents mixed content from becoming hidden.
     const QString movingCategory = m_folders[movingIndex].category;
-    if (destinationIndex >= 0) {
-        const QString destinationCategory = m_folders[destinationIndex].category;
-        if ((movingCategory == QStringLiteral("All") &&
-             destinationCategory != QStringLiteral("All")) ||
-            (movingCategory != destinationCategory &&
-             movingCategory != QStringLiteral("All") &&
-             destinationCategory != QStringLiteral("All"))) {
-            setError(error, QStringLiteral("A folder cannot be moved into a different library category."));
+    QString destinationCategory = QStringLiteral("All");
+    if (destinationIndex >= 0)
+        destinationCategory = m_folders[destinationIndex].category;
+
+    QSet<QString> movingSubtree;
+    movingSubtree.insert(folderId);
+    bool addedDescendant = true;
+    while (addedDescendant) {
+        addedDescendant = false;
+        for (const VaultFolderEntry &folder : m_folders) {
+            if (!movingSubtree.contains(folder.id) &&
+                movingSubtree.contains(folder.parentId)) {
+                movingSubtree.insert(folder.id);
+                addedDescendant = true;
+            }
+        }
+    }
+
+    if (destinationCategory != QStringLiteral("All")) {
+        for (const VaultFolderEntry &folder : m_folders) {
+            if (movingSubtree.contains(folder.id) &&
+                folder.category != QStringLiteral("All") &&
+                folder.category != destinationCategory) {
+                setError(error, QStringLiteral("This folder contains a subfolder from another library category."));
+                return false;
+            }
+        }
+        for (const VaultFileEntry &entry : entries) {
+            if (movingSubtree.contains(entry.folderId) &&
+                entry.category != destinationCategory) {
+                setError(error, QStringLiteral("This folder contains files from another library category. Move or remove those files before changing the folder's category."));
+                return false;
+            }
+        }
+        if (movingCategory != QStringLiteral("All") &&
+            movingCategory != destinationCategory) {
+            setError(error, QStringLiteral("A category-specific folder cannot be moved into a different library category."));
             return false;
         }
     }
@@ -1252,12 +1284,28 @@ bool VaultStorage::moveFolderToFolder(const SecureKey &masterKey,
     }
 
     const QString previousParent = m_folders[movingIndex].parentId;
-    if (previousParent == parentId)
+    if (previousParent == parentId &&
+        (destinationCategory == QStringLiteral("All") ||
+         movingCategory == destinationCategory))
         return true;
+
+    // An All subtree adopts its new category when placed inside a
+    // category-specific folder. Keep the operation atomic in the index.
+    QList<QString> previousCategories;
+    previousCategories.reserve(m_folders.size());
+    for (VaultFolderEntry &folder : m_folders) {
+        previousCategories.append(folder.category);
+        if (destinationCategory != QStringLiteral("All") &&
+            movingSubtree.contains(folder.id) &&
+            folder.category == QStringLiteral("All"))
+            folder.category = destinationCategory;
+    }
 
     m_folders[movingIndex].parentId = parentId;
     if (!saveIndex(masterKey, entries, error)) {
         m_folders[movingIndex].parentId = previousParent;
+        for (int i = 0; i < m_folders.size(); ++i)
+            m_folders[i].category = previousCategories.at(i);
         return false;
     }
     return true;
