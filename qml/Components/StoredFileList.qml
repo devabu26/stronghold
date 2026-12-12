@@ -194,25 +194,10 @@ ColumnLayout {
         var key = previewTaskKey(task)
         if (task.kind === "video") {
             VaultManager.requestVideoPreview(task.id)
-        } else if (task.kind === "photo") {
-            var photo = VaultManager.previewImage(task.id)
-            if (photo.length > 0) {
-                var photoMap = {}
-                for (var photoKey in root.photoPreviews)
-                    photoMap[photoKey] = root.photoPreviews[photoKey]
-                photoMap[task.id] = photo
-                root.photoPreviews = photoMap
-            }
-            root.completedPreviewKeys[key] = true
-        } else if (task.kind === "document") {
-            var document = VaultManager.previewDocument(task.id)
-            if (document.length > 0) {
-                var documentMap = {}
-                for (var documentKey in root.documentPreviews)
-                    documentMap[documentKey] = root.documentPreviews[documentKey]
-                documentMap[task.id] = document
-                root.documentPreviews = documentMap
-            }
+        } else if (task.kind === "photo" || task.kind === "document") {
+            // Decryption and image/PDF/text rendering run on bounded workers.
+            // Mark the attempt now; completion arrives through filePreviewReady.
+            VaultManager.requestFilePreview(task.id, task.kind)
             root.completedPreviewKeys[key] = true
         }
     }
@@ -384,6 +369,22 @@ ColumnLayout {
             // previews are discarded on lock and regenerated on demand.
             root.completedPreviewKeys = ({})
             root.schedulePreviewQueueUpdate()
+        }
+        onFilePreviewReady: {
+            if (kind !== "photo" && kind !== "document")
+                return
+            var updated = {}
+            var current = kind === "photo" ? root.photoPreviews : root.documentPreviews
+            for (var key in current)
+                updated[key] = current[key]
+            if (dataUrl.length > 0)
+                updated[fileId] = dataUrl
+            else
+                delete updated[fileId]
+            if (kind === "photo")
+                root.photoPreviews = updated
+            else
+                root.documentPreviews = updated
         }
         onVideoPreviewReady: {
             var updated = {}
