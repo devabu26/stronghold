@@ -3532,7 +3532,8 @@ void VaultManager::startNextVideoPreview()
                            static_cast<size_t>(cachedImage.sizeInBytes()));
             sodium_memzero(cachedPoster.data(),
                            static_cast<size_t>(cachedPoster.size()));
-            finishVideoPreview(cachedUrl);
+            // A cache hit is already persisted; do not rewrite it on every view.
+            finishVideoPreview(cachedUrl, false);
             return;
         }
     }
@@ -3618,7 +3619,7 @@ void VaultManager::startNextVideoPreview()
     m_videoPlayer->play();
 }
 
-void VaultManager::finishVideoPreview(const QString &dataUrl)
+void VaultManager::finishVideoPreview(const QString &dataUrl, bool persistThumbnail)
 {
     ++m_playbackGeneration;
     if (m_activeVideoPreviewId.isEmpty())
@@ -3629,7 +3630,7 @@ void VaultManager::finishVideoPreview(const QString &dataUrl)
     // photo/document previews. Cache failures never affect preview display.
     static const QString jpegPrefix =
         QStringLiteral("data:image/jpeg;base64,");
-    if (m_activeStorage && isUnlocked() &&
+    if (persistThumbnail && m_activeStorage && isUnlocked() &&
         dataUrl.startsWith(jpegPrefix)) {
         QByteArray jpeg = QByteArray::fromBase64(
             dataUrl.mid(jpegPrefix.size()).toLatin1());
