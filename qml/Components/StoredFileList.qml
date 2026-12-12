@@ -197,8 +197,8 @@ ColumnLayout {
         } else if (task.kind === "photo" || task.kind === "document") {
             // Decryption and image/PDF/text rendering run on bounded workers.
             // Mark the attempt now; completion arrives through filePreviewReady.
-            VaultManager.requestFilePreview(task.id, task.kind)
-            root.completedPreviewKeys[key] = true
+            if (VaultManager.requestFilePreview(task.id, task.kind))
+                root.completedPreviewKeys[key] = true
         }
     }
 
@@ -385,6 +385,8 @@ ColumnLayout {
                 root.photoPreviews = updated
             else
                 root.documentPreviews = updated
+            // Retry tasks deferred by the bounded backend queue.
+            root.schedulePreviewQueueUpdate()
         }
         onVideoPreviewReady: {
             var updated = {}
