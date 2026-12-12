@@ -60,8 +60,12 @@ Item {
             anchors.fill: parent
             source: VaultManager.playbackVideoSource
             fillMode: VideoOutput.PreserveAspectFit
-            // Match Multimedia Player's filtered video texture rendering.
-            smooth: true
+            // Prefer the cheaper nearest-neighbour sampling path on the
+            // phone GPU. This is a reversible rendering experiment: it avoids
+            // per-pixel linear filtering when the portrait video is enlarged.
+            // Re-enable smooth filtering if the sharper-but-pixelated result
+            // is more distracting than any reduction in frame-time pressure.
+            smooth: false
             visible: true
             Component.onCompleted: console.log(
                 "Stronghold video UI: VideoOutput created; source =", source,
