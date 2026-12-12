@@ -66,7 +66,11 @@ Item {
             // Re-enable smooth filtering if the sharper-but-pixelated result
             // is more distracting than any reduction in frame-time pressure.
             smooth: false
-            visible: true
+            // Keep the VideoOutput object and media source attached while the
+            // viewer is closed, but do not submit its video content to the
+            // scene graph until playback is actually visible. This avoids
+            // unnecessary video composition behind the vault UI.
+            visible: root.opened
             Component.onCompleted: console.log(
                 "Stronghold video UI: VideoOutput created; source =", source,
                 "visible =", visible, "size =", width, "x", height)
