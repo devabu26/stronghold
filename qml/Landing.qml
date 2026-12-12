@@ -1569,18 +1569,47 @@ MainView {
     }
 
 
+    // Keep import progress visible without covering the library or blocking
+    // navigation. Background verification can take time on large vaults, so
+    // users must still be able to browse their existing encrypted files.
     Rectangle {
-        anchors.fill: parent
+        width: parent.width * 0.90
+        height: importProgressColumn.implicitHeight + units.gu(3)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: units.gu(7)
         z: 998
         visible: VaultManager.importInProgress
-        color: "#99000000"
+        radius: units.gu(1)
+        color: "#dd20242b"
+
         Column {
+            id: importProgressColumn
             anchors.centerIn: parent
-            width: parent.width * 0.82
-            spacing: units.gu(2)
-            Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: "white"; text: VaultManager.importStatus }
-            ProgressBar { width: parent.width; minimumValue: 0; maximumValue: 100; value: Math.max(0, VaultManager.importProgress); indeterminate: VaultManager.importProgress < 0 }
-            Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; color: "white"; text: VaultManager.importProgress < 0 ? i18n.tr("Please wait…") : VaultManager.importProgress + "%" }
+            width: parent.width - units.gu(3)
+            spacing: units.gu(1)
+            Label {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                color: "white"
+                text: VaultManager.importStatus
+            }
+            ProgressBar {
+                width: parent.width
+                minimumValue: 0
+                maximumValue: 100
+                value: Math.max(0, VaultManager.importProgress)
+                indeterminate: VaultManager.importProgress < 0
+            }
+            Label {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                color: "white"
+                text: VaultManager.importProgress < 0
+                      ? i18n.tr("Please wait…")
+                      : VaultManager.importProgress + "%"
+            }
         }
     }
 
