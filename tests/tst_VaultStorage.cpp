@@ -35,6 +35,7 @@ private slots:
     void createsNestedFoldersAndMovesFiles();
     void movesAllFoldersIntoMatchingCategoryFolders();
     void importsSequentialDeviceWithoutPlaintextStaging();
+    void storesAuthenticatedEncryptedThumbnails();
 };
 
 static bool makeKey(SecureKey *key, QString *error)
@@ -516,6 +517,65 @@ void VaultStorageTests::createsNestedFoldersAndMovesFiles()
     QVERIFY2(storage.removeFolder(key, childId, &error), qPrintable(error));
     QVERIFY2(storage.removeFolder(key, parentId, &error), qPrintable(error));
     QVERIFY2(storage.openExisting(key, &error), qPrintable(error));
+}
+
+
+/** Thumbnail sidecars are authenticated, bounded, and removed with originals. */
+void VaultStorageTests::storesAuthenticatedEncryptedThumbnails()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    const QString vaultPath = temporary.filePath(QStringLiteral("vault"));
+    VaultStorage storage(vaultPath);
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("photo.jpg"));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write("original image payload"), qint64(22));
+    source.close();
+
+    QString fileId;
+    QVERIFY2(storage.importFile(key, sourcePath, QStringLiteral("photo.jpg"),
+                                QStringLiteral("image/jpeg"), QStringLiteral("Photos"),
+                                QString(), &fileId, &error), qPrintable(error));
+
+    const QByteArray thumbnail("small jpeg thumbnail bytes");
+    QVERIFY2(storage.writeFileThumbnail(key, fileId, thumbnail, &error),
+             qPrintable(error));
+    const QString sidecar = QDir(vaultPath).filePath(fileId + QStringLiteral(".sht"));
+    QVERIFY(QFileInfo::isFile(sidecar));
+    QFile encrypted(sidecar);
+    QVERIFY(encrypted.open(QIODevice::ReadOnly));
+    const QByteArray sealed = encrypted.readAll();
+    QVERIFY(!sealed.contains(thumbnail));
+
+    QByteArray recovered;
+    QVERIFY2(storage.readFileThumbnail(key, fileId, &recovered, &error),
+             qPrintable(error));
+    QCOMPARE(recovered, thumbnail);
+
+    // A modified sidecar must never release unauthenticated thumbnail bytes.
+    encrypted.close();
+    QVERIFY(encrypted.open(QIODevice::ReadWrite));
+    QByteArray tampered = encrypted.readAll();
+    QVERIFY(!tampered.isEmpty());
+    tampered[tampered.size() - 1] =
+        static_cast<char>(tampered.at(tampered.size() - 1) ^ 0x01);
+    QVERIFY(encrypted.resize(0));
+    QCOMPARE(encrypted.write(tampered), qint64(tampered.size()));
+    encrypted.close();
+    QVERIFY(!storage.readFileThumbnail(key, fileId, &recovered, &error));
+    QVERIFY(recovered.isEmpty());
+
+    QVERIFY2(storage.writeFileThumbnail(key, fileId, thumbnail, &error),
+             qPrintable(error));
+    QVERIFY2(storage.removeFile(key, fileId, &error), qPrintable(error));
+    QVERIFY(!QFileInfo::exists(sidecar));
 }
 
 QTEST_APPLESS_MAIN(VaultStorageTests)
