@@ -33,6 +33,13 @@ MainView {
     // synchronous VaultManager import is still reading Content Hub's cache.
     property bool processingTransferItems: false
     property bool transferCollectedPending: false
+    // Preserve Content Hub's cached source files until each asynchronous
+    // encrypted import and its integrity verification has completed.
+    property var pendingFileImportQueue: []
+    property int pendingFileImportIndex: 0
+    property int pendingFileImportCount: 0
+    property int pendingFileImportFailures: 0
+    property string pendingFileImportError: ""
     property bool contentPickerVisible: false
     property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
@@ -127,6 +134,15 @@ MainView {
         interval: 700
         repeat: false
         onTriggered: root.requestFolderImport()
+    }
+
+    // Start the next Content Hub item only after the previous file's
+    // background integrity verification has completed.
+    Timer {
+        id: queuedFileImportTimer
+        interval: 120
+        repeat: false
+        onTriggered: root.importNextQueuedFile()
     }
 
     // Force a fresh property-change notification even when the same text is
@@ -425,6 +441,59 @@ MainView {
             root.showImportMessage(VaultManager.lastError)
     }
 
+    /**
+     * Import Content Hub files sequentially. VaultManager deliberately allows
+     * only one import at a time while its complete-vault verification runs in
+     * the background, so retain the provider cache until the queue is drained.
+     */
+    function importNextQueuedFile() {
+        if (root.pendingFileImportIndex >= root.pendingFileImportQueue.length) {
+            var imported = root.pendingFileImportCount
+            var failed = root.pendingFileImportFailures
+            var failure = root.pendingFileImportError
+            root.pendingFileImportQueue = []
+            root.pendingFileImportIndex = 0
+            root.pendingFileImportCount = 0
+            root.pendingFileImportFailures = 0
+            root.pendingFileImportError = ""
+            root.processingTransferItems = false
+
+            if (failed > 0) {
+                root.showImportMessage(imported > 0
+                    ? i18n.tr("Imported") + " " + imported + " " +
+                      i18n.tr("file(s);") + " " + failed + " " +
+                      i18n.tr("failed.") + " " + failure
+                    : failure)
+            } else {
+                root.showImportMessage(i18n.tr("Successfully imported") + " " +
+                    imported + " " + i18n.tr("file(s). Originals were left unchanged."))
+            }
+
+            if (root.transferCollectedPending ||
+                    (root.activeTransfer &&
+                     root.activeTransfer.state === ContentTransfer.Collected)) {
+                root.finishContentTransfer(root.activeTransfer)
+            }
+            return
+        }
+
+        var item = root.pendingFileImportQueue[root.pendingFileImportIndex]
+        if (VaultManager.importFile(item.url, item.name, item.mimeType,
+                                    item.category, item.folderId)) {
+            root.pendingFileImportCount++
+            root.pendingFileImportIndex++
+            // The next item is scheduled by onImportProgressChanged once
+            // verification ends and importInProgress becomes false.
+            return
+        }
+
+        root.pendingFileImportFailures++
+        if (root.pendingFileImportError.length === 0)
+            root.pendingFileImportError = VaultManager.lastError
+        root.pendingFileImportIndex++
+        queuedFileImportTimer.start()
+    }
+
     function requestFolderCreation() {
         root.folderCreationDialogObject = PopupUtils.open(folderCreationDialogComponent)
     }
@@ -604,28 +673,35 @@ MainView {
                     : (items.length === 1 ? VaultManager.lastError
                                            : i18n.tr("Choose one ZIP archive.")))
             } else {
+                root.pendingFileImportQueue = []
+                root.pendingFileImportIndex = 0
+                root.pendingFileImportCount = 0
+                root.pendingFileImportFailures = 0
+                root.pendingFileImportError = ""
                 for (var i = 0; i < items.length; ++i) {
                     var item = items[i]
-                    var itemName = item.name ? item.name : "Imported file"
-                    var itemMime = item.mimeType ? item.mimeType : "application/octet-stream"
-                    if (VaultManager.importFile(item.url.toString(),
-                                                itemName, itemMime,
-                                                root.importCategory,
-                                                root.importFolderId)) {
-                        imported++
-                    }
+                    root.pendingFileImportQueue.push({
+                        url: item.url.toString(),
+                        name: item.name ? item.name : "Imported file",
+                        mimeType: item.mimeType ? item.mimeType : "application/octet-stream",
+                        category: root.importCategory,
+                        folderId: root.importFolderId
+                    })
                 }
-                root.showImportMessage(imported > 0
-                    ? i18n.tr("Successfully imported") + " " + imported
-                      + " " + i18n.tr("file(s). Originals were left unchanged.")
-                    : (items.length > 0 ? VaultManager.lastError
-                                        : i18n.tr("The provider returned no files.")))
+                if (root.pendingFileImportQueue.length > 0) {
+                    root.importNextQueuedFile()
+                } else {
+                    root.showImportMessage(i18n.tr("The provider returned no files."))
+                    processingTransferItems = false
+                }
             }
 
-            processingTransferItems = false
-            if (transferCollectedPending ||
-                    transfer.state === ContentTransfer.Collected) {
-                finishContentTransfer(transfer)
+            if (root.folderArchiveImport) {
+                processingTransferItems = false
+                if (transferCollectedPending ||
+                        transfer.state === ContentTransfer.Collected) {
+                    finishContentTransfer(transfer)
+                }
             }
         } else if (transfer.state === ContentTransfer.Aborted) {
             // Aborted may follow Charged when the user taps '+' again; it
@@ -2108,6 +2184,17 @@ MainView {
         onLastErrorChanged: {
             if (VaultManager.lastError.length > 0)
                 root.showErrorNotification(VaultManager.lastError)
+        }
+        onImportProgressChanged: {
+            if (!VaultManager.importInProgress &&
+                    root.pendingFileImportQueue.length > 0) {
+                if (VaultManager.lastError.length > 0) {
+                    root.pendingFileImportFailures++
+                    if (root.pendingFileImportError.length === 0)
+                        root.pendingFileImportError = VaultManager.lastError
+                }
+                queuedFileImportTimer.start()
+            }
         }
     }
 
