@@ -32,6 +32,8 @@ namespace {
 
 const char IndexContext[] = "STRHMETA";
 const char FileContext[] = "STRHFILE";
+const char ThumbnailContext[] = "STRHTHMB";
+const qint64 MaximumThumbnailBytes = 512 * 1024;
 const char IndexAssociatedData[] = "Stronghold/v1/encrypted-index";
 const char IndexFileName[] = ".stronghold-index";
 const int LockTimeoutMs = 5000;
@@ -553,15 +555,25 @@ bool VaultStorage::recoverOrphanedFiles(const QList<VaultFileEntry> &entries,
     for (const VaultFileEntry &entry : entries)
         referenced.insert(entry.id);
 
-    const QStringList files = QDir(m_vaultDirectory).entryList(
-        QStringList() << QStringLiteral("*.shs"), QDir::Files | QDir::NoSymLinks);
-    for (const QString &fileName : files) {
-        const QString id = fileName.left(fileName.size() - 4);
-        if (!validFileId(id) || referenced.contains(id))
-            continue; // Preserve files with names outside our strict UUID format.
-        if (!QFile::remove(QDir(m_vaultDirectory).filePath(fileName))) {
-            setError(error, QStringLiteral("Could not remove an orphaned encrypted file."));
-            return false;
+    // Thumbnail sidecars follow the same UUID ownership as their originals.
+    // Remove abandoned sidecars after a crash between thumbnail creation and
+    // index publication, while preserving unrelated files in the vault folder.
+    const QStringList patterns = {
+        QStringLiteral("*.shs"), QStringLiteral("*.sht")
+    };
+    for (const QString &pattern : patterns) {
+        const QString suffix = pattern == QStringLiteral("*.shs")
+            ? QStringLiteral(".shs") : QStringLiteral(".sht");
+        const QStringList files = QDir(m_vaultDirectory).entryList(
+            QStringList() << pattern, QDir::Files | QDir::NoSymLinks);
+        for (const QString &fileName : files) {
+            const QString id = fileName.left(fileName.size() - suffix.size());
+            if (!validFileId(id) || referenced.contains(id))
+                continue; // Preserve files with names outside our strict UUID format.
+            if (!QFile::remove(QDir(m_vaultDirectory).filePath(fileName))) {
+                setError(error, QStringLiteral("Could not remove an orphaned encrypted file."));
+                return false;
+            }
         }
     }
     return true;
@@ -952,6 +964,120 @@ bool VaultStorage::readFileToMemory(const SecureKey &masterKey,
         if (!plaintext->isEmpty())
             sodium_memzero(plaintext->data(), static_cast<size_t>(plaintext->size()));
         plaintext->clear();
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Persist a compact JPEG preview separately from the original encrypted
+ * payload. A distinct AEAD context and file-ID associated data prevent a
+ * thumbnail record from being substituted for another vault object.
+ */
+bool VaultStorage::writeFileThumbnail(const SecureKey &masterKey,
+                                      const QString &fileId,
+                                      const QByteArray &jpegData,
+                                      QString *error)
+{
+    if (!masterKey.isValid() || !validFileId(fileId) ||
+        jpegData.isEmpty() || jpegData.size() > MaximumThumbnailBytes) {
+        setError(error, QStringLiteral("The thumbnail data or file identifier is invalid."));
+        return false;
+    }
+
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    const QFileInfo originalInfo(dataPath(fileId));
+    if (!originalInfo.isFile() || originalInfo.isSymLink()) {
+        setError(error, QStringLiteral("The original encrypted file is missing or invalid."));
+        return false;
+    }
+
+    QByteArray sealed;
+    const QByteArray associatedData =
+        QByteArray("Stronghold/v1/thumbnail/") + fileId.toUtf8();
+    if (!CryptoManager::encryptRecord(masterKey, QByteArray(ThumbnailContext, 8),
+                                      associatedData, jpegData, &sealed, error))
+        return false;
+
+    const QString path = QDir(m_vaultDirectory).filePath(
+        fileId + QStringLiteral(".sht"));
+    if (QFileInfo(path).isSymLink()) {
+        sodium_memzero(sealed.data(), static_cast<size_t>(sealed.size()));
+        setError(error, QStringLiteral("The thumbnail path must not be a symbolic link."));
+        return false;
+    }
+
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly) ||
+        !output.setPermissions(QFile::ReadOwner | QFile::WriteOwner) ||
+        output.write(sealed) != sealed.size() || !output.commit()) {
+        output.cancelWriting();
+        sodium_memzero(sealed.data(), static_cast<size_t>(sealed.size()));
+        setError(error, QStringLiteral("Could not safely save the encrypted thumbnail."));
+        return false;
+    }
+    sodium_memzero(sealed.data(), static_cast<size_t>(sealed.size()));
+    return true;
+}
+
+/** Read and authenticate a compact thumbnail without touching the original payload. */
+bool VaultStorage::readFileThumbnail(const SecureKey &masterKey,
+                                     const QString &fileId,
+                                     QByteArray *jpegData,
+                                     QString *error) const
+{
+    if (jpegData) {
+        if (!jpegData->isEmpty())
+            sodium_memzero(jpegData->data(), static_cast<size_t>(jpegData->size()));
+        jpegData->clear();
+    }
+    if (!jpegData || !masterKey.isValid() || !validFileId(fileId)) {
+        setError(error, QStringLiteral("Invalid key, output buffer, or file identifier."));
+        return false;
+    }
+
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    const QString path = QDir(m_vaultDirectory).filePath(
+        fileId + QStringLiteral(".sht"));
+    const QFileInfo info(path);
+    if (info.isSymLink() || !info.isFile() || info.size() <= 0 ||
+        info.size() > MaximumThumbnailBytes + 128) {
+        setError(error, QStringLiteral("The encrypted thumbnail is missing or invalid."));
+        return false;
+    }
+
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("Could not read the encrypted thumbnail."));
+        return false;
+    }
+    const QByteArray sealed = input.read(MaximumThumbnailBytes + 129);
+    if (sealed.isEmpty() || sealed.size() > MaximumThumbnailBytes + 128) {
+        setError(error, QStringLiteral("The encrypted thumbnail exceeds the permitted size."));
+        return false;
+    }
+
+    const QByteArray associatedData =
+        QByteArray("Stronghold/v1/thumbnail/") + fileId.toUtf8();
+    if (!CryptoManager::decryptRecord(masterKey, QByteArray(ThumbnailContext, 8),
+                                      associatedData, sealed, jpegData, error))
+        return false;
+    if (jpegData->isEmpty() || jpegData->size() > MaximumThumbnailBytes) {
+        sodium_memzero(jpegData->data(), static_cast<size_t>(jpegData->size()));
+        jpegData->clear();
+        setError(error, QStringLiteral("The decrypted thumbnail is invalid."));
         return false;
     }
     return true;
@@ -1543,6 +1669,12 @@ bool VaultStorage::removeFile(const SecureKey &masterKey,
         return false;
     if (QFile::exists(dataPath(fileId)) && !QFile::remove(dataPath(fileId))) {
         setError(error, QStringLiteral("The entry was removed, but encrypted data cleanup failed."));
+        return false;
+    }
+    const QString thumbnailPath = QDir(m_vaultDirectory).filePath(
+        fileId + QStringLiteral(".sht"));
+    if (QFile::exists(thumbnailPath) && !QFile::remove(thumbnailPath)) {
+        setError(error, QStringLiteral("The entry was removed, but encrypted thumbnail cleanup failed."));
         return false;
     }
     return true;
