@@ -1307,6 +1307,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         qInfo() << "Stronghold preview: decoded frame"
                 << frame.width() << "x" << frame.height()
                 << "pixel format" << frame.pixelFormat();
+        }
 
         // Qt 5.12 does not expose QVideoFrame::image(). Map the frame and
         // copy it before releasing decoder memory. Ubuntu Touch's MediaHub
