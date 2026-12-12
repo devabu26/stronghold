@@ -356,6 +356,7 @@ void VaultManagerTests::deletesImportedFileOnlyAfterExplicitRequest()
                                 QStringLiteral("text/plain"),
                                 QStringLiteral("Documents")),
              qPrintable(manager.lastError()));
+    QTRY_VERIFY(!manager.importInProgress());
     QCOMPARE(manager.files().size(), 1);
     const QString fileId = manager.files().first().toMap()
                                .value(QStringLiteral("id")).toString();
@@ -395,6 +396,7 @@ void VaultManagerTests::importsFileAndPreservesOriginal()
                                 QStringLiteral("application/octet-stream"),
                                 QStringLiteral("Documents")),
              qPrintable(manager.lastError()));
+    QTRY_VERIFY(!manager.importInProgress());
 
     // Import never deletes or modifies the user source file.
     QVERIFY(QFileInfo::exists(sourcePath));
@@ -515,6 +517,7 @@ void VaultManagerTests::createsNestedFoldersAndOrganisesImportedFiles()
                                 QStringLiteral("application/pdf"),
                                 QStringLiteral("Documents"), childId),
              qPrintable(manager.lastError()));
+    QTRY_VERIFY(!manager.importInProgress());
     QCOMPARE(manager.files().size(), 1);
     QCOMPARE(manager.files().first().toMap()
                  .value(QStringLiteral("folderId")).toString(), childId);
@@ -595,6 +598,7 @@ void VaultManagerTests::foldersRemainInTheirLibraryCategory()
                                 QStringLiteral("text/plain"),
                                 QStringLiteral("Documents"), QString()),
              qPrintable(manager.lastError()));
+    QTRY_VERIFY(!manager.importInProgress());
     const QString fileId = manager.files().first().toMap()
                                .value(QStringLiteral("id")).toString();
     QVERIFY(!manager.moveFileToFolder(fileId, photoFolderId));
@@ -647,6 +651,7 @@ void VaultManagerTests::allFoldersCanContainMixedCategories()
                                 QStringLiteral("image/jpeg"),
                                 QStringLiteral("Photos"), sharedFolderId),
              qPrintable(manager.lastError()));
+    QTRY_VERIFY(!manager.importInProgress());
 
     const QString videoPath = temporary.filePath(QStringLiteral("clip.mp4"));
     QFile video(videoPath);
@@ -657,6 +662,7 @@ void VaultManagerTests::allFoldersCanContainMixedCategories()
                                 QStringLiteral("video/mp4"),
                                 QStringLiteral("Videos"), sharedFolderId),
              qPrintable(manager.lastError()));
+    QTRY_VERIFY(!manager.importInProgress());
 
     const QString documentPath = temporary.filePath(QStringLiteral("notes.pdf"));
     QFile document(documentPath);
@@ -667,6 +673,7 @@ void VaultManagerTests::allFoldersCanContainMixedCategories()
                                 QStringLiteral("application/pdf"),
                                 QStringLiteral("Documents"), sharedFolderId),
              qPrintable(manager.lastError()));
+    QTRY_VERIFY(!manager.importInProgress());
 
     QCOMPARE(manager.files().size(), 3);
     for (const QVariant &value : manager.files()) {
@@ -710,6 +717,7 @@ void VaultManagerTests::opensPhotoAsTransientDataUrl()
                                 QStringLiteral("image/png"),
                                 QStringLiteral("Photos"), QString()),
              qPrintable(manager.lastError()));
+    QTRY_VERIFY(!manager.importInProgress());
     const QString fileId = manager.files().first().toMap()
                                .value(QStringLiteral("id")).toString();
 
@@ -739,6 +747,7 @@ void VaultManagerTests::rejectsPlaybackForPhoto()
     QVERIFY(manager.importFile(imagePath, QStringLiteral("sample.png"),
                                QStringLiteral("image/png"),
                                QStringLiteral("Photos"), QString()));
+    QTRY_VERIFY(!manager.importInProgress());
 
     const QString fileId = manager.files().first().toMap()
                                .value(QStringLiteral("id")).toString();
