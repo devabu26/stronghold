@@ -3403,9 +3403,10 @@ void VaultManager::handleFilePreviewReady(const QString &fileId,
                                           quint64 generation,
                                           const QString &dataUrl)
 {
-    m_filePreviewQueued.remove(kind + QLatin1Char(':') + fileId);
+    // An old vault's callback must not remove a same-ID job queued after unlock.
     if (generation != m_filePreviewGeneration || !isUnlocked())
         return;
+    m_filePreviewQueued.remove(kind + QLatin1Char(':') + fileId);
     emit filePreviewReady(fileId, kind, dataUrl);
 }
 
