@@ -3266,10 +3266,7 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
     it->headersSent = true;
     it->offset = firstByte;
     it->remaining = requestParts.at(0) == "HEAD" ? 0 : contentLength;
-    it->nextReadOffset = firstByte;
-    it->nextReadRemaining = it->remaining;
-    it->readAheadCount = 0;
-    it->readyRanges.clear();
+    it->readPending = false;
     if (it->remaining == 0)
         socket->disconnectFromHost();
     else
