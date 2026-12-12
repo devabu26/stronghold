@@ -16,6 +16,7 @@
 #include <QQueue>
 #include <QSet>
 #include <QHash>
+#include <QMap>
 #include <QElapsedTimer>
 #include <QThreadPool>
 #include <QString>
@@ -301,8 +302,16 @@ private:
     QSet<QString> m_videoPreviewQueued;
     struct PlaybackClientState {
         QByteArray request;
+        // offset/remaining track bytes accepted by the HTTP socket. The
+        // separate read cursor allows two authenticated records to be queued
+        // ahead without changing the order in which plaintext is delivered.
         qint64 offset = 0;
         qint64 remaining = 0;
+        qint64 nextReadOffset = 0;
+        qint64 nextReadRemaining = 0;
+        int readAheadCount = 0;
+        qint64 pendingWriteOffset = 0;
+        QMap<qint64, std::shared_ptr<PlaybackPlaintext>> readyRanges;
         qint64 bytesWritten = 0;
         qint64 lastReportedBytes = 0;
         qint64 lastReportMs = 0;
@@ -336,7 +345,6 @@ private:
         bool lastQueueHigh = false;
         QElapsedTimer transferTimer;
         bool headersSent = false;
-        bool readPending = false;
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
     VideoOutputSource *m_playbackVideoSource = nullptr;
