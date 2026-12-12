@@ -77,6 +77,10 @@ Item {
         MouseArea {
             anchors.fill: parent
             z: 1
+            // VideoViewer remains instantiated while the main screen is shown.
+            // Disable this full-viewport hit area when the viewer is closed so
+            // it cannot intercept touches intended for the rest of the app.
+            enabled: root.opened
             onClicked: root.controlsVisible = !root.controlsVisible
         }
 
