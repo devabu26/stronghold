@@ -1637,13 +1637,13 @@ MainView {
 
     // Keep the preview player's VideoOutput attached to a real, on-window
     // surface. MediaHub can report PlayingState and 100% buffering while
-    // silently withholding decoded frames if this surface is only a tiny
-    // off-screen item. A full-window surface mirrors the working main player;
-    // its very low opacity and negative stacking order keep it unobtrusive.
+    // silently withholding decoded frames if this surface is tiny or hidden
+    // behind the MainView background. Keep it in the normal scene-graph layer
+    // (not negative z); its near-transparent output stays visually unobtrusive.
     VideoOutput {
         id: previewVideoOutput
         anchors.fill: parent
-        z: -1
+        z: 0
         opacity: 0.01
         visible: !videoViewer.opened
         source: VaultManager.previewVideoSource
