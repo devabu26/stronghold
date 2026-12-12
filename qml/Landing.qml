@@ -763,7 +763,7 @@ MainView {
 
     function moveSelectedObjects(destinationId) {
         if (!root.destinationIsAllowed(destinationId)) {
-            root.showImportMessage(i18n.tr("A selected folder cannot be moved into itself or its descendants."))
+            root.showImportMessage(i18n.tr("The selected items cannot be moved to that destination. Check the folder hierarchy and category compatibility."))
             return false
         }
         var movedCount = 0
