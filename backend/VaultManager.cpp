@@ -1231,9 +1231,22 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                                    << "target" << targetPositionMs
                                    << "duration" << durationMs;
 
-                        // Stop the stalled seek, rewind, and let MediaHub decode
-                        // sequentially. Extend the deadline enough to reach the
-                        // midpoint plus a small allowance for frame delivery.
+                        // Prefer a frame captured before the seek. On affected
+                        // WebM files, stopping/restarting MediaHub can leave the
+                        // player at 1 ms without delivering another frame.
+                        if (!m_videoPreviewFallbackJpeg.isEmpty()) {
+                            const QString fallbackUrl =
+                                QStringLiteral("data:image/jpeg;base64,") +
+                                QString::fromLatin1(
+                                    m_videoPreviewFallbackJpeg.toBase64());
+                            qWarning() << "Stronghold preview: midpoint seek failed;"
+                                          " using retained opening-frame fallback";
+                            finishVideoPreview(fallbackUrl);
+                            return;
+                        }
+
+                        // No frame was available before the seek, so retain the
+                        // sequential-decode recovery for this short clip.
                         m_videoPlayer->stop();
                         m_videoPlayer->setPosition(0);
                         m_videoPlayer->play();
@@ -1278,14 +1291,17 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                     << "pixel format" << frame.pixelFormat();
         }
 
-        // Ignore opening frames and wait until the asynchronous seek has
-        // reached the requested midpoint before extracting the thumbnail.
-        if (m_videoPreviewTargetPositionMs < 0 ||
+        // Keep the first decodable frame as a recovery poster while waiting
+        // for duration discovery or a midpoint seek. Some MediaHub WebM
+        // pipelines deliver opening frames, then stop producing frames after
+        // a seek; retaining one lets the preview still populate its cache.
+        const bool beforeTarget =
+            m_videoPreviewTargetPositionMs < 0 ||
             (m_videoPreviewTargetPositionMs > 0 &&
-             m_videoPlayer->position() + 500 < m_videoPreviewTargetPositionMs))
-            return;
+             m_videoPlayer->position() + 500 < m_videoPreviewTargetPositionMs);
 
-        qInfo() << "Stronghold preview: decoded frame accepted"
+        if (!beforeTarget) {
+            qInfo() << "Stronghold preview: decoded frame accepted"
                 << "position" << m_videoPlayer->position()
                 << "target" << m_videoPreviewTargetPositionMs;
         qInfo() << "Stronghold preview: decoded frame"
@@ -1361,6 +1377,22 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         if (output.open(QIODevice::WriteOnly) && thumbnail.save(&output, "JPG", 78))
             dataUrl = QStringLiteral("data:image/jpeg;base64,")
                 + QString::fromLatin1(jpeg.toBase64());
+        if (beforeTarget) {
+            // Keep only the first valid fallback frame; later frames would
+            // merely replace it with another opening frame. The buffer is
+            // wiped when a midpoint frame succeeds or this preview finishes.
+            if (!jpeg.isEmpty() && m_videoPreviewFallbackJpeg.isEmpty()) {
+                m_videoPreviewFallbackJpeg = jpeg;
+                qInfo() << "Stronghold preview: retained opening-frame fallback"
+                        << "bytes" << jpeg.size()
+                        << "position" << m_videoPlayer->position()
+                        << "target" << m_videoPreviewTargetPositionMs;
+            }
+            if (!jpeg.isEmpty())
+                sodium_memzero(jpeg.data(), static_cast<size_t>(jpeg.size()));
+            return;
+        }
+
         if (!jpeg.isEmpty())
             sodium_memzero(jpeg.data(), static_cast<size_t>(jpeg.size()));
         finishVideoPreview(dataUrl);
@@ -3567,6 +3599,11 @@ void VaultManager::startNextVideoPreview()
     // full playback. This also removes the old 64 MiB preview size ceiling.
     m_activeVideoPreviewSize = sourceSize;
     m_videoPreviewTargetPositionMs = -1;
+    if (!m_videoPreviewFallbackJpeg.isEmpty()) {
+        sodium_memzero(m_videoPreviewFallbackJpeg.data(),
+                       static_cast<size_t>(m_videoPreviewFallbackJpeg.size()));
+        m_videoPreviewFallbackJpeg.clear();
+    }
 
     if (!mimeType.startsWith(QStringLiteral("video/"), Qt::CaseInsensitive)) {
         QMimeDatabase mimeDatabase;
@@ -3626,6 +3663,12 @@ void VaultManager::finishVideoPreview(const QString &dataUrl, bool persistThumbn
         return;
 
     const QString fileId = m_activeVideoPreviewId;
+    // A completed preview no longer needs its temporary plaintext fallback.
+    if (!m_videoPreviewFallbackJpeg.isEmpty()) {
+        sodium_memzero(m_videoPreviewFallbackJpeg.data(),
+                       static_cast<size_t>(m_videoPreviewFallbackJpeg.size()));
+        m_videoPreviewFallbackJpeg.clear();
+    }
     // Persist a valid decoded poster as the same encrypted sidecar used by
     // photo/document previews. Cache failures never affect preview display.
     static const QString jpegPrefix =
