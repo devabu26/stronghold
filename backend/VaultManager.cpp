@@ -3345,7 +3345,7 @@ bool VaultManager::requestFilePreview(const QString &fileId, const QString &kind
         break;
     }
     if (!found)
-        return false;
+        return true;
 
     // Keep concurrent source buffers bounded on mobile hardware.
     const qint64 maximumSize = kind == QStringLiteral("photo")
@@ -3356,7 +3356,7 @@ bool VaultManager::requestFilePreview(const QString &fileId, const QString &kind
                                                  Qt::CaseInsensitive) == 0)
             ? MaximumPdfBytes : MaximumTextDocumentBytes);
     if (sourceSize <= 0 || sourceSize > maximumSize)
-        return false;
+        return true;
 
     const QString queueKey = kind + QLatin1Char(':') + fileId;
     if (m_filePreviewQueued.contains(queueKey))
@@ -3371,7 +3371,7 @@ bool VaultManager::requestFilePreview(const QString &fileId, const QString &kind
     QString error;
     if (!CryptoManager::cloneKey(m_masterKey, &workerKey, &error)) {
         qWarning() << "Stronghold: could not prepare background preview key:" << error;
-        return false;
+        return true;
     }
 
     m_filePreviewQueued.insert(queueKey);
