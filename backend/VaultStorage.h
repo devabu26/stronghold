@@ -132,6 +132,11 @@ public:
      * Authenticate every encrypted payload without exporting plaintext.
      * The optional counters are written only after the entire vault verifies.
      */
+    /** Authenticate one encrypted payload without scanning other vault files. */
+    bool verifyFileIntegrity(const SecureKey &masterKey, const QString &fileId,
+                             qint64 expectedPlaintextSize,
+                             QString *error = nullptr) const;
+
     bool verifyIntegrity(const SecureKey &masterKey,
                          qint64 *verifiedFiles = nullptr,
                          qint64 *verifiedBytes = nullptr,
