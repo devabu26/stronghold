@@ -3127,6 +3127,29 @@ void VaultManager::requestVideoPreview(const QString &fileId)
     startNextVideoPreview();
 }
 
+void VaultManager::prioritizeVideoPreviews(const QStringList &orderedFileIds)
+{
+    // Keep the active decoder untouched. Reorder only waiting previews, then
+    // append queued items that are absent from the latest viewport snapshot.
+    QQueue<QString> reordered;
+    QSet<QString> added;
+    for (const QString &fileId : orderedFileIds) {
+        if (fileId.isEmpty() || fileId == m_activeVideoPreviewId ||
+            added.contains(fileId) || !m_pendingVideoPreviewIds.contains(fileId))
+            continue;
+        reordered.enqueue(fileId);
+        added.insert(fileId);
+    }
+    for (const QString &fileId : m_pendingVideoPreviewIds) {
+        if (fileId.isEmpty() || fileId == m_activeVideoPreviewId ||
+            added.contains(fileId))
+            continue;
+        reordered.enqueue(fileId);
+        added.insert(fileId);
+    }
+    m_pendingVideoPreviewIds = reordered;
+}
+
 void VaultManager::startNextVideoPreview()
 {
     if (!ensureActiveStorageAvailable() || !m_activeVideoPreviewId.isEmpty() || !isUnlocked() ||
