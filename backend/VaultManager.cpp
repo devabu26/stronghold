@@ -3496,6 +3496,28 @@ void VaultManager::startNextVideoPreview()
     const QString fileId = m_pendingVideoPreviewIds.dequeue();
     m_activeVideoPreviewId = fileId;
 
+    // Reuse a previously generated encrypted video poster before starting
+    // MediaHub. Invalid or unauthenticated sidecars fall through to decoding.
+    QByteArray cachedPoster;
+    if (m_activeStorage->readFileThumbnail(m_masterKey, fileId,
+                                           &cachedPoster, nullptr)) {
+        QImage cachedImage = QImage::fromData(cachedPoster, "JPG");
+        if (!cachedImage.isNull()) {
+            const QString cachedUrl =
+                QStringLiteral("data:image/jpeg;base64,") +
+                QString::fromLatin1(cachedPoster.toBase64());
+            sodium_memzero(cachedImage.bits(),
+                           static_cast<size_t>(cachedImage.sizeInBytes()));
+            sodium_memzero(cachedPoster.data(),
+                           static_cast<size_t>(cachedPoster.size()));
+            finishVideoPreview(cachedUrl);
+            return;
+        }
+    }
+    if (!cachedPoster.isEmpty())
+        sodium_memzero(cachedPoster.data(),
+                       static_cast<size_t>(cachedPoster.size()));
+
     // MediaHub on Ubuntu Touch rejects QIODevice-backed media with an empty
     // URI. Serve the decrypted preview from the same loopback-only HTTP
     // mechanism used by full playback instead.
@@ -3581,6 +3603,23 @@ void VaultManager::finishVideoPreview(const QString &dataUrl)
         return;
 
     const QString fileId = m_activeVideoPreviewId;
+    // Persist a valid decoded poster as the same encrypted sidecar used by
+    // photo/document previews. Cache failures never affect preview display.
+    static const QString jpegPrefix =
+        QStringLiteral("data:image/jpeg;base64,");
+    if (m_activeStorage && isUnlocked() &&
+        dataUrl.startsWith(jpegPrefix)) {
+        QByteArray jpeg = QByteArray::fromBase64(
+            dataUrl.mid(jpegPrefix.size()).toLatin1());
+        QImage poster = QImage::fromData(jpeg, "JPG");
+        if (!poster.isNull()) {
+            m_activeStorage->writeFileThumbnail(m_masterKey, fileId, jpeg, nullptr);
+            sodium_memzero(poster.bits(),
+                           static_cast<size_t>(poster.sizeInBytes()));
+        }
+        if (!jpeg.isEmpty())
+            sodium_memzero(jpeg.data(), static_cast<size_t>(jpeg.size()));
+    }
     m_videoPreviewTimeout->stop();
     m_videoPlayer->stop();
     m_videoPlayer->setMedia(QMediaContent());
