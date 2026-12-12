@@ -13,6 +13,8 @@ Item {
 
     property bool opened: false
     property string fileName: ""
+    // Controls reappear whenever a video is opened; tapping the picture toggles them.
+    property bool controlsVisible: true
 
     signal closeRequested()
 
@@ -29,6 +31,8 @@ Item {
     }
 
     onOpenedChanged: {
+        if (opened)
+            controlsVisible = true
         console.log("Stronghold video UI: viewer opened =", opened,
                     "output visible =", videoOutput.visible,
                     "output size =", videoOutput.width, "x", videoOutput.height)
@@ -68,6 +72,14 @@ Item {
                 "Stronghold video UI: VideoOutput visible =", visible)
         }
 
+        // This hit area sits above the video but below the control layer.
+        // Tapping the picture toggles the controls without intercepting buttons.
+        MouseArea {
+            anchors.fill: parent
+            z: 1
+            onClicked: root.controlsVisible = !root.controlsVisible
+        }
+
         // Keep the video viewport free of diagnostic graphics. Even a
         // transparent full-screen item adds another scene-graph node over
         // the video and can complicate presentation on mobile GPUs.
@@ -78,7 +90,7 @@ Item {
     // over the video, reducing full-screen composition work.
     Item {
         anchors.fill: parent
-        visible: root.opened
+        visible: root.opened && root.controlsVisible
         z: 1
 
         Rectangle {
