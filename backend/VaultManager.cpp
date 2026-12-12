@@ -3398,6 +3398,10 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         m_activeVaultPath, sourceFileId, sourcePlaintextSize, requestedOffset,
         chunkSize, generation, socket, std::move(workerKey),
         std::move(completion)));
+
+    // Fill the second bounded slot immediately. The single-threaded pool runs
+    // these reads sequentially, avoiding contention on VaultStorage's lock.
+    pumpPlaybackClient(socket);
 }
 
 void VaultManager::finishPlaybackRange(
