@@ -3287,6 +3287,10 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // range stays in readyRanges and resumes at the next bytesWritten signal.
     auto ready = it->readyRanges.find(it->offset);
     if (ready != it->readyRanges.end()) {
+        // Respect the same socket high-water mark while flushing completed
+        // ranges; bytesWritten will call us again as MediaHub drains the queue.
+        if (socket->bytesToWrite() >= 8 * 1024 * 1024)
+            return;
         const std::shared_ptr<PlaybackPlaintext> plaintext = ready.value();
         if (!plaintext || plaintext->bytes.isEmpty()) {
             socket->abort();
