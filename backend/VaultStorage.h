@@ -98,6 +98,13 @@ public:
                                 QByteArray *plaintext,
                                 QString *error = nullptr) const;
 
+    /** Store a small JPEG thumbnail as an independently authenticated encrypted sidecar. */
+    bool writeFileThumbnail(const SecureKey &masterKey, const QString &fileId,
+                            const QByteArray &jpegData, QString *error = nullptr);
+    /** Read and authenticate a previously stored encrypted thumbnail. */
+    bool readFileThumbnail(const SecureKey &masterKey, const QString &fileId,
+                           QByteArray *jpegData, QString *error = nullptr) const;
+
     /** Decrypt one payload into a caller-owned memory buffer for transient preview decoding. */
     bool readFileToMemory(const SecureKey &masterKey, const QString &fileId,
                           QByteArray *plaintext, QString *error = nullptr) const;
