@@ -692,6 +692,40 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     });
     m_playbackPlayer->setVolume(100);
     m_playbackPlayer->setMuted(false);
+
+    // WebM seeking on some Ubuntu Touch MediaHub builds reports success but
+    // leaves the demuxer at its original timestamp. Supervise a sequential
+    // decode fallback without adding a frame probe to normal playback.
+    m_playbackSeekTimer = new QTimer(this);
+    m_playbackSeekTimer->setInterval(100);
+    connect(m_playbackSeekTimer, &QTimer::timeout, this, [this]() {
+        if (!m_playbackSeekFallbackActive || !m_playbackPlayer)
+            return;
+
+        const qint64 position = m_playbackPlayer->position();
+        if (position >= m_playbackSeekTargetMs - 500) {
+            m_playbackSeekTimer->stop();
+            m_playbackSeekFallbackActive = false;
+            qInfo() << "Stronghold video: WebM sequential seek reached target"
+                    << position << "ms target" << m_playbackSeekTargetMs;
+            if (m_playbackSeekRestorePaused)
+                m_playbackPlayer->pause();
+            return;
+        }
+
+        // Include the time needed to decode from the beginning to the target.
+        if (m_playbackSeekClock.elapsed() >
+                m_playbackSeekTargetMs + 30000) {
+            m_playbackSeekTimer->stop();
+            m_playbackSeekFallbackActive = false;
+            qWarning() << "Stronghold video: WebM sequential seek timed out"
+                       << "position" << position
+                       << "target" << m_playbackSeekTargetMs;
+            if (m_playbackSeekRestorePaused)
+                m_playbackPlayer->pause();
+        }
+    });
+
     // Report MediaHub's buffering transitions separately from decoded-frame
     // timing. This is observational only and does not alter playback policy.
     connect(m_playbackPlayer, &QMediaPlayer::bufferStatusChanged,
@@ -2552,11 +2586,60 @@ void VaultManager::toggleVideoPlayback()
 
 void VaultManager::seekVideoPlayback(qint64 positionMs)
 {
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || m_activePlaybackFileId.isEmpty())
+    if (!ensureActiveStorageAvailable() || !isUnlocked() ||
+        m_activePlaybackFileId.isEmpty() || !m_playbackPlayer)
         return;
+
     const qint64 bounded = qBound<qint64>(0, positionMs,
                                           m_playbackPlayer->duration());
+
+    // A new user seek supersedes any pending native-seek check or fallback.
+    ++m_playbackSeekGeneration;
+    if (m_playbackSeekTimer)
+        m_playbackSeekTimer->stop();
+    m_playbackSeekFallbackActive = false;
+    m_playbackSeekTargetMs = bounded;
+    m_playbackSeekRestorePaused =
+        m_playbackPlayer->state() == QMediaPlayer::PausedState;
+
+    // Keep native timestamp seeking for formats whose backend handles it.
     m_playbackPlayer->setPosition(bounded);
+    if (m_playbackExtension.compare(QStringLiteral("webm"),
+                                    Qt::CaseInsensitive) != 0 ||
+        bounded <= 0)
+        return;
+
+    const quint64 seekGeneration = m_playbackSeekGeneration;
+    const QString fileId = m_activePlaybackFileId;
+
+    // Give MediaHub 2.5 seconds to complete its normal WebM seek first.
+    QTimer::singleShot(2500, this, [this, seekGeneration, fileId, bounded]() {
+        if (seekGeneration != m_playbackSeekGeneration ||
+            fileId != m_activePlaybackFileId || !m_playbackPlayer)
+            return;
+
+        const qint64 current = m_playbackPlayer->position();
+        if (qAbs(current - bounded) <= 1000) {
+            qInfo() << "Stronghold video: native WebM seek completed"
+                    << current << "ms";
+            return;
+        }
+
+        qWarning() << "Stronghold video: native WebM seek stalled;"
+                      " restarting and decoding forward"
+                   << "position" << current << "target" << bounded;
+
+        // MediaHub can claim WebM is seekable while its demuxer remains at
+        // the old position. Reopen from zero and decode forward. The source
+        // remains encrypted at rest; no plaintext file is written to disk.
+        m_playbackPlayer->stop();
+        m_playbackPlayer->setPosition(0);
+        m_playbackSeekFallbackActive = true;
+        m_playbackSeekClock.start();
+        m_playbackPlayer->play();
+        if (m_playbackSeekTimer)
+            m_playbackSeekTimer->start();
+    });
 }
 
 void VaultManager::stopVideoPlayback()
@@ -2567,6 +2650,10 @@ void VaultManager::stopVideoPlayback()
 void VaultManager::clearVideoPlayback()
 {
     ++m_playbackGeneration;
+    ++m_playbackSeekGeneration;
+    m_playbackSeekFallbackActive = false;
+    if (m_playbackSeekTimer)
+        m_playbackSeekTimer->stop();
     // Detach the player before closing the private HTTP endpoint.
     m_activePlaybackFileId.clear();
     m_activePlaybackSize = 0;
