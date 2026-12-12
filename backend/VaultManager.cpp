@@ -505,6 +505,63 @@ private:
     Completion m_completion;
 };
 
+/**
+ * Verify a newly imported payload against the complete authenticated vault
+ * away from the UI thread. The task owns a separate guarded key copy and a
+ * storage object, so it never accesses VaultManager's live storage or key.
+ * If verification fails, it removes the just-imported payload before reporting
+ * the failure; a failed rollback is surfaced to the user for manual recovery.
+ */
+class IntegrityVerificationTask final : public QRunnable
+{
+public:
+    using Progress = std::function<void(quint64, qint64, qint64)>;
+    using Completion = std::function<void(
+        quint64, bool, const QString &, const QString &)>;
+
+    IntegrityVerificationTask(QString vaultPath, QString fileId,
+                              SecureKey key, quint64 generation,
+                              Progress progress, Completion completion)
+        : m_vaultPath(std::move(vaultPath)),
+          m_fileId(std::move(fileId)),
+          m_key(std::move(key)),
+          m_generation(generation),
+          m_progress(std::move(progress)),
+          m_completion(std::move(completion))
+    {
+        setAutoDelete(true);
+    }
+
+    void run() override
+    {
+        VaultStorage storage(m_vaultPath);
+        QString error;
+        const bool verified = storage.verifyIntegrity(
+            m_key, nullptr, nullptr, &error,
+            [this](qint64 completed, qint64 total) {
+                // Avoid flooding the GUI event queue for vaults containing
+                // many small files while still keeping progress visibly live.
+                if (completed == total || completed % 10 == 0)
+                    m_progress(m_generation, completed, total);
+            });
+
+        QString rollbackError;
+        if (!verified)
+            storage.removeFile(m_key, m_fileId, &rollbackError);
+
+        m_completion(m_generation, verified, error, rollbackError);
+        // m_key is wiped by SecureKey when this task is destroyed.
+    }
+
+private:
+    QString m_vaultPath;
+    QString m_fileId;
+    SecureKey m_key;
+    quint64 m_generation = 0;
+    Progress m_progress;
+    Completion m_completion;
+};
+
 } // namespace
 
 VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
@@ -515,6 +572,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
 {
     // Serialise range jobs to bound CPU use, storage-lock contention and key copies.
     m_playbackReadPool.setMaxThreadCount(1);
+    // Only one integrity scan runs at a time; imports are already serialised.
+    m_importVerificationPool.setMaxThreadCount(1);
 
     // Store the removable-media choice in an explicit file under the app's
     // private data directory. This avoids relying on platform-default
@@ -1023,7 +1082,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
 
 VaultManager::~VaultManager()
 {
-    // Ensure no worker or queued completion can outlive the manager.
+    // Wait for background work before the manager's key and storage state die.
+    m_importVerificationPool.waitForDone();
     m_playbackReadPool.waitForDone();
     lockVault();
 }
@@ -3322,7 +3382,6 @@ bool VaultManager::importFile(const QString &sourcePath,
 
     const QString canonicalSource = sourceInfo.canonicalFilePath();
     beginImportProgress(QStringLiteral("Encrypting %1").arg(storedDisplayName), sourceInfo.size());
-    struct ImportProgressCleanup { VaultManager *manager; ~ImportProgressCleanup() { manager->endImportProgress(); } } progressCleanup{this};
     QString fileId;
     QString error;
     if (!m_activeStorage->importFile(m_masterKey, canonicalSource,
@@ -3330,35 +3389,87 @@ bool VaultManager::importFile(const QString &sourcePath,
                                      category, folderId, &fileId, &error,
                                      [this](qint64 bytes) { updateImportProgress(bytes); })) {
         setError(error);
+        endImportProgress();
         return false;
     }
 
-    // Do not tell the UI that an import is complete until every encrypted
-    // payload authenticates and the decrypted byte counts match the index.
-    m_importProgress = -1; m_importStatus = QStringLiteral("Verifying encrypted import…");
-    emit importProgressChanged(); QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    qint64 verifiedFiles = 0;
-    qint64 verifiedBytes = 0;
-    if (!m_activeStorage->verifyIntegrity(m_masterKey,
-                                          &verifiedFiles, &verifiedBytes, &error)) {
+    // Verification can read and decrypt the entire vault, so never run it on
+    // the UI thread. Clone the key into guarded memory for the worker; the
+    // active vault key remains owned exclusively by VaultManager.
+    SecureKey verificationKey;
+    if (!CryptoManager::cloneKey(m_masterKey, &verificationKey, &error)) {
         QString rollbackError;
         if (!m_activeStorage->removeFile(m_masterKey, fileId, &rollbackError)) {
-            setError(QStringLiteral("Import verification failed (%1). The encrypted copy remains stored as an unverified item (%2).")
+            setError(QStringLiteral("Could not prepare import verification (%1). The encrypted copy remains stored as an unverified item (%2).")
                          .arg(error, fileId));
         } else {
-            setError(QStringLiteral("Import verification failed; the incomplete import was removed. %1")
+            setError(QStringLiteral("Could not prepare import verification; the incomplete import was removed. %1")
                          .arg(error));
         }
+        endImportProgress();
         return false;
     }
 
-    if (!refreshFiles()) {
-        // The import itself is verified. Keep it stored if only the UI refresh
-        // failed; a later refresh can recover the visible list. If the SD card
-        // disappeared, refreshFiles() locks the vault and this import is not
-        // reported as a successful live operation.
-        return isUnlocked();
-    }
+    const quint64 generation = ++m_importVerificationGeneration;
+    const QString vaultPath = m_activeVaultPath;
+    m_importProgress = 0;
+    m_importStatus = QStringLiteral("Verifying encrypted import…");
+    emit importProgressChanged();
+
+    // All worker-to-UI updates are queued and generation-checked. This keeps
+    // the interface responsive and discards stale callbacks after shutdown.
+    QPointer<VaultManager> guard(this);
+    auto progress = [guard](quint64 taskGeneration, qint64 completed, qint64 total) {
+        if (!guard)
+            return;
+        QMetaObject::invokeMethod(guard.data(),
+            [guard, taskGeneration, completed, total]() {
+                if (!guard || taskGeneration != guard->m_importVerificationGeneration ||
+                    !guard->m_importInProgress)
+                    return;
+                guard->m_importProgress = total > 0
+                    ? int((completed * 100) / total) : 100;
+                guard->m_importStatus = QStringLiteral("Verifying vault: %1 of %2 files")
+                    .arg(completed).arg(total);
+                emit guard->importProgressChanged();
+            }, Qt::QueuedConnection);
+    };
+    auto completion = [guard](quint64 taskGeneration, bool verified,
+                              const QString &verificationError,
+                              const QString &rollbackError) {
+        if (!guard)
+            return;
+        QMetaObject::invokeMethod(guard.data(),
+            [guard, taskGeneration, verified, verificationError, rollbackError]() {
+                if (!guard || taskGeneration != guard->m_importVerificationGeneration ||
+                    !guard->m_importInProgress)
+                    return;
+
+                if (!verified) {
+                    if (!rollbackError.isEmpty()) {
+                        guard->setError(QStringLiteral(
+                            "Import verification failed (%1). The encrypted copy remains stored as an unverified item; rollback also failed: %2")
+                            .arg(verificationError, rollbackError));
+                    } else {
+                        guard->setError(QStringLiteral(
+                            "Import verification failed; the incomplete import was removed. %1")
+                            .arg(verificationError));
+                    }
+                } else if (!guard->refreshFiles()) {
+                    // A verified import remains stored if only the visible
+                    // metadata refresh fails. The next refresh can recover it.
+                }
+
+                guard->endImportProgress();
+            }, Qt::QueuedConnection);
+    };
+
+    m_importVerificationPool.start(new IntegrityVerificationTask(
+        vaultPath, fileId, std::move(verificationKey), generation,
+        std::move(progress), std::move(completion)));
+
+    // true means the import was stored and background verification started;
+    // importInProgress remains true until the final verification callback.
     return true;
 }
 
