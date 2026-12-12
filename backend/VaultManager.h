@@ -323,32 +323,6 @@ private:
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
     VideoOutputSource *m_playbackVideoSource = nullptr;
-    // Temporary playback-only probe: count decoded frames without mapping or copying them.
-    QVideoProbe *m_playbackProbe = nullptr;
-    QTimer *m_playbackFrameReportTimer = nullptr;
-    QTimer *m_playbackSurfaceReportTimer = nullptr;
-    QElapsedTimer m_playbackFrameClock;
-    QElapsedTimer m_playbackFrameReportClock;
-    qint64 m_playbackLastFrameMs = -1;
-    qint64 m_playbackFrameGapTotalMs = 0;
-    qint64 m_playbackFrameGapMaxMs = 0;
-    qint64 m_playbackFrameCount = 0;
-    // Compare frame presentation timestamps with wall-clock probe arrival gaps.
-    // QVideoFrame timestamps are expressed in microseconds; -1 means unavailable.
-    qint64 m_playbackLastFramePtsUs = -1;
-    qint64 m_playbackPtsGapTotalUs = 0;
-    qint64 m_playbackPtsGapMaxUs = 0;
-    qint64 m_playbackPtsFrameCount = 0;
-    qint64 m_playbackValidPtsCount = 0;
-    qint64 m_playbackInvalidPtsCount = 0;
-    qint64 m_playbackPtsDiscontinuities = 0;
-    int m_playbackFrameWidth = 0;
-    int m_playbackFrameHeight = 0;
-    int m_playbackPixelFormat = -1;
-    // Last decoded frame's storage/presentation metadata; sampled without mapping it.
-    int m_playbackFrameHandleType = -1;
-    int m_playbackFrameFieldType = -1;
-    bool m_playbackFrameMapped = false;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     QByteArray m_playbackToken;
