@@ -2422,7 +2422,6 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
             if (window) {
                 qInfo() << "Stronghold video: window diagnostic"
                         << "control" << window->metaObject()->className()
-                        << "active" << window->isActive()
                         << "native window id" << quintptr(window->winId())
                         << "native size" << window->nativeSize()
                         << "display rect" << window->displayRect();
