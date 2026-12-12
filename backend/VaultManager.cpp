@@ -2415,8 +2415,15 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
             if (control)
                 service->releaseControl(control);
 
+            // Mark both sides of requestControl(): on this backend the
+            // renderer query can return no control, so determine whether the
+            // native-window query returns, returns null, or stalls.
+            qInfo() << "Stronghold video: window diagnostic: requesting control";
             QMediaControl *windowControl =
                 service->requestControl(QVideoWindowControl_iid);
+            qInfo() << "Stronghold video: window diagnostic: request returned"
+                    << static_cast<const void *>(windowControl);
+
             QVideoWindowControl *window =
                 qobject_cast<QVideoWindowControl *>(windowControl);
             if (window) {
@@ -2430,6 +2437,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
             }
             if (windowControl)
                 service->releaseControl(windowControl);
+            qInfo() << "Stronghold video: window diagnostic: inspection complete";
             return;
         }
 
