@@ -23,6 +23,10 @@
 #include <QAbstractVideoSurface>
 #include <QVideoSurfaceFormat>
 #include <QTimer>
+#include <QThreadPool>
+#include <QRunnable>
+#include <QMetaObject>
+#include <QPointer>
 #include <QImage>
 #include <QImageReader>
 #include <QFile>
@@ -68,6 +72,20 @@
 #include <utility>
 
 namespace Stronghold {
+
+/** Owns a decrypted range and wipes it even if a queued callback is discarded. */
+class PlaybackPlaintext final
+{
+public:
+    QByteArray bytes;
+    qint64 elapsedMs = 0;
+    ~PlaybackPlaintext()
+    {
+        if (!bytes.isEmpty())
+            sodium_memzero(bytes.data(), static_cast<size_t>(bytes.size()));
+    }
+};
+
 namespace {
 
 /**
@@ -429,6 +447,60 @@ struct ZipMemberInfo
     bool directory = false;
     qint64 size = 0;
 };
+/**
+ * Read and authenticate one bounded SHS2 range away from the GUI thread.
+ * The task owns an independent guarded key allocation and storage object. It
+ * never touches a socket; completion is marshalled back to the manager thread.
+ */
+class PlaybackRangeTask final : public QRunnable
+{
+public:
+    using Completion = std::function<void(
+        QTcpSocket *, quint64, qint64,
+        const std::shared_ptr<PlaybackPlaintext> &, const QString &)>;
+
+    PlaybackRangeTask(QString vaultPath, QString fileId, qint64 fileSize,
+                      qint64 offset, qint64 length, quint64 generation,
+                      QTcpSocket *socket, SecureKey key, Completion completion)
+        : m_vaultPath(std::move(vaultPath)), m_fileId(std::move(fileId)),
+          m_fileSize(fileSize), m_offset(offset), m_length(length),
+          m_generation(generation), m_socket(socket), m_key(std::move(key)),
+          m_completion(std::move(completion))
+    {
+        setAutoDelete(true);
+    }
+
+    void run() override
+    {
+        auto plaintext = std::make_shared<PlaybackPlaintext>();
+        QString error;
+        QElapsedTimer timer;
+        timer.start();
+        VaultStorage storage(m_vaultPath);
+        const bool ok = storage.readFileRangeKnownSize(
+            m_key, m_fileId, m_fileSize, m_offset, m_length,
+            &plaintext->bytes, &error);
+        plaintext->elapsedMs = timer.elapsed();
+        if (!ok || plaintext->bytes.size() != m_length) {
+            if (error.isEmpty())
+                error = QStringLiteral("The authenticated playback range was incomplete.");
+            plaintext->bytes.clear();
+        }
+        // m_key is destroyed with this task, wiping the worker's guarded copy.
+        m_completion(m_socket, m_generation, m_offset, plaintext, error);
+    }
+
+private:
+    QString m_vaultPath;
+    QString m_fileId;
+    qint64 m_fileSize = 0;
+    qint64 m_offset = 0;
+    qint64 m_length = 0;
+    quint64 m_generation = 0;
+    QTcpSocket *m_socket = nullptr; // Identity only; never dereferenced by the worker.
+    SecureKey m_key;
+    Completion m_completion;
+};
 
 } // namespace
 
@@ -438,6 +510,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
           ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
           : QDir::cleanPath(QFileInfo(dataDirectory).absoluteFilePath()))
 {
+    // Serialise range jobs to bound CPU use, storage-lock contention and key copies.
+    m_playbackReadPool.setMaxThreadCount(1);
+
     // Store the removable-media choice in an explicit file under the app's
     // private data directory. This avoids relying on platform-default
     // QSettings organisation paths, which can vary between confined builds.
@@ -911,6 +986,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
 
 VaultManager::~VaultManager()
 {
+    // Ensure no worker or queued completion can outlive the manager.
+    m_playbackReadPool.waitForDone();
     lockVault();
 }
 
@@ -2495,6 +2572,7 @@ void VaultManager::stopVideoPlayback()
 
 void VaultManager::clearVideoPlayback()
 {
+    ++m_playbackGeneration;
     // Detach the player before closing the private HTTP endpoint.
     m_activePlaybackFileId.clear();
     m_activePlaybackSize = 0;
@@ -2676,7 +2754,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 {
     auto it = m_playbackClients.find(socket);
     if (it == m_playbackClients.end() || !it->headersSent ||
-        socket->state() != QAbstractSocket::ConnectedState)
+        it->readPending || socket->state() != QAbstractSocket::ConnectedState)
         return;
 
     // Track time spent with a nearly full socket queue. This is an
@@ -2695,96 +2773,100 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     QElapsedTimer pumpTimer;
     pumpTimer.start();
 
-    // Feed the local MediaHub client in larger bounded batches. The previous
-    // 128 KiB high-water mark could starve playback on higher-bitrate clips;
-    // this still bounds Qt's queued plaintext while reducing write wakeups.
-    // Keep several seconds of compressed media queued ahead where possible.
-    // This is a bounded read-ahead queue, not a second copy of the whole file.
-    // Keep a little more compressed media queued ahead to absorb short
-    // scheduling hiccups, while retaining a strict memory ceiling.
-    // Range reads authenticate complete 1 MiB SHS2 records even when the
-    // caller asks for a smaller slice. Keep each event-loop turn to one
-    // record: decrypting two records synchronously can occupy the UI thread
-    // for 80-90 ms on slower devices and make Qt Quick miss presentation
-    // deadlines. The next bytesWritten callback continues filling the bounded
-    // socket queue, so this yields between authenticated records without
-    // changing the on-disk format, encryption, or byte-range semantics.
-    qint64 pumpedThisTurn = 0;
-    const qint64 maxPerTurn = 1024 * 1024;
-    while (it->remaining > 0 &&
-           socket->bytesToWrite() < 8 * 1024 * 1024 &&
-           pumpedThisTurn < maxPerTurn) {
-        const qint64 chunkSize = qMin<qint64>(
-            qMin<qint64>(1024 * 1024 - (it->offset % (1024 * 1024)), it->remaining),
-            maxPerTurn - pumpedThisTurn);
-        QByteArray decrypted;
-        const bool previewActive = !m_activeVideoPreviewId.isEmpty();
-        const QString sourceFileId = previewActive
-            ? m_activeVideoPreviewId : m_activePlaybackFileId;
-        const qint64 sourcePlaintextSize = previewActive
-            ? m_activeVideoPreviewSize : m_activePlaybackSize;
-        QString rangeError;
-        QElapsedTimer decryptTimer;
-        decryptTimer.start();
-        const bool rangeReadOk = m_activeStorage && isUnlocked() &&
-            sourcePlaintextSize > 0 &&
-            m_activeStorage->readFileRangeKnownSize(m_masterKey, sourceFileId,
-                sourcePlaintextSize, it->offset, chunkSize, &decrypted, &rangeError) &&
-            decrypted.size() == chunkSize;
-        const qint64 decryptElapsed = decryptTimer.elapsed();
-        it->decryptTimeMs += decryptElapsed;
-        it->decryptMaxMs = qMax(it->decryptMaxMs, decryptElapsed);
-        ++it->decryptCalls;
-        if (!rangeReadOk) {
-            qWarning() << "Stronghold video: authenticated range read failed"
-                       << "preview" << previewActive << rangeError;
-            if (!decrypted.isEmpty())
-                sodium_memzero(decrypted.data(), static_cast<size_t>(decrypted.size()));
-            socket->abort();
-            return;
-        }
-        // Record spacing between plaintext batches handed to the local
-        // MediaHub socket. Large gaps can reveal producer-side starvation.
-        const qint64 dataWriteNowMs = it->transferTimer.elapsed();
-        if (it->lastDataWriteMs >= 0) {
-            const qint64 gap = dataWriteNowMs - it->lastDataWriteMs;
-            it->dataWriteGapTotalMs += gap;
-            it->dataWriteGapMaxMs = qMax(it->dataWriteGapMaxMs, gap);
-            ++it->dataWriteGapCount;
-        }
-        it->lastDataWriteMs = dataWriteNowMs;
-        QElapsedTimer writeTimer;
-        writeTimer.start();
-        const qint64 queuedBeforeWrite = socket->bytesToWrite();
-        const qint64 written = socket->write(decrypted.constData(), decrypted.size());
-        const qint64 queuedAfterWrite = socket->bytesToWrite();
-        it->bytesToWriteMin = it->bytesToWriteMin < 0
-            ? queuedBeforeWrite : qMin(it->bytesToWriteMin, queuedBeforeWrite);
-        it->bytesToWriteMin = qMin(it->bytesToWriteMin, queuedAfterWrite);
-        it->bytesToWriteMax = qMax(it->bytesToWriteMax,
-            qMax(queuedBeforeWrite, queuedAfterWrite));
-        const qint64 writeElapsed = writeTimer.elapsed();
-        it->writeTimeMs += writeElapsed;
-        it->writeMaxMs = qMax(it->writeMaxMs, writeElapsed);
-        if (!decrypted.isEmpty())
-            sodium_memzero(decrypted.data(), static_cast<size_t>(decrypted.size()));
-        decrypted.clear();
-        if (written <= 0) {
-            if (written < 0)
-                socket->abort();
-            return;
-        }
-        it->offset += written;
-        it->remaining -= written;
-        pumpedThisTurn += written;
+    // Only one authenticated record read may be outstanding for this socket.
+    // Disk I/O and AEAD work run on the worker; socket writes stay on this thread.
+    if (it->remaining <= 0 || socket->bytesToWrite() >= 8 * 1024 * 1024)
+        return;
+
+    const bool previewActive = !m_activeVideoPreviewId.isEmpty();
+    const QString sourceFileId = previewActive
+        ? m_activeVideoPreviewId : m_activePlaybackFileId;
+    const qint64 sourcePlaintextSize = previewActive
+        ? m_activeVideoPreviewSize : m_activePlaybackSize;
+    if (sourceFileId.isEmpty() || sourcePlaintextSize <= 0 ||
+        !isUnlocked() || !m_masterKey.isValid() || m_activeVaultPath.isEmpty()) {
+        socket->abort();
+        return;
     }
 
-    if (it->remaining == 0 && socket->bytesToWrite() == 0)
-        socket->disconnectFromHost();
+    // Align each request to one SHS2 record. This caps worker occupancy and
+    // the amount of plaintext held while the GUI thread is busy elsewhere.
+    const qint64 recordRemaining = 1024 * 1024 -
+        (it->offset % (1024 * 1024));
+    const qint64 chunkSize = qMin(recordRemaining, it->remaining);
+    SecureKey workerKey;
+    QString cloneError;
+    if (!CryptoManager::cloneKey(m_masterKey, &workerKey, &cloneError)) {
+        qWarning() << "Stronghold video: could not prepare guarded worker key"
+                   << cloneError;
+        socket->abort();
+        return;
+    }
 
-    const qint64 pumpElapsed = pumpTimer.elapsed();
-    it->pumpTimeMs += pumpElapsed;
-    it->pumpMaxMs = qMax(it->pumpMaxMs, pumpElapsed);
+    const quint64 generation = m_playbackGeneration;
+    const qint64 requestedOffset = it->offset;
+    it->readPending = true;
+    QPointer<VaultManager> manager(this);
+    auto completion = [manager](QTcpSocket *target, quint64 jobGeneration,
+                                qint64 offset,
+                                const std::shared_ptr<PlaybackPlaintext> &plaintext,
+                                const QString &error) {
+        if (!manager)
+            return;
+        QMetaObject::invokeMethod(manager.data(),
+            [manager, target, jobGeneration, offset, plaintext, error]() {
+                if (manager)
+                    manager->finishPlaybackRange(target, jobGeneration, offset,
+                                                 plaintext, error);
+            }, Qt::QueuedConnection);
+    };
+
+    m_playbackReadPool.start(new PlaybackRangeTask(
+        m_activeVaultPath, sourceFileId, sourcePlaintextSize, requestedOffset,
+        chunkSize, generation, socket, std::move(workerKey),
+        std::move(completion)));
+}
+
+void VaultManager::finishPlaybackRange(
+    QTcpSocket *socket, quint64 generation, qint64 requestedOffset,
+    const std::shared_ptr<PlaybackPlaintext> &plaintext, const QString &error)
+{
+    // Ignore work from an earlier media session, including reads that finish
+    // after stop or lock. The shared buffer wipes itself when this returns.
+    if (generation != m_playbackGeneration)
+        return;
+
+    auto it = m_playbackClients.find(socket);
+    if (it == m_playbackClients.end())
+        return;
+    it->readPending = false;
+
+    if (!isUnlocked() || !m_masterKey.isValid() ||
+        socket->state() != QAbstractSocket::ConnectedState ||
+        it->offset != requestedOffset || !plaintext ||
+        !error.isEmpty() || plaintext->bytes.isEmpty()) {
+        if (!error.isEmpty())
+            qWarning() << "Stronghold video: authenticated background range read failed"
+                       << error;
+        socket->abort();
+        return;
+    }
+
+    it->decryptTimeMs += plaintext->elapsedMs;
+    it->decryptMaxMs = qMax(it->decryptMaxMs, plaintext->elapsedMs);
+    ++it->decryptCalls;
+    const qint64 written = socket->write(
+        plaintext->bytes.constData(), plaintext->bytes.size());
+    if (written <= 0) {
+        socket->abort();
+        return;
+    }
+
+    // A partial socket write is safe: the next worker request starts exactly
+    // where Qt stopped accepting bytes. No plaintext remainder is retained.
+    it->offset += written;
+    it->remaining -= written;
+    pumpPlaybackClient(socket);
 }
 
 void VaultManager::requestVideoPreview(const QString &fileId)
@@ -2899,6 +2981,7 @@ void VaultManager::startNextVideoPreview()
 
 void VaultManager::finishVideoPreview(const QString &dataUrl)
 {
+    ++m_playbackGeneration;
     if (m_activeVideoPreviewId.isEmpty())
         return;
 
@@ -2936,6 +3019,7 @@ void VaultManager::finishVideoPreview(const QString &dataUrl)
 
 void VaultManager::cancelVideoPreviews()
 {
+    ++m_playbackGeneration;
     m_videoPreviewTimeout->stop();
     m_videoPlayer->stop();
     m_videoPlayer->setMedia(QMediaContent());
@@ -3827,6 +3911,9 @@ void VaultManager::lockVault()
     closePdfDocument();
     closeTextDocumentInternal();
     cancelVideoPreviews();
+    // AEAD cannot be interrupted mid-record. Wait for the single bounded read;
+    // its now-stale result is discarded before the master key is wiped.
+    m_playbackReadPool.waitForDone();
     if (m_externalTransferActive) {
         m_externalTransferActive = false;
         emit externalTransferActiveChanged();

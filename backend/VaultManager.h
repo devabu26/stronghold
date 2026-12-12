@@ -17,6 +17,7 @@
 #include <QSet>
 #include <QHash>
 #include <QElapsedTimer>
+#include <QThreadPool>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -30,6 +31,7 @@ namespace Poppler { class Document; }
 namespace Stronghold {
 
 class VaultStorage;
+class PlaybackPlaintext;
 
 /**
  * Adapter for Qt Quick VideoOutput.
@@ -238,6 +240,10 @@ private:
     void clearVideoPlayback();
     void handlePlaybackClient(QTcpSocket *socket);
     void pumpPlaybackClient(QTcpSocket *socket);
+    void finishPlaybackRange(QTcpSocket *socket, quint64 generation,
+                             qint64 requestedOffset,
+                             const std::shared_ptr<PlaybackPlaintext> &plaintext,
+                             const QString &error);
     void closePdfDocument();
     void closeTextDocumentInternal();
     void beginImportProgress(const QString &status, qint64 totalBytes);
@@ -320,11 +326,15 @@ private:
         bool lastQueueHigh = false;
         QElapsedTimer transferTimer;
         bool headersSent = false;
+        bool readPending = false;
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
     VideoOutputSource *m_playbackVideoSource = nullptr;
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
+    // A single worker serialises authenticated range reads and bounds key copies.
+    QThreadPool m_playbackReadPool;
+    quint64 m_playbackGeneration = 0;
     QByteArray m_playbackToken;
     QString m_playbackMimeType;
     QString m_playbackExtension;

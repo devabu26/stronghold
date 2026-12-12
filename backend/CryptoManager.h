@@ -68,6 +68,10 @@ public:
      * When masterKeyOut is supplied, ownership of the freshly generated key
      * is transferred directly into that SecureKey without another KDF pass.
      */
+    /** Make a separate guarded-memory copy for a bounded background operation. */
+    static bool cloneKey(const SecureKey &source, SecureKey *destination,
+                         QString *error = nullptr);
+
     static bool createVault(QString password,
                             QJsonObject *envelope,
                             QString *recoveryKeyHex,

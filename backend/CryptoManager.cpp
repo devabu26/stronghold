@@ -516,6 +516,26 @@ void SecureKey::clear()
 }
 
 /**
+ * Copy a valid master key into a second libsodium guarded allocation.
+ * Background playback reads own this allocation so the GUI-owned key is never
+ * accessed concurrently; the destination wipes itself when its job finishes.
+ */
+bool CryptoManager::cloneKey(const SecureKey &source, SecureKey *destination,
+                             QString *error)
+{
+    if (!destination || !source.m_bytes || !source.m_valid ||
+        !destination->m_bytes || sodium_init() < 0) {
+        if (error)
+            *error = QStringLiteral("A valid source key and protected destination are required.");
+        return false;
+    }
+    destination->clear();
+    std::memcpy(destination->m_bytes, source.m_bytes, MasterKeyBytes);
+    destination->m_valid = true;
+    return true;
+}
+
+/**
  * Build a new vault envelope. A random master key is wrapped twice, using
  * independent password-derived and recovery keys. The recovery-key string
  * is returned once, and an optional SecureKey receives ownership of the new
