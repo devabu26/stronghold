@@ -80,6 +80,17 @@ Item {
         color: "#F0141A20"
         z: 1002
 
+        // Consume pointer and touch input across the entire modal viewer so
+        // controls in the underlying library (for example Create Folder) can
+        // never receive taps while a PDF is open. Later viewer children sit
+        // above this blocker and keep their own controls and gestures active.
+        MouseArea {
+            anchors.fill: parent
+            z: 0
+            acceptedButtons: Qt.AllButtons
+            preventStealing: false
+        }
+
         Rectangle {
             id: header
             anchors.top: parent.top
