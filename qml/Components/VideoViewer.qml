@@ -15,8 +15,19 @@ Item {
     property string fileName: ""
     // Controls reappear whenever a video is opened; tapping the picture toggles them.
     property bool controlsVisible: true
+    // Playback position is sampled for the controls at 4 Hz instead of
+    // rebuilding text and progress geometry for every decoded video frame.
+    property int displayedPosition: 0
 
     signal closeRequested()
+
+    Timer {
+        id: controlsPositionTimer
+        interval: 250
+        repeat: true
+        running: root.opened && root.controlsVisible
+        onTriggered: root.displayedPosition = VaultManager.playbackPlayer.position
+    }
 
     function formatTime(milliseconds) {
         var seconds = Math.floor(Math.max(0, milliseconds) / 1000)
@@ -31,8 +42,10 @@ Item {
     }
 
     onOpenedChanged: {
-        if (opened)
+        if (opened) {
             controlsVisible = true
+            displayedPosition = VaultManager.playbackPlayer.position
+        }
         console.log("Stronghold video UI: viewer opened =", opened,
                     "output visible =", videoOutput.visible,
                     "output size =", videoOutput.width, "x", videoOutput.height)
@@ -190,7 +203,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: VaultManager.playbackPlayer.duration > 0
                                    ? parent.width * Math.min(1,
-                                       VaultManager.playbackPlayer.position /
+                                       root.displayedPosition /
                                        VaultManager.playbackPlayer.duration) : 0
                             height: units.gu(0.5)
                             radius: height / 2
@@ -248,7 +261,7 @@ Item {
                         Label {
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - units.gu(9)
-                            text: root.formatTime(VaultManager.playbackPlayer.position)
+                            text: root.formatTime(root.displayedPosition)
                                   + " / " +
                                   root.formatTime(VaultManager.playbackPlayer.duration)
                             color: "white"
