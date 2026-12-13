@@ -1897,6 +1897,7 @@ MainView {
 
                 Pages.Files {
                     Layout.fillWidth: true
+                    previewSuspended: videoViewer.opened
                     viewportTop: libraryFlickable.contentY
                     viewportHeight: libraryFlickable.height
                     viewportOffset: mapToItem(libraryFlickable.contentItem, 0, 0).y
@@ -1933,6 +1934,7 @@ MainView {
                 }
                 Pages.Photos {
                     Layout.fillWidth: true
+                    previewSuspended: videoViewer.opened
                     viewportTop: libraryFlickable.contentY
                     viewportHeight: libraryFlickable.height
                     viewportOffset: mapToItem(libraryFlickable.contentItem, 0, 0).y
@@ -1966,6 +1968,7 @@ MainView {
                 }
                 Pages.Videos {
                     Layout.fillWidth: true
+                    previewSuspended: videoViewer.opened
                     viewportTop: libraryFlickable.contentY
                     viewportHeight: libraryFlickable.height
                     viewportOffset: mapToItem(libraryFlickable.contentItem, 0, 0).y
