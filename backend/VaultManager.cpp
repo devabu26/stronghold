@@ -4031,6 +4031,77 @@ bool VaultManager::removeFolder(const QString &folderId)
 }
 
 /**
+ * Export one authenticated vault item into the user's Downloads directory.
+ * The encrypted source remains in the vault; existing downloads are never
+ * overwritten, and the storage layer verifies the complete payload on export.
+ */
+bool VaultManager::exportFileToDownloads(const QString &fileId)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before downloading files."));
+        return false;
+    }
+
+    QString displayName;
+    for (const QVariant &value : m_files) {
+        const QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("id")).toString() == fileId) {
+            displayName = item.value(QStringLiteral("name")).toString();
+            break;
+        }
+    }
+    if (displayName.isEmpty()) {
+        setError(QStringLiteral("The selected file is no longer available."));
+        return false;
+    }
+
+    // Use only the basename from authenticated metadata so a crafted name
+    // cannot escape the Downloads directory.
+    const QString safeName = QFileInfo(displayName).fileName();
+    if (safeName.isEmpty() || safeName == QStringLiteral(".") ||
+        safeName == QStringLiteral("..")) {
+        setError(QStringLiteral("The stored filename is invalid."));
+        return false;
+    }
+
+    const QString downloadsPath =
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (downloadsPath.isEmpty()) {
+        setError(QStringLiteral("The device Downloads folder is unavailable."));
+        return false;
+    }
+    QDir downloads(downloadsPath);
+    if (!downloads.exists() && !downloads.mkpath(QStringLiteral("."))) {
+        setError(QStringLiteral("Could not create the device Downloads folder."));
+        return false;
+    }
+
+    // Never overwrite an existing local file. Add a numbered suffix instead.
+    const QFileInfo nameInfo(safeName);
+    const QString baseName = nameInfo.completeBaseName().isEmpty()
+        ? nameInfo.fileName() : nameInfo.completeBaseName();
+    const QString suffix = nameInfo.completeSuffix();
+    QString candidateName = safeName;
+    int duplicate = 1;
+    while (QFileInfo::exists(downloads.filePath(candidateName))) {
+        candidateName = baseName + QStringLiteral(" (%1)").arg(duplicate++);
+        if (!suffix.isEmpty())
+            candidateName += QStringLiteral(".") + suffix;
+    }
+
+    QString error;
+    if (!m_activeStorage->exportFile(m_masterKey, fileId,
+                                     downloads.filePath(candidateName), &error)) {
+        setError(error);
+        return false;
+    }
+    return true;
+}
+
+/**
  * Import one regular local file. The encrypted payload and authenticated
  * metadata are committed by VaultStorage; then the complete vault is verified
  * before this method reports success. The source is deliberately preserved.

@@ -202,6 +202,9 @@ public:
                                       const QString &category,
                                       const QString &parentFolderId = QString());
 
+    /** Export one stored file as a decrypted copy in the device Downloads folder. */
+    Q_INVOKABLE bool exportFileToDownloads(const QString &fileId);
+
     /** Remove one encrypted file from the currently unlocked vault. */
     Q_INVOKABLE bool removeImportedFile(const QString &fileId);
 

@@ -925,6 +925,37 @@ MainView {
             root.moveDialogObject = PopupUtils.open(fileMoveDialogComponent)
     }
 
+    // Export selected files as ordinary decrypted copies. Folders are not
+    // downloadable objects; keep the action hidden unless every selection
+    // is a file so the result is predictable.
+    function downloadSelectedFiles() {
+        var downloaded = 0
+        for (var i = 0; i < root.selectedObjects.length; ++i) {
+            var item = root.selectedObjects[i]
+            if (item.type !== "file")
+                continue
+            if (!VaultManager.exportFileToDownloads(item.id)) {
+                root.showImportMessage(downloaded > 0
+                    ? i18n.tr("%1 files downloaded; the remaining export failed: ").arg(downloaded) + VaultManager.lastError
+                    : VaultManager.lastError)
+                return
+            }
+            ++downloaded
+        }
+        root.showImportMessage(i18n.tr("%1 decrypted file(s) saved to Downloads.").arg(downloaded))
+        root.clearSelection()
+    }
+
+    function selectionContainsOnlyFiles() {
+        if (root.selectedObjects.length === 0)
+            return false
+        for (var i = 0; i < root.selectedObjects.length; ++i) {
+            if (root.selectedObjects[i].type !== "file")
+                return false
+        }
+        return true
+    }
+
     function isFolderWithin(folderId, ancestorId) {
         var currentId = folderId
         var allFolders = VaultManager.folders
@@ -1420,6 +1451,21 @@ MainView {
                         width: units.gu(2.5)
                         height: units.gu(2.5)
                         name: "folder-move"
+                        color: theme.palette.normal.baseText
+                    }
+                }
+                Button {
+                    width: units.gu(5)
+                    height: units.gu(4.5)
+                    visible: root.selectionContainsOnlyFiles()
+                    Accessible.name: i18n.tr("Download decrypted copy")
+                    onClicked: root.downloadSelectedFiles()
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: units.gu(2.5)
+                        height: units.gu(2.5)
+                        name: "save"
                         color: theme.palette.normal.baseText
                     }
                 }
