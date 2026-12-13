@@ -2440,13 +2440,30 @@ MainView {
     // A destination can report Collected while Stronghold is backgrounded,
     // before its save UI has finished. Complete cleanup only after the user
     // returns to Stronghold, so the provider can still read the staged file.
+    // Require a stable foreground return before releasing the transfer lock
+    // exemption. Ubuntu Touch may briefly report Active during app hand-offs.
+    Timer {
+        id: contentExportReturnTimer
+        interval: 2000
+        repeat: false
+        onTriggered: {
+            if (Qt.application.state === Qt.ApplicationActive &&
+                    root.exportCollectedWaitingForReturn &&
+                    root.activeTransfer) {
+                root.finishContentTransfer(root.activeTransfer)
+            }
+        }
+    }
+
     Connections {
         target: Qt.application
         onStateChanged: {
             if (Qt.application.state === Qt.ApplicationActive &&
                     root.exportCollectedWaitingForReturn &&
                     root.activeTransfer) {
-                root.finishContentTransfer(root.activeTransfer)
+                contentExportReturnTimer.restart()
+            } else {
+                contentExportReturnTimer.stop()
             }
         }
     }
