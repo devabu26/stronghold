@@ -792,6 +792,7 @@ MainView {
         importFolderId = ""
         folderArchiveImport = false
         if (contentPickerIsExport) {
+            showImportMessage(i18n.tr("%1 file(s) exported.").arg(pendingExportItems.length))
             VaultManager.cleanupContentHubExports()
             pendingExportItems = []
             contentPickerIsExport = false
@@ -1324,9 +1325,20 @@ MainView {
                     }
                 }
             ]
-            // Reserve two visible slots so the overflow dropdown is present
-            // consistently, including the All view with fewer actions.
-            trailingActionBar.numberOfSlots: 2
+            // Give each visible action a generous touch target. The slot
+            // count grows with the actual header width, leaving the remaining
+            // actions in Lomiri's overflow menu on narrow screens.
+            trailingActionBar.numberOfSlots: Math.max(2, Math.min(6,
+                Math.floor((pageHeader.width - units.gu(22)) / units.gu(7))))
+            trailingActionBar.delegate: Component {
+                Button {
+                    action: modelData
+                    width: Math.max(units.gu(7),
+                        pageHeader.trailingActionBar.width /
+                        pageHeader.trailingActionBar.numberOfSlots)
+                    height: pageHeader.height
+                }
+            }
             trailingActionBar.actions: [
                 Action {
                     iconName: "search"
@@ -2366,9 +2378,9 @@ MainView {
         }
     }
 
-    // Content Hub is the supported way to receive files from other
-    // confined Ubuntu Touch applications. Each peer requests one item;
-    // Stronghold copies it into encrypted storage and never deletes the source.
+    // Content Hub is the supported way to exchange files with other
+    // confined Ubuntu Touch applications. Imports preserve their source;
+    // exports provide short-lived decrypted copies from private cache storage.
     Connections {
         target: root.activeTransfer
         onStateChanged: root.handleContentTransferState(root.activeTransfer, true)
