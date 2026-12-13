@@ -903,6 +903,7 @@ MainView {
             // must still release the hint and restart the requested picker.
             if (!stateChanged)
                 return
+            var abortedExport = root.contentPickerIsExport
             root.importFolderId = ""
             root.folderArchiveImport = false
             if (root.contentPickerIsExport) {
@@ -922,7 +923,7 @@ MainView {
                 root.pendingImportRestart = false
                 Qt.callLater(function() { root.requestImport() })
             } else {
-                root.showImportMessage(root.contentPickerIsExport
+                root.showImportMessage(abortedExport
                     ? i18n.tr("Export cancelled.")
                     : i18n.tr("Import cancelled."))
             }
