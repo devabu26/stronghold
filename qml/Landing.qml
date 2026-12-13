@@ -1395,31 +1395,36 @@ MainView {
                     visible: root.screen === "vaults"
                     spacing: units.gu(2)
 
-                    Label {
-                        Layout.fillWidth: true
-                        text: i18n.tr("Your vaults")
-                        fontSize: "x-large"
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: i18n.tr("Select a vault to unlock it.")
-                        opacity: 0.75
-                    }
-                    // Vault selection actions stay above the grid, like the
-                    // selection toolbar used for files and folders.
+                    // Long-press a vault to reveal its contextual actions.
+                    // Keep this header directly below the page header and above
+                    // the vault-list title, matching the unlocked selection bar.
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: root.selectedVaultId === "" ? 0 : units.gu(7)
+                        Layout.preferredHeight: root.selectedVaultId === "" ? 0 : units.gu(6)
                         visible: root.selectedVaultId !== ""
-                        color: theme.palette.normal.base
-                        radius: units.gu(1)
-                        border.width: 1
-                        border.color: theme.palette.normal.focus
+                        opacity: root.selectedVaultId !== "" ? 1 : 0
+                        clip: true
+                        color: theme.palette.normal.background
+                        border.width: root.selectedVaultId !== "" ? 1 : 0
+                        border.color: "#1687ff"
+
+                        Behavior on Layout.preferredHeight {
+                            NumberAnimation {
+                                duration: 200
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: 150
+                                easing.type: Easing.OutQuad
+                            }
+                        }
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.margins: units.gu(1)
+                            anchors.leftMargin: units.gu(1)
+                            anchors.rightMargin: units.gu(1)
                             spacing: units.gu(1)
 
                             Label {
@@ -1439,14 +1444,21 @@ MainView {
                                 onClicked: root.requestVaultRename()
                             }
                             Button {
-                                text: i18n.tr("Unlock")
-                                onClicked: root.showVaultUnlockScreen()
-                            }
-                            Button {
                                 text: i18n.tr("Clear")
                                 onClicked: root.selectedVaultId = ""
                             }
                         }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: i18n.tr("Your vaults")
+                        fontSize: "x-large"
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: i18n.tr("Select a vault to unlock it.")
+                        opacity: 0.75
                     }
                     // Show why an external vault may have been locked or
                     // disappeared from the list after its card was removed.
@@ -1544,9 +1556,20 @@ MainView {
 
                                 MouseArea {
                                     anchors.fill: parent
+                                    // A normal tap opens the vault immediately.
+                                    // A long press instead selects it and reveals
+                                    // the contextual Rename/Clear header above.
+                                    property bool longPressHandled: false
+                                    onPressed: longPressHandled = false
+                                    onPressAndHold: {
+                                        longPressHandled = true
+                                        root.selectedVaultId = modelData
+                                    }
                                     onClicked: {
-                                        root.selectedVaultId = root.selectedVaultId === modelData
-                                                ? "" : modelData
+                                        if (!longPressHandled) {
+                                            root.selectedVaultId = modelData
+                                            root.showVaultUnlockScreen()
+                                        }
                                     }
                                 }
                             }
