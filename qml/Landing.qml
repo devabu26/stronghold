@@ -1167,17 +1167,23 @@ MainView {
 
         header: PageHeader {
             id: pageHeader
-            // Reuse the vault colour as the content hub header backdrop. Keep
-            // the normal theme styling on landing, create, recovery and unlock.
+            // Keep the content header neutral; the vault colour is a
+            // restrained identity accent rather than a full header backdrop.
             StyleHints {
-                backgroundColor: root.isVaultContentScreen()
-                                 ? root.activeVaultHeaderColor()
-                                 : theme.palette.normal.background
-                foregroundColor: root.isVaultContentScreen()
-                                 ? "#ffffff" : theme.palette.normal.baseText
-                dividerColor: root.isVaultContentScreen()
-                              ? root.activeVaultHeaderColor()
-                              : theme.palette.normal.background
+                backgroundColor: theme.palette.normal.background
+                foregroundColor: theme.palette.normal.baseText
+                dividerColor: theme.palette.normal.background
+            }
+
+            // A slim strip identifies the active vault without overwhelming
+            // the shared Stronghold header styling.
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: root.isVaultContentScreen() ? units.gu(0.45) : 0
+                color: root.activeVaultHeaderColor()
+                z: 10
             }
             title: {
                 if (root.screen === "create") return i18n.tr("Create vault")
