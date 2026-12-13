@@ -757,9 +757,15 @@ MainView {
      */
     function startContentTransfer(peer) {
         contentPickerVisible = false
-        if (peer)
+        if (peer) {
+            // File Manager and other destination peers commonly accept a
+            // single exported item. Request multiple-item handling only when
+            // the user actually selected more than one file.
             peer.selectionType = contentPickerIsExport
-                    ? ContentTransfer.Multiple : ContentTransfer.Single
+                    ? (pendingExportItems.length > 1
+                       ? ContentTransfer.Multiple : ContentTransfer.Single)
+                    : ContentTransfer.Single
+        }
         activeTransferHandled = false
         processingTransferItems = false
         transferCollectedPending = false
