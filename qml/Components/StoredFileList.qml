@@ -72,6 +72,23 @@ ColumnLayout {
                supported.indexOf(suffix) >= 0
     }
 
+    // Split the All view into stable media groups without changing the
+    // category-specific pages or the underlying file records.
+    function filesForKind(category) {
+        var matching = []
+        for (var i = 0; i < root.files.length; ++i) {
+            var file = root.files[i]
+            if (category === "Photos" && root.isPhotoFile(file))
+                matching.push(file)
+            else if (category === "Videos" && root.isVideoFile(file))
+                matching.push(file)
+            else if (category === "Documents" &&
+                     !root.isPhotoFile(file) && !root.isVideoFile(file))
+                matching.push(file)
+        }
+        return matching
+    }
+
     function isSelected(objectType, objectId) {
         for (var i = 0; i < root.selectedObjects.length; ++i) {
             if (root.selectedObjects[i].type === objectType &&
@@ -460,17 +477,11 @@ ColumnLayout {
         }
     }
 
-    GridView {
-        id: mediaGrid
-        Layout.fillWidth: true
-        Layout.preferredHeight: count === 0 ? 0 : contentHeight
-        interactive: false
-        clip: false
-        cellWidth: Math.max(1, width / 2)
-        cellHeight: units.gu(25)
-        model: root.files
-
-        delegate: Rectangle {
+    // Reuse one card implementation across the grouped All view and the
+    // existing single-grid category pages, keeping selection and activation identical.
+    Component {
+        id: fileCardDelegate
+        {
             width: mediaGrid.cellWidth - units.gu(1)
             height: mediaGrid.cellHeight - units.gu(1)
             radius: units.gu(1.5)
@@ -608,4 +619,81 @@ ColumnLayout {
             }
         }
     }
+
+    Label {
+        Layout.fillWidth: true
+        visible: root.mediaType === "all" && root.filesForKind("Photos").length > 0
+        text: i18n.tr("Photos")
+        fontSize: "large"
+        font.weight: Font.DemiBold
+    }
+
+    GridView {
+        id: mediaGrid
+        Layout.fillWidth: true
+        Layout.preferredHeight: count === 0 ? 0 : Math.ceil(count / 2) * cellHeight
+        visible: root.mediaType === "all"
+        interactive: false
+        clip: false
+        cellWidth: Math.max(1, width / 2)
+        cellHeight: units.gu(25)
+        model: root.filesForKind("Photos")
+        delegate: fileCardDelegate
+    }
+
+    Label {
+        Layout.fillWidth: true
+        visible: root.mediaType === "all" && root.filesForKind("Videos").length > 0
+        text: i18n.tr("Videos")
+        fontSize: "large"
+        font.weight: Font.DemiBold
+    }
+
+    GridView {
+        id: videosGrid
+        Layout.fillWidth: true
+        Layout.preferredHeight: count === 0 ? 0 : Math.ceil(count / 2) * cellHeight
+        visible: root.mediaType === "all"
+        interactive: false
+        clip: false
+        cellWidth: Math.max(1, width / 2)
+        cellHeight: units.gu(25)
+        model: root.filesForKind("Videos")
+        delegate: fileCardDelegate
+    }
+
+    Label {
+        Layout.fillWidth: true
+        visible: root.mediaType === "all" && root.filesForKind("Documents").length > 0
+        text: i18n.tr("Documents")
+        fontSize: "large"
+        font.weight: Font.DemiBold
+    }
+
+    GridView {
+        id: documentsGrid
+        Layout.fillWidth: true
+        Layout.preferredHeight: count === 0 ? 0 : Math.ceil(count / 2) * cellHeight
+        visible: root.mediaType === "all"
+        interactive: false
+        clip: false
+        cellWidth: Math.max(1, width / 2)
+        cellHeight: units.gu(25)
+        model: root.filesForKind("Documents")
+        delegate: fileCardDelegate
+    }
+
+    GridView {
+        id: singleMediaGrid
+        Layout.fillWidth: true
+        Layout.preferredHeight: count === 0 ? 0 : Math.ceil(count / 2) * cellHeight
+        visible: root.mediaType !== "all"
+        interactive: false
+        clip: false
+        cellWidth: Math.max(1, width / 2)
+        cellHeight: units.gu(25)
+        model: root.files
+        delegate: fileCardDelegate
+    }
+
 }
