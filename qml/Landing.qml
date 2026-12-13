@@ -44,12 +44,12 @@ MainView {
     // The accent starts at the saved vault colour and settles into a dark tint.
     property color vaultHeaderAccentColor: "#00BCD4"
 
-    // A linear minute-long transition avoids an abrupt colour change on unlock.
+    // Fade the vault accent into its subdued tint over ten seconds.
     ColorAnimation {
         id: vaultHeaderFadeAnimation
         target: root
         property: "vaultHeaderAccentColor"
-        duration: 60000
+        duration: 10000
         easing.type: Easing.Linear
     }
     property string pendingRenameVaultId: ""
@@ -1428,9 +1428,9 @@ MainView {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: units.gu(1)
-                anchors.rightMargin: units.gu(1)
-                spacing: units.gu(1)
+                anchors.leftMargin: units.gu(0.5)
+                anchors.rightMargin: units.gu(0.5)
+                spacing: units.gu(0.5)
 
                 Label {
                     Layout.fillWidth: true
@@ -1441,8 +1441,12 @@ MainView {
                 // Compact icon actions keep the selection bar usable on
                 // narrow phone screens. Accessible names retain clear labels.
                 Button {
-                    width: units.gu(5)
-                    height: units.gu(4.5)
+                    width: units.gu(3.5)
+                    height: units.gu(3.5)
+                    Layout.minimumWidth: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(3.5)
+                    Layout.maximumWidth: units.gu(3.5)
+                    Layout.preferredHeight: units.gu(3.5)
                     visible: root.selectedObjects.length === 1 &&
                              root.selectedObjects[0].type === "file"
                     Accessible.name: i18n.tr("Rename")
@@ -1450,66 +1454,96 @@ MainView {
 
                     Icon {
                         anchors.centerIn: parent
-                        width: units.gu(2.5)
-                        height: units.gu(2.5)
+                        width: units.gu(2)
+                        height: units.gu(2)
                         name: "edit"
                         color: theme.palette.normal.baseText
                     }
                 }
                 Button {
-                    width: units.gu(5)
-                    height: units.gu(4.5)
+                    width: units.gu(3.5)
+                    height: units.gu(3.5)
+                    Layout.minimumWidth: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(3.5)
+                    Layout.maximumWidth: units.gu(3.5)
+                    Layout.preferredHeight: units.gu(3.5)
                     Accessible.name: i18n.tr("Move")
                     onClicked: root.requestSelectedObjectsMove()
 
-                    Icon {
+                    Item {
                         anchors.centerIn: parent
                         width: units.gu(2.5)
                         height: units.gu(2.5)
-                        name: "folder-move"
-                        color: theme.palette.normal.baseText
+                        Icon {
+                            anchors.left: parent.left
+                            anchors.bottom: parent.bottom
+                            width: units.gu(2)
+                            height: units.gu(2)
+                            name: "folder"
+                            color: theme.palette.normal.baseText
+                        }
+                        Icon {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            width: units.gu(1.2)
+                            height: units.gu(1.2)
+                            name: "go-next"
+                            color: theme.palette.normal.baseText
+                        }
                     }
                 }
                 Button {
-                    width: units.gu(5)
-                    height: units.gu(4.5)
+                    width: units.gu(3.5)
+                    height: units.gu(3.5)
+                    Layout.minimumWidth: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(3.5)
+                    Layout.maximumWidth: units.gu(3.5)
+                    Layout.preferredHeight: units.gu(3.5)
                     visible: root.selectionContainsOnlyFiles()
                     Accessible.name: i18n.tr("Download decrypted copy")
                     onClicked: root.downloadSelectedFiles()
 
                     Icon {
                         anchors.centerIn: parent
-                        width: units.gu(2.5)
-                        height: units.gu(2.5)
+                        width: units.gu(2)
+                        height: units.gu(2)
                         name: "save"
                         color: theme.palette.normal.baseText
                     }
                 }
                 Button {
-                    width: units.gu(5)
-                    height: units.gu(4.5)
+                    width: units.gu(3.5)
+                    height: units.gu(3.5)
+                    Layout.minimumWidth: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(3.5)
+                    Layout.maximumWidth: units.gu(3.5)
+                    Layout.preferredHeight: units.gu(3.5)
                     color: theme.palette.normal.negative
                     Accessible.name: i18n.tr("Delete")
                     onClicked: root.deleteSelectedObject()
 
                     Icon {
                         anchors.centerIn: parent
-                        width: units.gu(2.5)
-                        height: units.gu(2.5)
+                        width: units.gu(2)
+                        height: units.gu(2)
                         name: "delete"
                         color: "#ffffff"
                     }
                 }
                 Button {
-                    width: units.gu(5)
-                    height: units.gu(4.5)
+                    width: units.gu(3.5)
+                    height: units.gu(3.5)
+                    Layout.minimumWidth: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(3.5)
+                    Layout.maximumWidth: units.gu(3.5)
+                    Layout.preferredHeight: units.gu(3.5)
                     Accessible.name: i18n.tr("Cancel")
                     onClicked: root.clearSelection()
 
                     Icon {
                         anchors.centerIn: parent
-                        width: units.gu(2.5)
-                        height: units.gu(2.5)
+                        width: units.gu(2)
+                        height: units.gu(2)
                         name: "close"
                         color: theme.palette.normal.baseText
                     }
