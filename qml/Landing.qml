@@ -2172,7 +2172,7 @@ MainView {
                         { page: "all", label: i18n.tr("All"), symbol: "▦" },
                         { page: "photos", label: i18n.tr("Photos"), symbol: "📷︎" },
                         { page: "videos", label: i18n.tr("Videos"), symbol: "📽️" },
-                        { page: "files", label: i18n.tr("Files"), symbol: "▤" }
+                        { page: "files", label: i18n.tr("Files"), symbol: "🗃️" }
                     ]
                     delegate: AbstractButton {
                         width: parent.width / 4
