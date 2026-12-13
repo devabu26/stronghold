@@ -13,7 +13,6 @@
 - Display names and header colours help distinguish locked vaults without opening them.
 - Lock a vault to close its active storage and clear the in-memory master key.
 - Delete a locked vault only after confirming its one-time deletion PIN.
-- Choose a mounted removable SD card as the storage location for newly created vaults.
 
 Each vault has its own master key. The password and recovery key independently protect that key; they are not stored as plaintext credentials.
 
@@ -37,11 +36,13 @@ Stronghold does not delete the original source files when importing them. Export
 - Read supported text and HTML documents in the built-in document viewer.
 - Generate previews and thumbnails for supported photos, documents, and videos.
 
-### Removable storage
+### Storage
 
-Stronghold can use a mounted SD card for newly created vaults. The selected location is under the card's `Documents/Stronghold` directory. Settings include volume discovery and a read/write access test.
+The OpenStore edition stores vaults in Stronghold's private application storage. Direct access to vault directories on removable SD cards is not included in this release.
 
-**Before removing an SD card:** lock Stronghold and wait for the vault to close, then safely eject the card. Automatic removal detection is a fallback and is not a replacement for locking before removal.
+Files can still be imported and exported through Ubuntu Touch Content Hub, subject to the capabilities of the selected provider. Imported content is encrypted into the active vault. Exported files are ordinary decrypted copies outside Stronghold and should be protected accordingly.
+
+Vaults created on an SD card by the separate SD-card-enabled edition are not discoverable in this OpenStore edition. Their files are not deleted by Stronghold; use the SD-card-enabled edition to access them and keep independent backups.
 
 ## Security design
 
@@ -81,13 +82,7 @@ Build an ARM64 package:
 clickable build --arch arm64
 ```
 
-On Clickable versions that report the Ubuntu Touch `document_files` policy group as unsupported during the review step, the package build can be run with:
-
-```sh
-clickable build --skip-review --arch arm64
-```
-
-The `document_files` permission is required for the app's document and removable-storage workflows; do not remove it just to silence that review compatibility error. Skipping the review is not a security approval.
+The OpenStore edition does not request the reserved `document_files` permission. Direct removable-storage vault access is intentionally excluded; user-mediated file transfers continue through Ubuntu Touch Content Hub.
 
 Install the package on a connected Ubuntu Touch device:
 
@@ -109,7 +104,7 @@ ctest --test-dir build-tests --output-on-failure
 
 Optional libFuzzer targets are available for the vault envelope, encrypted records, and encrypted streams. They require Clang and can be enabled with `-DSTRONGHOLD_BUILD_FUZZERS=ON`. See [tests/FUZZING.md](tests/FUZZING.md) for the fuzzing setup and corpus information.
 
-Passing automated tests does not prove the absence of security defects. Device testing is also required for Ubuntu Touch integration, media playback, removable storage, and Content Hub provider compatibility.
+Passing automated tests does not prove the absence of security defects. Device testing is also required for Ubuntu Touch integration, media playback, and Content Hub provider compatibility.
 
 ## AI-assisted development disclosure
 
