@@ -4000,6 +4000,14 @@ QVariantList VaultManager::prepareFilesForContentHub(const QStringList &fileIds)
         setError(QStringLiteral("Could not create private export storage."));
         return {};
     }
+    // Restrict plaintext staging files to the app owner before writing them.
+    if (!QFile::setPermissions(stagingPath,
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+            QFileDevice::ExeOwner)) {
+        QDir(stagingPath).removeRecursively();
+        setError(QStringLiteral("Could not secure private export storage."));
+        return {};
+    }
     m_contentHubExportDirectory = stagingPath;
 
     QVariantList preparedItems;
@@ -4034,7 +4042,6 @@ QVariantList VaultManager::prepareFilesForContentHub(const QStringList &fileIds)
         const QString baseName = nameInfo.completeBaseName().isEmpty()
             ? nameInfo.fileName() : nameInfo.completeBaseName();
         const QString suffix = nameInfo.completeSuffix();
-        const QString originalName = safeName;
         int duplicate = 1;
         while (usedNames.contains(safeName)) {
             safeName = baseName + QStringLiteral(" (%1)").arg(duplicate++);
@@ -4058,7 +4065,6 @@ QVariantList VaultManager::prepareFilesForContentHub(const QStringList &fileIds)
         contentItem.insert(QStringLiteral("url"),
                            QUrl::fromLocalFile(destinationPath));
         preparedItems.append(contentItem);
-        Q_UNUSED(originalName);
     }
 
     return preparedItems;
