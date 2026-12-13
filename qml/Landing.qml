@@ -41,6 +41,17 @@ MainView {
     function activeVaultHeaderColor() {
         return root.vaultHeaderColor(VaultManager.activeVaultId)
     }
+    // The accent starts at the saved vault colour and settles into a dark tint.
+    property color vaultHeaderAccentColor: "#00BCD4"
+
+    // A linear minute-long transition avoids an abrupt colour change on unlock.
+    ColorAnimation {
+        id: vaultHeaderFadeAnimation
+        target: root
+        property: "vaultHeaderAccentColor"
+        duration: 60000
+        easing.type: Easing.Linear
+    }
     property string pendingRenameVaultId: ""
     property string pendingRenameVaultName: ""
     property string vaultRenameMessage: ""
@@ -1188,6 +1199,12 @@ MainView {
         if (opened) {
             passwordField.text = ""
             recoveryField.text = ""
+            // Restart the accent from the vault's original colour each time it opens.
+            vaultHeaderFadeAnimation.stop()
+            vaultHeaderAccentColor = root.activeVaultHeaderColor()
+            vaultHeaderFadeAnimation.from = root.activeVaultHeaderColor()
+            vaultHeaderFadeAnimation.to = Qt.darker(root.activeVaultHeaderColor(), 3.2)
+            vaultHeaderFadeAnimation.start()
             // Open the combined library by default after either unlock method.
             screen = "all"
         }
@@ -1213,9 +1230,8 @@ MainView {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 height: root.isVaultContentScreen() ? units.gu(0.45) : 0
-                // Preserve the active vault's colour as a very subdued
-                // accent so it blends into the neutral header background.
-                color: Qt.darker(root.activeVaultHeaderColor(), 3.2)
+                // Keep the final dark tint visible after the minute-long fade.
+                color: root.vaultHeaderAccentColor
                 opacity: 0.85
                 z: 10
             }
