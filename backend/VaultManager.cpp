@@ -4007,10 +4007,15 @@ QVariantList VaultManager::prepareFilesForContentHub(const QStringList &fileIds)
         setError(QStringLiteral("Could not create private export storage."));
         return {};
     }
-    // Restrict plaintext staging files to the app owner before writing them.
+    // Content Hub's transfer helper must be able to traverse the staging
+    // directory. Keep it non-writable to other users; AppArmor's
+    // content_exchange_source policy controls which confined apps can access
+    // this export during the hand-off.
     if (!QFile::setPermissions(stagingPath,
             QFileDevice::ReadOwner | QFileDevice::WriteOwner |
-            QFileDevice::ExeOwner)) {
+            QFileDevice::ExeOwner | QFileDevice::ReadGroup |
+            QFileDevice::ExeGroup | QFileDevice::ReadOther |
+            QFileDevice::ExeOther)) {
         QDir(stagingPath).removeRecursively();
         setError(QStringLiteral("Could not secure private export storage."));
         return {};
@@ -4066,10 +4071,12 @@ QVariantList VaultManager::prepareFilesForContentHub(const QStringList &fileIds)
             setError(error);
             return {};
         }
-        // QSaveFile creates the staged file atomically; narrow its mode after
-        // commit so only the confined app owner can read the plaintext copy.
+        // QSaveFile creates the staged file atomically. Grant read access so
+        // the Content Hub transfer helper can copy it to the selected
+        // destination; AppArmor still confines access to approved transfers.
         if (!QFile::setPermissions(destinationPath,
-                QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                QFileDevice::ReadGroup | QFileDevice::ReadOther)) {
             cleanupContentHubExports();
             setError(QStringLiteral("Could not secure a temporary export file."));
             return {};
