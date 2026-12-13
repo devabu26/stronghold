@@ -15,22 +15,37 @@ Item {
     property string pageImageUrl: ""
     property int pageCount: 0
     property int currentPage: 0
-    // Scale is applied to the rendered page image; the Flickable then exposes
-    // the enlarged dimensions for horizontal and vertical panning.
-    property real zoomScale: 1.0
-
-    function zoomIn() { zoomScale = Math.min(4.0, zoomScale + 0.25) }
-    function zoomOut() { zoomScale = Math.max(1.0, zoomScale - 0.25) }
-    function resetZoom() { zoomScale = 1.0 }
-
-    onOpenedChanged: {
-        if (opened)
-            resetZoom()
-    }
 
     signal closeRequested()
     signal previousRequested()
     signal nextRequested()
+
+    // Keep PDF pages on the same gesture model as the full-screen image viewer:
+    // pinch to zoom, double-tap to toggle 2.5x, and drag to pan while enlarged.
+    function resetView() {
+        pageTransform.scale = 1.0
+        pageTransform.x = 0
+        pageTransform.y = 0
+    }
+
+    function zoomIn() {
+        pageTransform.scale = Math.min(5.0, pageTransform.scale + 0.25)
+    }
+
+    function zoomOut() {
+        pageTransform.scale = Math.max(1.0, pageTransform.scale - 0.25)
+        if (pageTransform.scale <= 1.001)
+            resetView()
+    }
+
+    onOpenedChanged: {
+        if (!opened)
+            resetView()
+    }
+
+    // A newly rendered page starts at its fitted size rather than inheriting
+    // the previous page's zoom and pan offsets.
+    onPageImageUrlChanged: resetView()
 
     Rectangle {
         anchors.fill: parent
@@ -65,9 +80,18 @@ Item {
                 height: units.gu(5)
                 color: "#BB405060"
                 radius: units.gu(1)
-                Label { anchors.centerIn: parent; text: "−"; color: "white"; fontSize: "large" }
-                MouseArea { anchors.fill: parent; enabled: root.zoomScale > 1.0; onClicked: root.zoomOut() }
-                opacity: root.zoomScale > 1.0 ? 1.0 : 0.45
+                Label {
+                    anchors.centerIn: parent
+                    text: "−"
+                    color: "white"
+                    fontSize: "large"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: pageTransform.scale > 1.0
+                    onClicked: root.zoomOut()
+                }
+                opacity: pageTransform.scale > 1.0 ? 1.0 : 0.45
             }
 
             Rectangle {
@@ -78,8 +102,16 @@ Item {
                 height: units.gu(5)
                 color: "#BB405060"
                 radius: units.gu(1)
-                Label { anchors.centerIn: parent; text: Math.round(root.zoomScale * 100) + "%"; color: "white"; fontSize: "small" }
-                MouseArea { anchors.fill: parent; onClicked: root.resetZoom() }
+                Label {
+                    anchors.centerIn: parent
+                    text: Math.round(pageTransform.scale * 100) + "%"
+                    color: "white"
+                    fontSize: "small"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.resetView()
+                }
             }
 
             Rectangle {
@@ -90,9 +122,18 @@ Item {
                 height: units.gu(5)
                 color: "#BB405060"
                 radius: units.gu(1)
-                Label { anchors.centerIn: parent; text: "+"; color: "white"; fontSize: "large" }
-                MouseArea { anchors.fill: parent; enabled: root.zoomScale < 4.0; onClicked: root.zoomIn() }
-                opacity: root.zoomScale < 4.0 ? 1.0 : 0.45
+                Label {
+                    anchors.centerIn: parent
+                    text: "+"
+                    color: "white"
+                    fontSize: "large"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: pageTransform.scale < 5.0
+                    onClicked: root.zoomIn()
+                }
+                opacity: pageTransform.scale < 5.0 ? 1.0 : 0.45
             }
 
             Rectangle {
@@ -118,49 +159,104 @@ Item {
             }
         }
 
-        Flickable {
+        // The page viewport deliberately uses the same PinchArea + movable
+        // transform structure as ImageViewer. A background tap closes the
+        // reader; the page's own MouseArea handles double-tap and panning.
+        Item {
             id: pageArea
             anchors.top: header.bottom
             anchors.bottom: controls.top
             anchors.left: parent.left
             anchors.right: parent.right
-            contentWidth: Math.max(width, pagePinch.width)
-            contentHeight: Math.max(height, pagePinch.height)
             clip: true
-            flickableDirection: Flickable.HorizontalAndVerticalFlick
-
-            // A tap on the dimmed page backdrop dismisses the reader, matching
-            // the image viewer. Flickable still takes over drag gestures for
-            // page navigation, while pinch gestures are handled by PinchArea.
-            MouseArea {
-                anchors.fill: parent
-                z: 0
-                onClicked: root.closeRequested()
-            }
 
             PinchArea {
-                id: pagePinch
-                width: pageArea.width * root.zoomScale
-                height: pageImage.sourceSize.width > 0
-                        ? width * pageImage.sourceSize.height / pageImage.sourceSize.width
-                        : pageArea.height * root.zoomScale
-                z: 1
+                id: pinchArea
+                anchors.fill: parent
                 pinch.minimumScale: 1.0
-                pinch.maximumScale: 4.0
+                pinch.maximumScale: 5.0
                 pinch.dragAxis: Pinch.XAndYAxis
 
                 onPinchUpdated: {
-                    var nextScale = root.zoomScale * pinch.scale / pinch.previousScale
-                    root.zoomScale = Math.max(1.0, Math.min(4.0, nextScale))
+                    var oldScale = pageTransform.scale
+                    var nextScale = Math.max(1.0, Math.min(
+                        5.0, oldScale * pinch.scale / pinch.previousScale))
+                    if (nextScale <= 1.001) {
+                        root.resetView()
+                    } else {
+                        // Keep the point between the user's fingers stationary
+                        // while zooming, matching the image viewer's behaviour.
+                        var ratio = nextScale / oldScale
+                        pageTransform.x +=
+                            (pinch.center.x - pinch.previousCenter.x) +
+                            (1.0 - ratio) *
+                            (pinch.previousCenter.x - pageTransform.x -
+                             pageTransform.width / 2)
+                        pageTransform.y +=
+                            (pinch.center.y - pinch.previousCenter.y) +
+                            (1.0 - ratio) *
+                            (pinch.previousCenter.y - pageTransform.y -
+                             pageTransform.height / 2)
+                        pageTransform.scale = nextScale
+                    }
                 }
 
-                Image {
-                    id: pageImage
+                MouseArea {
                     anchors.fill: parent
-                    source: root.opened ? root.pageImageUrl : ""
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true
-                    cache: false
+                    z: 0
+                    onClicked: root.closeRequested()
+                }
+
+                Item {
+                    id: pageTransform
+                    width: pinchArea.width
+                    height: pinchArea.height
+                    transformOrigin: Item.Center
+                    scale: 1.0
+                    z: 1
+
+                    Image {
+                        id: pageImage
+                        anchors.centerIn: parent
+                        readonly property real maxWidth:
+                            Math.min(parent.width,
+                                     Math.max(parent.width * 2 / 3, units.gu(30)))
+                        readonly property real maxHeight:
+                            Math.min(parent.height,
+                                     Math.max(parent.height * 2 / 3, units.gu(24)))
+
+                        width: sourceSize.width > 0 && sourceSize.height > 0
+                               ? Math.min(maxWidth,
+                                          maxHeight * sourceSize.width / sourceSize.height)
+                               : maxWidth
+                        height: sourceSize.width > 0 && sourceSize.height > 0
+                                ? Math.min(maxHeight,
+                                           maxWidth * sourceSize.height / sourceSize.width)
+                                : maxHeight
+                        source: root.opened ? root.pageImageUrl : ""
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        cache: false
+
+                        MouseArea {
+                            anchors.fill: parent
+                            drag.target: pageTransform.scale > 1.01
+                                         ? pageTransform : null
+                            drag.axis: Drag.XAndYAxis
+                            drag.minimumX: -pageTransform.width
+                            drag.maximumX: pageTransform.width
+                            drag.minimumY: -pageTransform.height
+                            drag.maximumY: pageTransform.height
+
+                            onDoubleClicked: {
+                                if (pageTransform.scale > 1.0) {
+                                    root.resetView()
+                                } else {
+                                    pageTransform.scale = 2.5
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
