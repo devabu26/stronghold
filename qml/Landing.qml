@@ -23,6 +23,10 @@ MainView {
 
     property string screen: "vaults"
     property string selectedVaultId: ""
+    property string pendingRenameVaultId: ""
+    property string pendingRenameVaultName: ""
+    property string vaultRenameMessage: ""
+    property var vaultRenameDialogObject: null
     property bool useRecoveryKey: false
     property string pendingDeleteVaultId: ""
     property var deletionDialogObject: null
@@ -373,6 +377,30 @@ MainView {
         passwordField.text = ""
         recoveryField.text = ""
         VaultManager.refreshVaults()
+    }
+
+    /** Open the display-name editor for the currently selected locked vault. */
+    function requestVaultRename() {
+        if (root.selectedVaultId === "")
+            return
+        var vaultIndex = VaultManager.availableVaultIds.indexOf(root.selectedVaultId)
+        if (vaultIndex < 0)
+            return
+        root.pendingRenameVaultId = root.selectedVaultId
+        root.pendingRenameVaultName = vaultIndex < VaultManager.availableVaultNames.length
+                ? VaultManager.availableVaultNames[vaultIndex] : i18n.tr("Unnamed vault")
+        root.vaultRenameMessage = ""
+        root.vaultRenameDialogObject = PopupUtils.open(vaultRenameDialogComponent)
+    }
+
+    /** Move the selected vault into the existing password/recovery unlock flow. */
+    function unlockSelectedVault() {
+        if (root.selectedVaultId === "")
+            return
+        root.useRecoveryKey = false
+        passwordField.text = ""
+        recoveryField.text = ""
+        root.screen = "unlock"
     }
 
     function requestVaultDeletion(vaultId) {
@@ -1360,6 +1388,42 @@ MainView {
                         text: i18n.tr("Select a vault to unlock it.")
                         opacity: 0.75
                     }
+                    // Vault selection actions stay above the grid, like the
+                    // selection toolbar used for files and folders.
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: root.selectedVaultId === "" ? 0 : units.gu(7)
+                        visible: root.selectedVaultId !== ""
+                        color: theme.palette.normal.base
+                        radius: units.gu(1)
+                        border.width: 1
+                        border.color: theme.palette.normal.focus
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: units.gu(1)
+                            spacing: units.gu(1)
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: i18n.tr("Vault selected")
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+                            Button {
+                                text: i18n.tr("Rename")
+                                onClicked: root.requestVaultRename()
+                            }
+                            Button {
+                                text: i18n.tr("Unlock")
+                                onClicked: root.unlockSelectedVault()
+                            }
+                            Button {
+                                text: i18n.tr("Clear")
+                                onClicked: root.selectedVaultId = ""
+                            }
+                        }
+                    }
                     // Show why an external vault may have been locked or
                     // disappeared from the list after its card was removed.
                     Label {
@@ -1391,8 +1455,10 @@ MainView {
                                 anchors.fill: parent
                                 radius: units.gu(2)
                                 color: theme.palette.normal.base
-                                border.width: 1
-                                border.color: theme.palette.normal.baseText
+                                border.width: root.selectedVaultId === modelData ? 3 : 1
+                                border.color: root.selectedVaultId === modelData
+                                              ? theme.palette.normal.focus
+                                              : theme.palette.normal.baseText
                                 opacity: 0.96
 
                                 // Name banner across the top of the card.
@@ -1456,11 +1522,8 @@ MainView {
                                     anchors.fill: parent
                                     anchors.topMargin: units.gu(5)
                                     onClicked: {
-                                        root.selectedVaultId = modelData
-                                        root.useRecoveryKey = false
-                                        passwordField.text = ""
-                                        recoveryField.text = ""
-                                        root.screen = "unlock"
+                                        root.selectedVaultId = root.selectedVaultId === modelData
+                                                ? "" : modelData
                                     }
                                 }
                             }
@@ -2312,6 +2375,69 @@ MainView {
                 root.pendingDeleteFileId = ""
                 root.pendingDeleteFileName = ""
                 root.fileDeletionDialogObject = null
+            }
+        }
+    }
+
+    // The display label is public metadata; renaming never unlocks the
+    // vault or changes the encrypted index name.
+    Component {
+        id: vaultRenameDialogComponent
+
+        Dialog {
+            id: vaultRenameDialog
+            title: i18n.tr("Rename vault")
+            text: i18n.tr("Change the name shown on the landing page.")
+
+            TextField {
+                id: renameVaultDisplayNameField
+                width: parent.width
+                text: root.pendingRenameVaultName
+                placeholderText: i18n.tr("Display name")
+                maximumLength: 80
+            }
+            Label {
+                width: parent.width
+                visible: root.vaultRenameMessage.length > 0
+                wrapMode: Text.WordWrap
+                text: root.vaultRenameMessage
+                color: theme.palette.normal.negative
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Save")
+                enabled: renameVaultDisplayNameField.text.trim().length > 0 &&
+                         renameVaultDisplayNameField.text.trim() !== root.pendingRenameVaultName
+                onClicked: {
+                    if (VaultManager.renameVaultDisplayName(
+                                root.pendingRenameVaultId,
+                                renameVaultDisplayNameField.text.trim())) {
+                        root.pendingRenameVaultName = renameVaultDisplayNameField.text.trim()
+                        root.pendingRenameVaultId = ""
+                        root.vaultRenameMessage = ""
+                        root.vaultRenameDialogObject = null
+                        PopupUtils.close(vaultRenameDialog)
+                    } else {
+                        root.vaultRenameMessage = VaultManager.lastError
+                    }
+                }
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingRenameVaultId = ""
+                    root.pendingRenameVaultName = ""
+                    root.vaultRenameMessage = ""
+                    root.vaultRenameDialogObject = null
+                    PopupUtils.close(vaultRenameDialog)
+                }
+            }
+            Component.onDestruction: {
+                root.pendingRenameVaultId = ""
+                root.pendingRenameVaultName = ""
+                root.vaultRenameMessage = ""
+                root.vaultRenameDialogObject = null
             }
         }
     }
