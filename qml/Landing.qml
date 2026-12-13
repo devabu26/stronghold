@@ -828,9 +828,12 @@ MainView {
         if (!transfer || transfer !== activeTransfer)
             return
 
-        // An export peer requests its files by moving the transfer to
-        // InProgress. Supply ContentItems and charge it for delivery.
-        if (contentPickerIsExport && !activeTransferHandled &&
+        // Follow Astro's Content Hub contract: only an actual outgoing
+        // transfer may be charged with Stronghold's staged export files.
+        // Checking direction prevents an incoming transfer from being
+        // mistaken for an export merely because the picker was dismissed.
+        if (transfer.direction === ContentTransfer.Export &&
+                !activeTransferHandled &&
                 transfer.state === ContentTransfer.InProgress) {
             var exportContentItems = []
             for (var exportIndex = 0;
@@ -861,7 +864,11 @@ MainView {
             return
         }
 
-        if (transfer.state === ContentTransfer.Charged) {
+        // Incoming files are available only on an Import transfer. Keep
+        // export delivery out of the import queue even if the provider emits
+        // additional state notifications after it has been charged.
+        if (transfer.direction === ContentTransfer.Import &&
+                transfer.state === ContentTransfer.Charged) {
             if (activeTransferHandled)
                 return
             activeTransferHandled = true
