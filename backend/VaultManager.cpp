@@ -4895,6 +4895,8 @@ void VaultManager::setExternalTransferActive(bool active)
 void VaultManager::lockVault()
 {
     if (m_importInProgress) { m_lockRequestedDuringImport = true; return; }
+    // Remove any staged plaintext export before the vault key is wiped.
+    cleanupContentHubExports();
     stopVideoPlayback();
     closePdfDocument();
     closeTextDocumentInternal();
