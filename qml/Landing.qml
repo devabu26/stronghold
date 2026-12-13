@@ -1388,24 +1388,66 @@ MainView {
                     elide: Text.ElideMiddle
                     font.bold: true
                 }
+                // Compact icon actions keep the selection bar usable on
+                // narrow phone screens. Accessible names retain clear labels.
                 Button {
-                    text: i18n.tr("Rename")
+                    width: units.gu(5)
+                    height: units.gu(4.5)
                     visible: root.selectedObjects.length === 1 &&
                              root.selectedObjects[0].type === "file"
+                    Accessible.name: i18n.tr("Rename")
                     onClicked: root.requestSelectedFileRename()
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: units.gu(2.5)
+                        height: units.gu(2.5)
+                        name: "edit"
+                        color: theme.palette.normal.baseText
+                    }
                 }
                 Button {
-                    text: i18n.tr("Move")
+                    width: units.gu(5)
+                    height: units.gu(4.5)
+                    Accessible.name: i18n.tr("Move")
                     onClicked: root.requestSelectedObjectsMove()
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: units.gu(2.5)
+                        height: units.gu(2.5)
+                        name: "folder-move"
+                        color: theme.palette.normal.baseText
+                    }
                 }
                 Button {
-                    text: i18n.tr("Delete")
+                    width: units.gu(5)
+                    height: units.gu(4.5)
                     color: theme.palette.normal.negative
+                    Accessible.name: i18n.tr("Delete")
                     onClicked: root.deleteSelectedObject()
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: units.gu(2.5)
+                        height: units.gu(2.5)
+                        name: "delete"
+                        color: "#ffffff"
+                    }
                 }
                 Button {
-                    text: i18n.tr("Cancel")
+                    width: units.gu(5)
+                    height: units.gu(4.5)
+                    Accessible.name: i18n.tr("Cancel")
                     onClicked: root.clearSelection()
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: units.gu(2.5)
+                        height: units.gu(2.5)
+                        name: "close"
+                        color: theme.palette.normal.baseText
+                    }
                 }
             }
         }
