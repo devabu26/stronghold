@@ -113,11 +113,7 @@ Passing automated tests does not prove the absence of security defects. Device t
 
 ## AI-assisted development disclosure
 
-**Generative AI tools, including ChatGPT, have been used during Stronghold's development.** AI assistance has contributed to development activities such as code drafting and modification, debugging, technical investigation, test development, and documentation.
-
-The project is directed and maintained by its human maintainer, who decides which changes are accepted. AI-generated suggestions and code can be incomplete or incorrect and must not be treated as authoritative security analysis. In particular, AI assistance is not a substitute for cryptographic review, independent security auditing, or testing on real devices.
-
-**AI is used as a development aid, not as an application feature.** Stronghold does not include an AI assistant, does not call generative-AI model APIs at runtime, and does not send vault contents to an AI service as part of normal app operation.
+**Generative AI tools, including ChatGPT, have been used during Stronghold's development.** AI assistance have contributed to development, all changes are reviewed and tested by a human on a real Ubuntu Touch Device.
 
 ## Dependencies and third-party notices
 
