@@ -27,11 +27,17 @@ Item {
 
     // Keep PDF pages on the same gesture model as the full-screen image viewer:
     // pinch to zoom, double-tap to toggle 2.5x, and drag to pan while enlarged.
-    function resetView() {
-        renderTimer.stop()
+    function resetZoomPosition() {
         pageTransform.scale = 1.0
         pageTransform.x = 0
         pageTransform.y = 0
+    }
+
+    // A page change or close discards the remembered raster density. A simple
+    // zoom reset keeps the sharper image already rendered for the current page.
+    function resetView() {
+        renderTimer.stop()
+        resetZoomPosition()
         renderedScale = 1.0
     }
 
@@ -50,7 +56,7 @@ Item {
     function zoomOut() {
         pageTransform.scale = Math.max(1.0, pageTransform.scale - 0.25)
         if (pageTransform.scale <= 1.001)
-            resetView()
+            resetZoomPosition()
     }
 
     onOpenedChanged: {
@@ -203,7 +209,7 @@ Item {
                     var nextScale = Math.max(1.0, Math.min(
                         5.0, oldScale * pinch.scale / pinch.previousScale))
                     if (nextScale <= 1.001) {
-                        root.resetView()
+                        root.resetZoomPosition()
                     } else {
                         // Keep the point between the user's fingers stationary
                         // while zooming, matching the image viewer's behaviour.
@@ -273,7 +279,7 @@ Item {
 
                             onDoubleClicked: {
                                 if (pageTransform.scale > 1.0) {
-                                    root.resetView()
+                                    root.resetZoomPosition()
                                 } else {
                                     pageTransform.scale = 2.5
                                     root.scheduleHighResolutionRender()
