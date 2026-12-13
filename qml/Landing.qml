@@ -365,7 +365,10 @@ MainView {
         pdfViewer.fileName = fileName
         pdfViewer.pageCount = pages
         pdfViewer.currentPage = 0
-        pdfViewer.pageImageUrl = VaultManager.renderPdfPage(0, 1.0)
+        // Pre-render at 2.5x while opening so the common double-tap zoom
+        // is already sharp. The renderer retains its existing pixel and
+        // dimension limits; larger zoom levels can request a sharper raster.
+        pdfViewer.pageImageUrl = VaultManager.renderPdfPage(0, 2.5)
         if (pdfViewer.pageImageUrl.length === 0) {
             VaultManager.closePdf()
             showImportMessage(VaultManager.lastError.length > 0
@@ -388,7 +391,9 @@ MainView {
         if (!pdfViewer.opened || pageNumber < 0 ||
                 pageNumber >= pdfViewer.pageCount)
             return
-        var rendered = VaultManager.renderPdfPage(pageNumber, 1.0)
+        // Keep page changes consistent with the first page: load a
+        // zoom-ready raster before displaying the new page.
+        var rendered = VaultManager.renderPdfPage(pageNumber, 2.5)
         if (rendered.length === 0) {
             showImportMessage(VaultManager.lastError.length > 0
                     ? VaultManager.lastError : i18n.tr("Could not render this PDF page."))
