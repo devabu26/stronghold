@@ -19,17 +19,32 @@ Item {
     signal closeRequested()
     signal previousRequested()
     signal nextRequested()
+    signal renderRequested(int pageNumber, real scaleFactor)
+
+    // Highest resolution currently rendered for this page. Zooming out does
+    // not discard detail; changing pages resets this value to the base render.
+    property real renderedScale: 1.0
 
     // Keep PDF pages on the same gesture model as the full-screen image viewer:
     // pinch to zoom, double-tap to toggle 2.5x, and drag to pan while enlarged.
     function resetView() {
+        renderTimer.stop()
         pageTransform.scale = 1.0
         pageTransform.x = 0
         pageTransform.y = 0
+        renderedScale = 1.0
+    }
+
+    // Wait until a pinch or series of button taps settles before asking Poppler
+    // for a larger raster; this avoids repeatedly rendering during a gesture.
+    function scheduleHighResolutionRender() {
+        if (pageTransform.scale > renderedScale + 0.1)
+            renderTimer.restart()
     }
 
     function zoomIn() {
         pageTransform.scale = Math.min(5.0, pageTransform.scale + 0.25)
+        scheduleHighResolutionRender()
     }
 
     function zoomOut() {
@@ -43,9 +58,15 @@ Item {
             resetView()
     }
 
-    // A newly rendered page starts at its fitted size rather than inheriting
-    // the previous page's zoom and pan offsets.
-    onPageImageUrlChanged: resetView()
+    Timer {
+        id: renderTimer
+        interval: 250
+        repeat: false
+        onTriggered: {
+            if (root.opened && pageTransform.scale > root.renderedScale + 0.1)
+                root.renderRequested(root.currentPage, pageTransform.scale)
+        }
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -201,6 +222,8 @@ Item {
                     }
                 }
 
+                onPinchFinished: root.scheduleHighResolutionRender()
+
                 MouseArea {
                     anchors.fill: parent
                     z: 0
@@ -253,6 +276,7 @@ Item {
                                     root.resetView()
                                 } else {
                                     pageTransform.scale = 2.5
+                                    root.scheduleHighResolutionRender()
                                 }
                             }
                         }
