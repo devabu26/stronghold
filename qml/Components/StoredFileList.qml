@@ -20,6 +20,8 @@ ColumnLayout {
     property string currentFolderId: ""
     property string currentFolderName: ""
     property string mediaType: "files"
+    // Suspend background thumbnail scheduling while a full-screen video plays.
+    property bool previewSuspended: false
     property var videoPreviews: ({})
     property var photoPreviews: ({})
     property var documentPreviews: ({})
@@ -114,7 +116,7 @@ ColumnLayout {
     // Keep every preview in the backlog, but sort work into visible, near,
     // and off-screen tiers. Near means within one viewport in either direction.
     function rebuildPreviewQueue() {
-        if (!root.visible || !VaultManager.unlocked) {
+        if (!root.visible || !VaultManager.unlocked || root.previewSuspended) {
             previewQueueTimer.stop()
             return
         }
@@ -203,7 +205,7 @@ ColumnLayout {
     // Submit one task per timer turn. Photo/document decoding uses bounded
     // workers, while video posters retain their separate single-decoder queue.
     function processNextPreviewTask() {
-        if (!root.visible || !VaultManager.unlocked) {
+        if (!root.visible || !VaultManager.unlocked || root.previewSuspended) {
             previewQueueTimer.stop()
             return
         }
@@ -239,6 +241,16 @@ ColumnLayout {
     }
 
     onVisibleChanged: root.schedulePreviewQueueUpdate()
+    onPreviewSuspendedChanged: {
+        if (root.previewSuspended) {
+            // Stop submitting new thumbnail work; already-running decode jobs
+            // may finish safely and their results remain cached for later.
+            previewQueueTimer.stop()
+            previewQueueUpdateTimer.stop()
+        } else {
+            root.schedulePreviewQueueUpdate()
+        }
+    }
     onFilesChanged: root.schedulePreviewQueueUpdate()
     onMediaTypeChanged: root.schedulePreviewQueueUpdate()
     onViewportTopChanged: root.schedulePreviewQueueUpdate()
