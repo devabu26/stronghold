@@ -831,6 +831,9 @@ MainView {
                 transfer.state = ContentTransfer.Aborted
                 return
             }
+            // Mark this as an outgoing transfer so the Charged signal
+            // cannot enter the incoming-file import handler below.
+            activeTransferHandled = true
             transfer.items = exportContentItems
             transfer.state = ContentTransfer.Charged
             return
@@ -919,7 +922,9 @@ MainView {
                 root.pendingImportRestart = false
                 Qt.callLater(function() { root.requestImport() })
             } else {
-                root.showImportMessage(i18n.tr("Import cancelled."))
+                root.showImportMessage(root.contentPickerIsExport
+                    ? i18n.tr("Export cancelled.")
+                    : i18n.tr("Import cancelled."))
             }
         } else if (transfer.state === ContentTransfer.Finalized) {
             if (transfer === activeTransfer) {
