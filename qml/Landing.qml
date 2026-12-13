@@ -388,7 +388,7 @@ MainView {
         return "All"
     }
 
-    /** Filter files by page, except that shared All folders retain mixed content. */
+    /** Filter files by category and, during search, include every descendant folder. */
     function filesForPage(page) {
         var category = page === "all"
                 ? root.categoryForFolder(root.currentFolderId)
@@ -398,7 +398,14 @@ MainView {
         var query = root.librarySearchText.trim().toLowerCase()
         for (var i = 0; i < allFiles.length; ++i) {
             var file = allFiles[i]
-            if (file.folderId !== root.currentFolderId ||
+            var inLocation = file.folderId === root.currentFolderId
+            if (query.length > 0) {
+                // A search from the vault root spans all folders; a search
+                // started inside a folder stays within that folder's subtree.
+                inLocation = root.currentFolderId.length === 0 ||
+                        root.isFolderWithin(file.folderId, root.currentFolderId)
+            }
+            if (!inLocation ||
                     (category !== "All" && file.category !== category))
                 continue
             if (query.length > 0 &&
@@ -409,14 +416,20 @@ MainView {
         return matching
     }
 
+    /** Show matching folders at any depth below the current search location. */
     function foldersForCurrentLocation() {
         var matching = []
         var allFolders = VaultManager.folders
         var category = root.categoryForPage(root.screen)
+        var query = root.librarySearchText.trim().toLowerCase()
         for (var i = 0; i < allFolders.length; ++i) {
             var folder = allFolders[i]
-            var query = root.librarySearchText.trim().toLowerCase()
-            if (folder.parentId === root.currentFolderId &&
+            var inLocation = folder.parentId === root.currentFolderId
+            if (query.length > 0) {
+                inLocation = root.currentFolderId.length === 0 ||
+                        root.isFolderWithin(folder.id, root.currentFolderId)
+            }
+            if (inLocation &&
                     (category === "All" ||
                      folder.category === category ||
                      folder.category === "All") &&
@@ -429,7 +442,38 @@ MainView {
 
     function openFolder(folderId, folderName) {
         var next = root.folderHistory.slice(0)
-        next.push({ id: root.currentFolderId, name: root.currentFolderName })
+        if (root.librarySearchText.trim().length > 0) {
+            // Search results can point several levels below the current
+            // folder. Rebuild those intermediate Back destinations first.
+            var ancestors = []
+            var allFolders = VaultManager.folders
+            var parentId = ""
+            for (var i = 0; i < allFolders.length; ++i) {
+                if (allFolders[i].id === folderId) {
+                    parentId = allFolders[i].parentId
+                    break
+                }
+            }
+            while (parentId.length > 0 &&
+                    parentId !== root.currentFolderId) {
+                var parentFolder = null
+                for (var j = 0; j < allFolders.length; ++j) {
+                    if (allFolders[j].id === parentId) {
+                        parentFolder = allFolders[j]
+                        break
+                    }
+                }
+                if (!parentFolder)
+                    break
+                ancestors.push(parentFolder)
+                parentId = parentFolder.parentId
+            }
+            next.push({ id: root.currentFolderId, name: root.currentFolderName })
+            for (var k = ancestors.length - 1; k >= 0; --k)
+                next.push({ id: ancestors[k].id, name: ancestors[k].name })
+        } else {
+            next.push({ id: root.currentFolderId, name: root.currentFolderName })
+        }
         root.folderHistory = next
         root.clearSelection()
         root.librarySearchText = ""
