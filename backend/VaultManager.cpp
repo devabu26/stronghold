@@ -835,35 +835,10 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // Only one integrity scan runs at a time; imports are already serialised.
     m_importVerificationPool.setMaxThreadCount(1);
 
-    // Store the removable-media choice in an explicit file under the app's
-    // private data directory. This avoids relying on platform-default
-    // QSettings organisation paths, which can vary between confined builds.
-    const QString storageSettingsPath =
-        QDir(m_dataDirectory).filePath(QStringLiteral("storage-settings.json"));
-    QFile storageSettingsFile(storageSettingsPath);
-    if (storageSettingsFile.open(QIODevice::ReadOnly)) {
-        const QJsonDocument document =
-            QJsonDocument::fromJson(storageSettingsFile.readAll());
-        if (document.isObject())
-            m_externalVaultDirectory =
-                document.object().value(QStringLiteral("externalVaultDirectory")).toString();
-    } else {
-        // Migrate the earlier QSettings value once, if one was written.
-        const QString legacyPath = QSettings().value(
-            QStringLiteral("storage/externalVaultDirectory")).toString();
-        if (!legacyPath.isEmpty()) {
-            m_externalVaultDirectory = legacyPath;
-            QDir().mkpath(m_dataDirectory);
-            QSaveFile migratedFile(storageSettingsPath);
-            if (migratedFile.open(QIODevice::WriteOnly)) {
-                const QJsonObject settingsObject{
-                    {QStringLiteral("externalVaultDirectory"), legacyPath}
-                };
-                migratedFile.write(QJsonDocument(settingsObject).toJson(QJsonDocument::Compact));
-                migratedFile.commit();
-            }
-        }
-    }
+    // This OpenStore edition intentionally ignores removable-storage
+    // selections saved by earlier SD-card-enabled builds. New and discovered
+    // vaults are limited to the private application data directory. The
+    // SD_Card_Access branch retains the direct removable-storage workflow.
 
     // A single muted decoder processes queued video previews one at a time.
     // Enable VideoSurface so Ubuntu Touch's MediaHub backend exposes decoded
