@@ -1807,7 +1807,7 @@ bool VaultManager::renameVaultDisplayName(const QString &vaultId,
     // Serialize metadata changes with all other vault storage operations.
     QLockFile lock(vaultPath + QStringLiteral(".lock"));
     lock.setStaleLockTime(30000);
-    if (!lock.tryLock(LockTimeoutMs)) {
+    if (!lock.tryLock(5000)) {
         setError(QStringLiteral("The vault is busy or its storage lock is unavailable."));
         return false;
     }
