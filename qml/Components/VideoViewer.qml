@@ -137,7 +137,7 @@ Item {
                 anchors.right: closeButton.left
                 anchors.margins: units.gu(2)
                 height: units.gu(6)
-                color: "#AA101820"
+                color: "#101820"
                 radius: units.gu(1)
 
                 Label {
@@ -159,7 +159,7 @@ Item {
                 width: units.gu(6)
                 height: units.gu(6)
                 radius: width / 2
-                color: "#BB263744"
+                color: "#263744"
                 z: 3
 
                 Label {
@@ -180,7 +180,7 @@ Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: units.gu(15)
-                color: "#EE101820"
+                color: "#101820"
 
                 Column {
                     anchors.fill: parent
@@ -238,7 +238,7 @@ Item {
                             width: units.gu(7)
                             height: units.gu(6)
                             radius: units.gu(1)
-                            color: "#334B6172"
+                            color: "#4B6172"
                             Label {
                                 anchors.centerIn: parent
                                 text: VaultManager.playbackPlayer.state === 1
