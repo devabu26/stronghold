@@ -168,7 +168,7 @@ public:
     /** Open an encrypted PDF in memory and return its page count. */
     Q_INVOKABLE int openPdf(const QString &fileId);
     /** Render one PDF page as a transient PNG data URL. */
-    Q_INVOKABLE QString renderPdfPage(int pageNumber);
+    Q_INVOKABLE QString renderPdfPage(int pageNumber, qreal scaleFactor = 1.0);
     /** Close the active PDF and release its renderer resources. */
     Q_INVOKABLE void closePdf();
 
