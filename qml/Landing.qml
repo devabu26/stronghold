@@ -1210,8 +1210,15 @@ MainView {
         }
     }
 
+    // Keep the vault interface alive so its navigation and scroll position are
+    // restored instantly, but remove its entire scene-graph subtree during
+    // playback. The dedicated VideoViewer then becomes the only visible page,
+    // reducing background composition and input work on the phone GPU.
     Page {
+        id: libraryPage
         anchors.fill: parent
+        visible: !videoViewer.opened
+        enabled: visible
 
         header: PageHeader {
             id: pageHeader
