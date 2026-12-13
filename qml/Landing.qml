@@ -393,8 +393,8 @@ MainView {
         root.vaultRenameDialogObject = PopupUtils.open(vaultRenameDialogComponent)
     }
 
-    /** Move the selected vault into the existing password/recovery unlock flow. */
-    function unlockSelectedVault() {
+    /** Show the credential screen for the selected vault. */
+    function showVaultUnlockScreen() {
         if (root.selectedVaultId === "")
             return
         root.useRecoveryKey = false
@@ -1424,7 +1424,7 @@ MainView {
                             }
                             Button {
                                 text: i18n.tr("Unlock")
-                                onClicked: root.unlockSelectedVault()
+                                onClicked: root.showVaultUnlockScreen()
                             }
                             Button {
                                 text: i18n.tr("Clear")
