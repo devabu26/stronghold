@@ -64,6 +64,9 @@ MainView {
     property var moveDialogObject: null
     property string pendingDeleteFileId: ""
     property string pendingDeleteFileName: ""
+    property string pendingRenameFileId: ""
+    property string pendingRenameFileName: ""
+    property var renameFileDialogObject: null
     property var fileDeletionDialogObject: null
     property var folderCreationDialogObject: null
     property string pendingDeleteFolderId: ""
@@ -839,6 +842,16 @@ MainView {
         screen = page
     }
 
+    /** Open rename only for one selected file, never for folders or multi-select. */
+    function requestSelectedFileRename() {
+        if (root.selectedObjects.length !== 1 ||
+                root.selectedObjects[0].type !== "file")
+            return
+        root.pendingRenameFileId = root.selectedObjects[0].id
+        root.pendingRenameFileName = root.selectedObjects[0].name
+        root.renameFileDialogObject = PopupUtils.open(fileRenameDialogComponent)
+    }
+
     function requestSelectedObjectsMove() {
         root.importMessage = ""
         root.pendingMoveObjects = root.selectedObjects.slice(0)
@@ -1275,6 +1288,12 @@ MainView {
                     text: i18n.tr("%1 selected").arg(root.selectedObjects.length)
                     elide: Text.ElideMiddle
                     font.bold: true
+                }
+                Button {
+                    text: i18n.tr("Rename")
+                    visible: root.selectedObjects.length === 1 &&
+                             root.selectedObjects[0].type === "file"
+                    onClicked: root.requestSelectedFileRename()
                 }
                 Button {
                     text: i18n.tr("Move")
@@ -2186,6 +2205,66 @@ MainView {
             Component.onDestruction: {
                 root.pendingDeleteObjects = []
                 root.fileDeletionDialogObject = null
+            }
+        }
+    }
+
+    // Rename is offered only for a single selected file. The backend
+    // changes the encrypted index name; the encrypted payload is untouched.
+    Component {
+        id: fileRenameDialogComponent
+
+        Dialog {
+            id: fileRenameDialog
+            title: i18n.tr("Rename file")
+            text: i18n.tr("Choose a new name for this file.")
+
+            TextField {
+                id: renameFileNameField
+                width: parent.width
+                text: root.pendingRenameFileName
+                placeholderText: i18n.tr("Filename")
+            }
+            Label {
+                width: parent.width
+                visible: root.importMessage.length > 0
+                wrapMode: Text.WordWrap
+                text: root.importMessage
+                color: theme.palette.normal.negative
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Save")
+                enabled: renameFileNameField.text.trim().length > 0 &&
+                         renameFileNameField.text.trim() !== root.pendingRenameFileName
+                onClicked: {
+                    if (VaultManager.renameFile(root.pendingRenameFileId,
+                                                renameFileNameField.text.trim())) {
+                        root.showImportMessage(i18n.tr("File renamed."))
+                        root.clearSelection()
+                        root.pendingRenameFileId = ""
+                        root.pendingRenameFileName = ""
+                        root.renameFileDialogObject = null
+                        PopupUtils.close(fileRenameDialog)
+                    } else {
+                        root.showImportMessage(VaultManager.lastError)
+                    }
+                }
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingRenameFileId = ""
+                    root.pendingRenameFileName = ""
+                    root.renameFileDialogObject = null
+                    PopupUtils.close(fileRenameDialog)
+                }
+            }
+            Component.onDestruction: {
+                root.pendingRenameFileId = ""
+                root.pendingRenameFileName = ""
+                root.renameFileDialogObject = null
             }
         }
     }
