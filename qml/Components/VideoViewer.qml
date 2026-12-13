@@ -100,151 +100,161 @@ Item {
         // the video and can complicate presentation on mobile GPUs.
     }
 
-    // Controls are placed directly in an Item rather than a transparent
-    // full-screen Rectangle. Only the actual control backgrounds are blended
-    // over the video, reducing full-screen composition work.
-    Item {
+    // Create the controls only while they are actually needed. In particular,
+    // the seek bar and time label bind to the frequently changing playback
+    // position; unloading this layer while hidden prevents those bindings from
+    // driving layout and scene-graph work during video playback.
+    Loader {
+        id: controlsLoader
         anchors.fill: parent
-        visible: root.opened && root.controlsVisible
         z: 1
+        active: root.opened && root.controlsVisible
+        sourceComponent: controlsComponent
+    }
 
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: closeButton.left
-            anchors.margins: units.gu(2)
-            height: units.gu(6)
-            color: "#AA101820"
-            radius: units.gu(1)
+    Component {
+        id: controlsComponent
 
-            Label {
-                anchors.fill: parent
-                anchors.leftMargin: units.gu(2)
-                anchors.rightMargin: units.gu(1)
-                verticalAlignment: Text.AlignVCenter
-                text: root.fileName
-                color: "white"
-                elide: Text.ElideMiddle
-            }
-        }
+        Item {
+            anchors.fill: parent
 
-        Rectangle {
-            id: closeButton
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: units.gu(2)
-            width: units.gu(6)
-            height: units.gu(6)
-            radius: width / 2
-            color: "#BB263744"
-            z: 3
-
-            Label {
-                anchors.centerIn: parent
-                text: "×"
-                color: "white"
-                fontSize: "x-large"
-            }
-            MouseArea {
-                anchors.fill: parent
-                onClicked: root.closeRequested()
-            }
-        }
-
-        Rectangle {
-            id: controls
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: units.gu(15)
-            color: "#EE101820"
-
-            Column {
-                anchors.fill: parent
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: closeButton.left
                 anchors.margins: units.gu(2)
-                spacing: units.gu(1)
+                height: units.gu(6)
+                color: "#AA101820"
+                radius: units.gu(1)
 
-                // Use a generous touch target around the thin visual seek track.
-                // A 2-gu MouseArea is too easy to miss on a phone screen.
-                Item {
-                    width: parent.width
-                    height: units.gu(6)
-
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width
-                        height: units.gu(0.5)
-                        radius: height / 2
-                        color: "#667F8C99"
-                    }
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: VaultManager.playbackPlayer.duration > 0
-                               ? parent.width * Math.min(1,
-                                   VaultManager.playbackPlayer.position /
-                                   VaultManager.playbackPlayer.duration) : 0
-                        height: units.gu(0.5)
-                        radius: height / 2
-                        color: "#36A8FF"
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            var duration = VaultManager.playbackPlayer.duration
-                            if (duration > 0) {
-                                var target = duration *
-                                    Math.max(0, Math.min(1, mouse.x / width))
-                                console.log("Stronghold video UI: seek bar clicked",
-                                            "x =", mouse.x, "width =", width,
-                                            "duration =", duration,
-                                            "target =", Math.round(target))
-                                VaultManager.seekVideoPlayback(Math.round(target))
-                            } else {
-                                console.log("Stronghold video UI: seek ignored; duration is",
-                                            duration)
-                            }
-                        }
-                    }
+                Label {
+                    anchors.fill: parent
+                    anchors.leftMargin: units.gu(2)
+                    anchors.rightMargin: units.gu(1)
+                    verticalAlignment: Text.AlignVCenter
+                    text: root.fileName
+                    color: "white"
+                    elide: Text.ElideMiddle
                 }
+            }
 
-                Row {
-                    width: parent.width
-                    height: units.gu(6)
-                    spacing: units.gu(2)
+            Rectangle {
+                id: closeButton
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: units.gu(2)
+                width: units.gu(6)
+                height: units.gu(6)
+                radius: width / 2
+                color: "#BB263744"
+                z: 3
 
-                    Rectangle {
-                        width: units.gu(7)
+                Label {
+                    anchors.centerIn: parent
+                    text: "×"
+                    color: "white"
+                    fontSize: "x-large"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.closeRequested()
+                }
+            }
+
+            Rectangle {
+                id: controls
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: units.gu(15)
+                color: "#EE101820"
+
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: units.gu(2)
+                    spacing: units.gu(1)
+
+                    // Keep a generous touch target around the thin seek track.
+                    Item {
+                        width: parent.width
                         height: units.gu(6)
-                        radius: units.gu(1)
-                        color: "#334B6172"
-                        Label {
-                            anchors.centerIn: parent
-                            text: VaultManager.playbackPlayer.state === 1
-                                  ? "Ⅱ" : "▶"
-                            color: "white"
-                            fontSize: "large"
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width
+                            height: units.gu(0.5)
+                            radius: height / 2
+                            color: "#667F8C99"
+                        }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: VaultManager.playbackPlayer.duration > 0
+                                   ? parent.width * Math.min(1,
+                                       VaultManager.playbackPlayer.position /
+                                       VaultManager.playbackPlayer.duration) : 0
+                            height: units.gu(0.5)
+                            radius: height / 2
+                            color: "#36A8FF"
                         }
                         MouseArea {
                             anchors.fill: parent
                             onClicked: {
-                                if (VaultManager.playbackPlayer.position >=
-                                        VaultManager.playbackPlayer.duration &&
-                                        VaultManager.playbackPlayer.duration > 0)
-                                    VaultManager.seekVideoPlayback(0)
-                                VaultManager.toggleVideoPlayback()
+                                var duration = VaultManager.playbackPlayer.duration
+                                if (duration > 0) {
+                                    var target = duration *
+                                        Math.max(0, Math.min(1, mouse.x / width))
+                                    console.log("Stronghold video UI: seek bar clicked",
+                                                "x =", mouse.x, "width =", width,
+                                                "duration =", duration,
+                                                "target =", Math.round(target))
+                                    VaultManager.seekVideoPlayback(Math.round(target))
+                                } else {
+                                    console.log("Stronghold video UI: seek ignored; duration is",
+                                                duration)
+                                }
                             }
                         }
                     }
 
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - units.gu(9)
-                        text: root.formatTime(VaultManager.playbackPlayer.position)
-                              + " / " +
-                              root.formatTime(VaultManager.playbackPlayer.duration)
-                        color: "white"
-                        fontSize: "small"
-                        elide: Text.ElideRight
+                    Row {
+                        width: parent.width
+                        height: units.gu(6)
+                        spacing: units.gu(2)
+
+                        Rectangle {
+                            width: units.gu(7)
+                            height: units.gu(6)
+                            radius: units.gu(1)
+                            color: "#334B6172"
+                            Label {
+                                anchors.centerIn: parent
+                                text: VaultManager.playbackPlayer.state === 1
+                                      ? "Ⅱ" : "▶"
+                                color: "white"
+                                fontSize: "large"
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    if (VaultManager.playbackPlayer.position >=
+                                            VaultManager.playbackPlayer.duration &&
+                                            VaultManager.playbackPlayer.duration > 0)
+                                        VaultManager.seekVideoPlayback(0)
+                                    VaultManager.toggleVideoPlayback()
+                                }
+                            }
+                        }
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - units.gu(9)
+                            text: root.formatTime(VaultManager.playbackPlayer.position)
+                                  + " / " +
+                                  root.formatTime(VaultManager.playbackPlayer.duration)
+                            color: "white"
+                            fontSize: "small"
+                            elide: Text.ElideRight
+                        }
                     }
                 }
             }
