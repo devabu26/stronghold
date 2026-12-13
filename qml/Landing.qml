@@ -23,6 +23,24 @@ MainView {
 
     property string screen: "vaults"
     property string selectedVaultId: ""
+
+    /** Return the saved public header colour for a vault, or cyan by default. */
+    function vaultHeaderColor(vaultId) {
+        var index = VaultManager.availableVaultIds.indexOf(vaultId)
+        return index >= 0 && index < VaultManager.availableVaultColors.length
+                ? VaultManager.availableVaultColors[index] : "#00BCD4"
+    }
+
+    /** Identify screens that belong to the currently unlocked vault. */
+    function isVaultContentScreen() {
+        return VaultManager.unlocked &&
+                (root.screen === "all" || root.screen === "photos" ||
+                 root.screen === "videos" || root.screen === "files")
+    }
+
+    function activeVaultHeaderColor() {
+        return root.vaultHeaderColor(VaultManager.activeVaultId)
+    }
     property string pendingRenameVaultId: ""
     property string pendingRenameVaultName: ""
     property string vaultRenameMessage: ""
@@ -1149,6 +1167,18 @@ MainView {
 
         header: PageHeader {
             id: pageHeader
+            // Reuse the vault colour as the content hub header backdrop. Keep
+            // the normal theme styling on landing, create, recovery and unlock.
+            StyleHints {
+                backgroundColor: root.isVaultContentScreen()
+                                 ? root.activeVaultHeaderColor()
+                                 : theme.palette.normal.background
+                foregroundColor: root.isVaultContentScreen()
+                                 ? "#ffffff" : theme.palette.normal.baseText
+                dividerColor: root.isVaultContentScreen()
+                              ? root.activeVaultHeaderColor()
+                              : theme.palette.normal.background
+            }
             title: {
                 if (root.screen === "create") return i18n.tr("Create vault")
                 if (root.screen === "recovery") return i18n.tr("Save recovery key")
@@ -1731,7 +1761,7 @@ MainView {
                     Button {
                         Layout.fillWidth: true
                         text: i18n.tr("Unlock")
-                        color: theme.palette.normal.focus
+                        color: root.vaultHeaderColor(root.selectedVaultId)
                         enabled: root.useRecoveryKey
                                  ? recoveryField.text.trim().length > 0
                                  : passwordField.text.length > 0
