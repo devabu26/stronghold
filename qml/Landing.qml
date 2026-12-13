@@ -388,7 +388,7 @@ MainView {
         if (!pdfViewer.opened || pageNumber < 0 ||
                 pageNumber >= pdfViewer.pageCount)
             return
-        var rendered = VaultManager.renderPdfPage(pageNumber)
+        var rendered = VaultManager.renderPdfPage(pageNumber, 1.0)
         if (rendered.length === 0) {
             showImportMessage(VaultManager.lastError.length > 0
                     ? VaultManager.lastError : i18n.tr("Could not render this PDF page."))
