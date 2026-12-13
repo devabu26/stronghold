@@ -244,7 +244,8 @@ bool makePrivateDirectory(const QString &path, QString *error)
         return false;
     }
     if (!QDir().mkpath(path)) {
-        assignError(error, QStringLiteral("Could not create the vault storage directory."));
+        assignError(error, QStringLiteral("Could not create the vault storage directory: %1")
+                    .arg(path));
         return false;
     }
     if (QFileInfo(path).isSymLink() ||
@@ -822,8 +823,11 @@ private:
 
 VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     : QObject(parent),
+      // Keep OpenStore vaults inside this application's private local-data
+      // directory. This is the app-owned writable location under Ubuntu Touch
+      // confinement, rather than a shared or removable-storage location.
       m_dataDirectory(dataDirectory.isEmpty()
-          ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+          ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
           : QDir::cleanPath(QFileInfo(dataDirectory).absoluteFilePath()))
 {
     // VaultStorage uses an exclusive lock for authenticated range reads.
