@@ -57,47 +57,24 @@ int main(int argc, char *argv[])
     // controller's narrow invokable API and read-only status properties.
     Stronghold::VaultManager vaultManager;
 
-    // Content Hub temporarily backgrounds Stronghold while the user chooses
-    // an item. Keep the vault unlocked until the app returns, but bound this
-    // exception so an abandoned picker cannot leave the vault open forever.
-    QTimer transferReturnTimeout;
-    transferReturnTimeout.setSingleShot(true);
-    transferReturnTimeout.setInterval(300000);
-
-    QObject::connect(&transferReturnTimeout, &QTimer::timeout,
-                     &vaultManager, [&vaultManager]() {
-        // An abandoned Content Hub hand-off must not leave the vault unlocked.
-        // lockVault() also clears externalTransferActive and its UI notification.
-        if (vaultManager.externalTransferActive())
-            vaultManager.lockVault();
-    });
-
+    // Content Hub temporarily backgrounds Stronghold while a transfer is
+    // active. Keep the vault unlocked for the entire hand-off, including while
+    // the destination app is receiving or saving the exported files. QML clears
+    // this flag only when the transfer completes or is cancelled. If Stronghold
+    // is still in the background at that point, lock the vault immediately.
     QObject::connect(&app, &QGuiApplication::applicationStateChanged,
-                     &vaultManager, [&app, &vaultManager, &transferReturnTimeout]
-                     (Qt::ApplicationState state) {
-        if (state == Qt::ApplicationActive) {
-            // Returning from the provider does not mean the import has finished.
-            // Keep the grace flag until QML finalizes/cancels the transfer; this
-            // prevents a second focus transition during encryption from locking
-            // the vault underneath the import.
-            transferReturnTimeout.stop();
-        } else if (vaultManager.externalTransferActive()) {
-            // If Stronghold is backgrounded again before the transfer completes,
-            // resume the bounded grace period for the outstanding hand-off.
-            transferReturnTimeout.start();
-        } else {
+                     &vaultManager, [&vaultManager](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive &&
+            !vaultManager.externalTransferActive()) {
             vaultManager.lockVault();
         }
     });
 
     QObject::connect(&vaultManager, &Stronghold::VaultManager::externalTransferActiveChanged,
-                     &vaultManager, [&app, &vaultManager, &transferReturnTimeout]() {
-        if (vaultManager.externalTransferActive()) {
-            transferReturnTimeout.start();
-        } else {
-            transferReturnTimeout.stop();
-            if (app.applicationState() != Qt::ApplicationActive)
-                vaultManager.lockVault();
+                     &vaultManager, [&app, &vaultManager]() {
+        if (!vaultManager.externalTransferActive() &&
+            app.applicationState() != Qt::ApplicationActive) {
+            vaultManager.lockVault();
         }
     });
 
