@@ -83,6 +83,9 @@ MainView {
     property bool contentPickerVisible: false
     property bool contentPickerIsExport: false
     property var pendingExportItems: []
+    // Keep an export alive until Stronghold returns to the foreground. Content Hub
+    // may report Collected before File Manager has finished its save operation.
+    property bool exportCollectedWaitingForReturn: false
     property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
     property string importMessage: ""
@@ -801,6 +804,7 @@ MainView {
     function finishContentTransfer(transfer) {
         if (!transfer || transfer !== activeTransfer)
             return
+        exportCollectedWaitingForReturn = false
         activeTransfer = null
         activeTransferHandled = false
         processingTransferItems = false
@@ -861,6 +865,14 @@ MainView {
         if (transfer.state === ContentTransfer.Collected) {
             if (processingTransferItems) {
                 transferCollectedPending = true
+                return
+            }
+            // Do not remove the staged plaintext file or clear the background
+            // lock exemption while File Manager is still saving it. Keep both
+            // alive until Stronghold is active again.
+            if (contentPickerIsExport &&
+                    Qt.application.state !== Qt.ApplicationActive) {
+                exportCollectedWaitingForReturn = true
                 return
             }
             finishContentTransfer(transfer)
@@ -2423,6 +2435,20 @@ MainView {
     Connections {
         target: root.activeTransfer
         onStateChanged: root.handleContentTransferState(root.activeTransfer, true)
+    }
+
+    // A destination can report Collected while Stronghold is backgrounded,
+    // before its save UI has finished. Complete cleanup only after the user
+    // returns to Stronghold, so the provider can still read the staged file.
+    Connections {
+        target: Qt.application
+        onStateChanged: {
+            if (Qt.application.state === Qt.ApplicationActive &&
+                    root.exportCollectedWaitingForReturn &&
+                    root.activeTransfer) {
+                root.finishContentTransfer(root.activeTransfer)
+            }
+        }
     }
 
     // Folder creation is launched from the header folder-plus action.
