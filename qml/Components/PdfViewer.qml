@@ -21,9 +21,10 @@ Item {
     signal nextRequested()
     signal renderRequested(int pageNumber, real scaleFactor)
 
-    // Highest resolution currently rendered for this page. Zooming out does
-    // not discard detail; changing pages resets this value to the base render.
-    property real renderedScale: 1.0
+    // The first raster is preloaded at 2.5x, which makes the common double-tap
+    // zoom sharp without waiting for another Poppler render. Higher zoom levels
+    // can still request additional detail, subject to the backend's pixel cap.
+    property real renderedScale: 2.5
 
     // Keep PDF pages on the same gesture model as the full-screen image viewer:
     // pinch to zoom, double-tap to toggle 2.5x, and drag to pan while enlarged.
@@ -38,7 +39,7 @@ Item {
     function resetView() {
         renderTimer.stop()
         resetZoomPosition()
-        renderedScale = 1.0
+        renderedScale = 2.5
     }
 
     // Wait until a pinch or series of button taps settles before asking Poppler
