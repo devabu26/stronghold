@@ -761,7 +761,6 @@ MainView {
      * The picker exposes the selected ContentPeer through its peer property.
      */
     function startContentTransfer(peer) {
-        contentPickerVisible = false
         if (peer) {
             // File Manager and other destination peers commonly accept a
             // single exported item. Request multiple-item handling only when
@@ -774,7 +773,11 @@ MainView {
         activeTransferHandled = false
         processingTransferItems = false
         transferCollectedPending = false
+        // Request the transfer while the selected peer and picker are still
+        // active. Astro follows this order: request first, dismiss the picker
+        // second. Hiding the picker first can interrupt provider hand-off.
         activeTransfer = peer ? peer.request() : null
+        contentPickerVisible = false
         if (!activeTransfer) {
             folderArchiveImport = false
             importFolderId = ""
