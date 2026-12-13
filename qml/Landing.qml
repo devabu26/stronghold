@@ -1182,7 +1182,10 @@ MainView {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 height: root.isVaultContentScreen() ? units.gu(0.45) : 0
-                color: root.activeVaultHeaderColor()
+                // Preserve the active vault's colour as a very subdued
+                // accent so it blends into the neutral header background.
+                color: Qt.darker(root.activeVaultHeaderColor(), 3.2)
+                opacity: 0.85
                 z: 10
             }
             title: {
