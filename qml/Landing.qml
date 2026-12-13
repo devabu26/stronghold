@@ -352,6 +352,14 @@ MainView {
         pdfViewer.pageImageUrl = rendered
     }
 
+    /** Collapse the search field when the user moves on to other content. */
+    function minimizeLibrarySearch() {
+        if (!root.librarySearchVisible)
+            return
+        root.librarySearchVisible = false
+        root.librarySearchText = ""
+    }
+
     function showVaults() {
         root.clearSelection()
         root.librarySearchText = ""
@@ -1205,6 +1213,10 @@ MainView {
                     placeholderText: i18n.tr("Search files and folders")
                     text: root.librarySearchText
                     onTextChanged: root.librarySearchText = text
+                    onActiveFocusChanged: {
+                        if (!activeFocus)
+                            root.minimizeLibrarySearch()
+                    }
                     inputMethodHints: Qt.ImhNoPredictiveText
                 }
                 Button {
@@ -1298,6 +1310,7 @@ MainView {
                 width: libraryFlickable.contentWidth
                 height: libraryFlickable.height
                 onClicked: {
+                    root.minimizeLibrarySearch()
                     if (root.selectedObjectId.length > 0)
                         root.clearSelection()
                 }
