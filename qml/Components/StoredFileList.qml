@@ -141,7 +141,10 @@ ColumnLayout {
         var visibleTasks = []
         var nearTasks = []
         var offscreenTasks = []
-        var gridTop = root.viewportOffset + mediaGrid.y
+        // Category pages use the single grid; All uses the first grouped grid
+        // as the scheduling origin while keeping all preview jobs in one queue.
+        var activeGrid = root.mediaType === "all" ? mediaGrid : singleMediaGrid
+        var gridTop = root.viewportOffset + activeGrid.y
         var viewTop = root.viewportTop
         var viewBottom = viewTop + Math.max(0, root.viewportHeight)
         var nearTop = viewTop - Math.max(1, root.viewportHeight)
@@ -162,8 +165,8 @@ ColumnLayout {
                 continue
 
             var task = { id: file.id, kind: kind, index: i, distance: 0 }
-            var rowTop = gridTop + Math.floor(i / 2) * mediaGrid.cellHeight
-            var rowBottom = rowTop + mediaGrid.cellHeight
+            var rowTop = gridTop + Math.floor(i / 2) * activeGrid.cellHeight
+            var rowBottom = rowTop + activeGrid.cellHeight
             var tier = 2
             if (rowBottom > viewTop && rowTop < viewBottom) {
                 tier = 0
@@ -481,7 +484,7 @@ ColumnLayout {
     // existing single-grid category pages, keeping selection and activation identical.
     Component {
         id: fileCardDelegate
-        {
+        Rectangle {
             width: mediaGrid.cellWidth - units.gu(1)
             height: mediaGrid.cellHeight - units.gu(1)
             radius: units.gu(1.5)
