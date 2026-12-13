@@ -361,10 +361,11 @@ MainView {
                     ? VaultManager.lastError : i18n.tr("Could not open this PDF."))
             return
         }
+        pdfViewer.resetView()
         pdfViewer.fileName = fileName
         pdfViewer.pageCount = pages
         pdfViewer.currentPage = 0
-        pdfViewer.pageImageUrl = VaultManager.renderPdfPage(0)
+        pdfViewer.pageImageUrl = VaultManager.renderPdfPage(0, 1.0)
         if (pdfViewer.pageImageUrl.length === 0) {
             VaultManager.closePdf()
             showImportMessage(VaultManager.lastError.length > 0
@@ -393,6 +394,7 @@ MainView {
                     ? VaultManager.lastError : i18n.tr("Could not render this PDF page."))
             return
         }
+        pdfViewer.resetView()
         pdfViewer.pageImageUrl = ""
         pdfViewer.currentPage = pageNumber
         pdfViewer.pageImageUrl = rendered
@@ -2343,6 +2345,18 @@ MainView {
         onCloseRequested: root.closePdfViewer()
         onPreviousRequested: root.showPdfPage(currentPage - 1)
         onNextRequested: root.showPdfPage(currentPage + 1)
+        // Re-render the current page at a higher DPI after zooming. Replacing
+        // the image does not reset the current zoom or pan position.
+        onRenderRequested: {
+            var rendered = VaultManager.renderPdfPage(pageNumber, scaleFactor)
+            if (rendered.length === 0) {
+                root.showImportMessage(VaultManager.lastError.length > 0
+                        ? VaultManager.lastError : i18n.tr("Could not render this PDF page."))
+                return
+            }
+            pdfViewer.pageImageUrl = rendered
+            pdfViewer.renderedScale = scaleFactor
+        }
     }
 
     Components.TextViewer {
