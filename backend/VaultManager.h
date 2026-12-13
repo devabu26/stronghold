@@ -202,8 +202,10 @@ public:
                                       const QString &category,
                                       const QString &parentFolderId = QString());
 
-    /** Export one stored file as a decrypted copy in the device Downloads folder. */
-    Q_INVOKABLE bool exportFileToDownloads(const QString &fileId);
+    /** Prepare authenticated decrypted copies for a Content Hub destination transfer. */
+    Q_INVOKABLE QVariantList prepareFilesForContentHub(const QStringList &fileIds);
+    /** Remove temporary plaintext exports after Content Hub completes or cancels the transfer. */
+    Q_INVOKABLE void cleanupContentHubExports();
 
     /** Remove one encrypted file from the currently unlocked vault. */
     Q_INVOKABLE bool removeImportedFile(const QString &fileId);
@@ -292,6 +294,8 @@ private:
     QVariantList m_files;
     QVariantList m_folders;
     QString m_lastError;
+    // Plaintext copies exist only while a Content Hub export is active.
+    QString m_contentHubExportDirectory;
     bool m_externalTransferActive = false;
     bool m_importInProgress = false;
     bool m_lockRequestedDuringImport = false;
