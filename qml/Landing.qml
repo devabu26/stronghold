@@ -57,6 +57,8 @@ MainView {
     // Search is limited to the currently displayed vault location and category.
     property bool librarySearchVisible: false
     property string librarySearchText: ""
+    // Searches stay in the current folder unless the user opts into descendants.
+    property bool librarySearchRecursive: false
     property string importFolderId: ""
     property bool folderArchiveImport: false
     property string activeVideoFileId: ""
@@ -440,9 +442,9 @@ MainView {
         for (var i = 0; i < allFiles.length; ++i) {
             var file = allFiles[i]
             var inLocation = file.folderId === root.currentFolderId
-            if (query.length > 0) {
-                // A search from the vault root spans all folders; a search
-                // started inside a folder stays within that folder's subtree.
+            if (query.length > 0 && root.librarySearchRecursive) {
+                // Recursive searches include descendants of the current folder.
+                // A non-recursive search remains limited to the current folder.
                 inLocation = root.currentFolderId.length === 0 ||
                         root.isFolderWithin(file.folderId, root.currentFolderId)
             }
@@ -466,7 +468,7 @@ MainView {
         for (var i = 0; i < allFolders.length; ++i) {
             var folder = allFolders[i]
             var inLocation = folder.parentId === root.currentFolderId
-            if (query.length > 0) {
+            if (query.length > 0 && root.librarySearchRecursive) {
                 inLocation = root.currentFolderId.length === 0 ||
                         root.isFolderWithin(folder.id, root.currentFolderId)
             }
@@ -1239,36 +1241,52 @@ MainView {
             height: root.librarySearchVisible &&
                     (root.screen === "all" || root.screen === "photos" ||
                      root.screen === "videos" || root.screen === "files")
-                    ? units.gu(7) : 0
+                    ? units.gu(11) : 0
             visible: height > 0
             clip: true
             color: theme.palette.normal.background
 
-            RowLayout {
+            ColumnLayout {
                 anchors.fill: parent
                 anchors.leftMargin: units.gu(2)
                 anchors.rightMargin: units.gu(2)
-                spacing: units.gu(1)
+                anchors.topMargin: units.gu(0.5)
+                anchors.bottomMargin: units.gu(0.5)
+                spacing: units.gu(0.5)
 
-                TextField {
-                    id: librarySearchField
+                RowLayout {
                     Layout.fillWidth: true
-                    placeholderText: i18n.tr("Search files and folders")
-                    text: root.librarySearchText
-                    onTextChanged: root.librarySearchText = text
-                    onActiveFocusChanged: {
-                        if (!activeFocus)
-                            root.minimizeLibrarySearch()
+                    spacing: units.gu(1)
+
+                    TextField {
+                        id: librarySearchField
+                        Layout.fillWidth: true
+                        placeholderText: i18n.tr("Search files and folders")
+                        text: root.librarySearchText
+                        onTextChanged: root.librarySearchText = text
+                        onActiveFocusChanged: {
+                            if (!activeFocus)
+                                root.minimizeLibrarySearch()
+                        }
+                        inputMethodHints: Qt.ImhNoPredictiveText
                     }
-                    inputMethodHints: Qt.ImhNoPredictiveText
+                    Button {
+                        text: i18n.tr("Clear")
+                        visible: root.librarySearchText.length > 0
+                        onClicked: {
+                            root.librarySearchText = ""
+                            librarySearchField.forceActiveFocus()
+                        }
+                    }
                 }
+
                 Button {
-                    text: i18n.tr("Clear")
-                    visible: root.librarySearchText.length > 0
-                    onClicked: {
-                        root.librarySearchText = ""
-                        librarySearchField.forceActiveFocus()
-                    }
+                    Layout.alignment: Qt.AlignLeft
+                    text: root.librarySearchRecursive
+                            ? i18n.tr("Search subfolders: On")
+                            : i18n.tr("Search subfolders: Off")
+                    onClicked: root.librarySearchRecursive =
+                            !root.librarySearchRecursive
                 }
             }
         }
