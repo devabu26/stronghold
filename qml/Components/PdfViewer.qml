@@ -141,7 +141,9 @@ Item {
             PinchArea {
                 id: pagePinch
                 width: pageArea.width * root.zoomScale
-                height: pageImage.height
+                height: pageImage.sourceSize.width > 0
+                        ? width * pageImage.sourceSize.height / pageImage.sourceSize.width
+                        : pageArea.height * root.zoomScale
                 z: 1
                 pinch.minimumScale: 1.0
                 pinch.maximumScale: 4.0
@@ -155,9 +157,6 @@ Item {
                 Image {
                     id: pageImage
                     anchors.fill: parent
-                    height: sourceSize.width > 0
-                            ? pagePinch.width * sourceSize.height / sourceSize.width
-                            : pageArea.height * root.zoomScale
                     source: root.opened ? root.pageImageUrl : ""
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true
