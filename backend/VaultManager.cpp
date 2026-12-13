@@ -116,8 +116,9 @@ const qint64 MaximumVaultInfoBytes = 4096;
 const qint64 MaximumImageViewBytes = 32 * 1024 * 1024;
 // PDFs are rendered from memory; keep document size and page rasterisation bounded.
 const qint64 MaximumPdfBytes = 64 * 1024 * 1024;
-const qint64 MaximumPdfPagePixels = 8 * 1024 * 1024;
-const double MaximumPdfPageDimension = 2048.0;
+// Allow sharper zoomed PDF pages while keeping each raster bounded for mobile RAM.
+const qint64 MaximumPdfPagePixels = 16 * 1024 * 1024;
+const double MaximumPdfPageDimension = 6144.0;
 // Bound text/HTML input before parsing it into a document layout.
 const qint64 MaximumTextDocumentBytes = 8 * 1024 * 1024;
 const int TextDocumentPageWidth = 720;
@@ -2676,7 +2677,7 @@ int VaultManager::openPdf(const QString &fileId)
     return pageCount;
 }
 
-QString VaultManager::renderPdfPage(int pageNumber)
+QString VaultManager::renderPdfPage(int pageNumber, qreal scaleFactor)
 {
     clearError();
     if (!ensureActiveStorageAvailable())
@@ -2704,9 +2705,12 @@ QString VaultManager::renderPdfPage(int pageNumber)
         return QString();
     }
 
-    // Cap both the longest edge and total pixels before rendering. This avoids
-    // allocating huge bitmaps for unusual or maliciously oversized PDF pages.
-    double dpi = 96.0;
+    // Render at the requested zoom density instead of enlarging the original
+    // 96-DPI bitmap. Clamp the request and retain strict page-size limits so
+    // unusually large or malicious PDFs cannot trigger unbounded allocations.
+    const double safeScale = std::isfinite(scaleFactor)
+        ? qBound(1.0, static_cast<double>(scaleFactor), 5.0) : 1.0;
+    double dpi = 96.0 * safeScale;
     const double longestPointEdge = qMax(pagePoints.width(), pagePoints.height());
     dpi = qMin(dpi, MaximumPdfPageDimension * 72.0 / longestPointEdge);
     const double pixelBudgetDpi = std::sqrt(
