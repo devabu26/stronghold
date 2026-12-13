@@ -817,7 +817,7 @@ MainView {
 
         // An export peer requests its files by moving the transfer to
         // InProgress. Supply ContentItems and charge it for delivery.
-        if (contentPickerIsExport &&
+        if (contentPickerIsExport && !activeTransferHandled &&
                 transfer.state === ContentTransfer.InProgress) {
             var exportContentItems = []
             for (var exportIndex = 0;
