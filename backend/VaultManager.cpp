@@ -4062,6 +4062,14 @@ QVariantList VaultManager::prepareFilesForContentHub(const QStringList &fileIds)
             setError(error);
             return {};
         }
+        // QSaveFile creates the staged file atomically; narrow its mode after
+        // commit so only the confined app owner can read the plaintext copy.
+        if (!QFile::setPermissions(destinationPath,
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+            cleanupContentHubExports();
+            setError(QStringLiteral("Could not secure a temporary export file."));
+            return {};
+        }
 
         QVariantMap contentItem;
         contentItem.insert(QStringLiteral("name"), safeName);
