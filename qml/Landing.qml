@@ -1552,25 +1552,26 @@ MainView {
                     Accessible.name: i18n.tr("Move")
                     onClicked: root.requestSelectedObjectsMove()
 
+                    // Centre the folder in the button, then overlay the
+                    // move chevron in the middle of the folder glyph.
                     Item {
                         anchors.centerIn: parent
                         width: units.gu(2.5)
                         height: units.gu(2.5)
                         Icon {
-                            anchors.left: parent.left
-                            anchors.bottom: parent.bottom
+                            anchors.centerIn: parent
                             width: units.gu(2)
                             height: units.gu(2)
                             name: "folder"
                             color: theme.palette.normal.baseText
                         }
                         Icon {
-                            anchors.right: parent.right
-                            anchors.top: parent.top
+                            anchors.centerIn: parent
                             width: units.gu(1.2)
                             height: units.gu(1.2)
                             name: "go-next"
-                            color: theme.palette.normal.baseText
+                            color: theme.palette.normal.background
+                            z: 1
                         }
                     }
                 }
