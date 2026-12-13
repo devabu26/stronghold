@@ -1751,6 +1751,77 @@ void VaultManager::clearError()
     setError(QString());
 }
 
+/**
+ * Rename only the non-secret label shown in the locked vault picker.
+ * The encrypted index and its authoritative vault name are never opened
+ * or modified by this operation.
+ */
+bool VaultManager::renameVaultDisplayName(const QString &vaultId,
+                                          const QString &displayName)
+{
+    clearError();
+    const QString cleanName = displayName.trimmed();
+    if (isUnlocked()) {
+        setError(QStringLiteral("Lock the active vault before changing a display name."));
+        return false;
+    }
+    if (!isValidVaultId(vaultId) || !m_availableVaultIds.contains(vaultId)) {
+        setError(QStringLiteral("Select a valid vault to rename."));
+        return false;
+    }
+    if (cleanName.isEmpty() || cleanName.size() > 80) {
+        setError(QStringLiteral("Choose a display name between 1 and 80 characters."));
+        return false;
+    }
+
+    const QString vaultPath = vaultPathForId(vaultId);
+    const QFileInfo vaultInfo(vaultPath);
+    const QFileInfo rootInfo(vaultInfo.absolutePath());
+    if (!externalVaultPathAvailable(vaultPath)) {
+        refreshVaults();
+        setError(QStringLiteral("The storage containing this vault is unavailable."));
+        return false;
+    }
+    if (vaultPath.isEmpty() || rootInfo.isSymLink() || !rootInfo.isDir() ||
+        vaultInfo.isSymLink() || !vaultInfo.isDir()) {
+        setError(QStringLiteral("The selected vault storage path is invalid."));
+        return false;
+    }
+
+    const QString envelopePath = QDir(vaultPath).filePath(QStringLiteral("vault.envelope"));
+    const QFileInfo envelopeInfo(envelopePath);
+    if (envelopeInfo.isSymLink() || !envelopeInfo.isFile() ||
+        envelopeInfo.size() <= 0 || envelopeInfo.size() > MaximumEnvelopeBytes) {
+        setError(QStringLiteral("The selected vault envelope is invalid."));
+        return false;
+    }
+
+    const QString infoPath = QDir(vaultPath).filePath(VaultInfoFileName);
+    const QFileInfo existingInfo(infoPath);
+    if (existingInfo.exists() &&
+        (existingInfo.isSymLink() || !existingInfo.isFile())) {
+        setError(QStringLiteral("The vault display information file is invalid."));
+        return false;
+    }
+
+    // Serialize metadata changes with all other vault storage operations.
+    QLockFile lock(vaultPath + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    QString error;
+    if (!writeVaultInfo(infoPath, cleanName, &error)) {
+        setError(error);
+        return false;
+    }
+    if (!refreshVaults())
+        return false;
+    return true;
+}
+
 bool VaultManager::refreshVaults()
 {
     clearError();
