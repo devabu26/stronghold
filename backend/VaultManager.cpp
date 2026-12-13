@@ -123,6 +123,7 @@ const qint64 MaximumTextDocumentBytes = 8 * 1024 * 1024;
 const int TextDocumentPageWidth = 720;
 const int TextDocumentPageHeight = 960;
 const QString VaultInfoFileName = QStringLiteral("vault.info");
+const QString DefaultVaultHeaderColor = QStringLiteral("#00BCD4");
 
 /** Best-effort wipe of this object's private QString storage. */
 void wipeQString(QString *value)
@@ -253,12 +254,14 @@ bool makePrivateDirectory(const QString &path, QString *error)
     return true;
 }
 
-/** Atomically save the public, non-secret display name with private permissions. */
-bool writeVaultInfo(const QString &path, const QString &name, QString *error)
+/** Atomically save the public display name and header colour with private permissions. */
+bool writeVaultInfo(const QString &path, const QString &name, QString *error,
+                    const QString &color = DefaultVaultHeaderColor)
 {
     QJsonObject info;
     info.insert(QStringLiteral("format"), 1);
     info.insert(QStringLiteral("name"), name);
+    info.insert(QStringLiteral("color"), color);
     const QByteArray data = QJsonDocument(info).toJson(QJsonDocument::Compact);
 
     QSaveFile file(path);
@@ -279,7 +282,7 @@ bool writeVaultInfo(const QString &path, const QString &name, QString *error)
  * Read the non-secret display name for the locked picker. This value is
  * cosmetic only: it is never used to authenticate, unlock, or select a path.
  */
-bool readVaultInfo(const QString &path, QString *name)
+bool readVaultInfo(const QString &path, QString *name, QString *color = nullptr)
 {
     const QFileInfo info(path);
     if (!name || info.isSymLink() || !info.isFile() ||
@@ -305,6 +308,13 @@ bool readVaultInfo(const QString &path, QString *name)
         return false;
 
     *name = value;
+    // Older metadata files have no colour yet; keep their original cyan header.
+    if (color) {
+        const QString storedColor = object.value(QStringLiteral("color")).toString();
+        static const QRegularExpression validColor(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+        *color = validColor.match(storedColor).hasMatch()
+                ? storedColor.toUpper() : DefaultVaultHeaderColor;
+    }
     return true;
 }
 
@@ -1726,6 +1736,7 @@ QString VaultManager::activeVaultId() const { return m_activeVaultId; }
 QString VaultManager::activeVaultName() const { return m_activeVaultName; }
 QStringList VaultManager::availableVaultIds() const { return m_availableVaultIds; }
 QStringList VaultManager::availableVaultNames() const { return m_availableVaultNames; }
+QStringList VaultManager::availableVaultColors() const { return m_availableVaultColors; }
 QString VaultManager::recoveryKey() const { return m_recoveryKey; }
 QString VaultManager::deletionPin() const { return m_deletionPin; }
 QVariantList VaultManager::files() const { return m_files; }
@@ -1812,14 +1823,86 @@ bool VaultManager::renameVaultDisplayName(const QString &vaultId,
         return false;
     }
 
+    QString existingName;
+    QString existingColor = DefaultVaultHeaderColor;
+    readVaultInfo(infoPath, &existingName, &existingColor);
+
     QString error;
-    if (!writeVaultInfo(infoPath, cleanName, &error)) {
+    if (!writeVaultInfo(infoPath, cleanName, &error, existingColor)) {
         setError(error);
         return false;
     }
     if (!refreshVaults())
         return false;
     return true;
+}
+
+bool VaultManager::setVaultHeaderColor(const QString &vaultId, const QString &color)
+{
+    clearError();
+    static const QRegularExpression validColor(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+    if (!validColor.match(color).hasMatch()) {
+        setError(QStringLiteral("Choose a valid six-digit colour."));
+        return false;
+    }
+    if (isUnlocked()) {
+        setError(QStringLiteral("Lock the active vault before changing its header colour."));
+        return false;
+    }
+    if (!isValidVaultId(vaultId) || !m_availableVaultIds.contains(vaultId)) {
+        setError(QStringLiteral("Select a valid vault to change its colour."));
+        return false;
+    }
+
+    const QString vaultPath = vaultPathForId(vaultId);
+    const QFileInfo vaultInfo(vaultPath);
+    const QFileInfo rootInfo(vaultInfo.absolutePath());
+    if (!externalVaultPathAvailable(vaultPath)) {
+        refreshVaults();
+        setError(QStringLiteral("The storage containing this vault is unavailable."));
+        return false;
+    }
+    if (vaultPath.isEmpty() || rootInfo.isSymLink() || !rootInfo.isDir() ||
+        vaultInfo.isSymLink() || !vaultInfo.isDir()) {
+        setError(QStringLiteral("The selected vault storage path is invalid."));
+        return false;
+    }
+
+    const QString envelopePath = QDir(vaultPath).filePath(QStringLiteral("vault.envelope"));
+    const QFileInfo envelopeInfo(envelopePath);
+    if (envelopeInfo.isSymLink() || !envelopeInfo.isFile() ||
+        envelopeInfo.size() <= 0 || envelopeInfo.size() > MaximumEnvelopeBytes) {
+        setError(QStringLiteral("The selected vault envelope is invalid."));
+        return false;
+    }
+
+    const QString infoPath = QDir(vaultPath).filePath(VaultInfoFileName);
+    const QFileInfo existingInfo(infoPath);
+    if (existingInfo.isSymLink() || !existingInfo.isFile()) {
+        setError(QStringLiteral("The vault display information file is unavailable. Unlock this vault once, then try again."));
+        return false;
+    }
+
+    // Serialize public metadata updates with the same per-vault lock used by rename.
+    QLockFile lock(vaultPath + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(5000)) {
+        setError(QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+
+    QString displayName;
+    QString existingColor = DefaultVaultHeaderColor;
+    if (!readVaultInfo(infoPath, &displayName, &existingColor)) {
+        setError(QStringLiteral("The vault display information is invalid."));
+        return false;
+    }
+    QString error;
+    if (!writeVaultInfo(infoPath, displayName, &error, color.toUpper())) {
+        setError(error);
+        return false;
+    }
+    return refreshVaults();
 }
 
 bool VaultManager::refreshVaults()
@@ -1832,6 +1915,7 @@ bool VaultManager::refreshVaults()
 
     QStringList discovered;
     QStringList discoveredNames;
+    QStringList discoveredColors;
     QHash<QString, QString> paths;
     QStringList roots;
     roots.append(QDir(m_dataDirectory).filePath(QStringLiteral("vaults")));
@@ -1874,20 +1958,25 @@ bool VaultManager::refreshVaults()
                 continue;
 
             QString displayName;
+            QString headerColor = DefaultVaultHeaderColor;
             if (!readVaultInfo(directory.filePath(
-                    name + QLatin1Char('/') + VaultInfoFileName), &displayName))
+                    name + QLatin1Char('/') + VaultInfoFileName),
+                    &displayName, &headerColor))
                 displayName = QStringLiteral("Unnamed vault");
             discovered.append(name);
             discoveredNames.append(displayName);
+            discoveredColors.append(headerColor);
             paths.insert(name, directory.filePath(name));
         }
     }
 
     m_vaultPaths = paths;
     if (m_availableVaultIds != discovered ||
-        m_availableVaultNames != discoveredNames) {
+        m_availableVaultNames != discoveredNames ||
+        m_availableVaultColors != discoveredColors) {
         m_availableVaultIds = discovered;
         m_availableVaultNames = discoveredNames;
+        m_availableVaultColors = discoveredColors;
         emit vaultListChanged();
     }
     m_externalStorageAvailable = externalStorageMounted();

@@ -77,6 +77,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QString activeVaultName READ activeVaultName NOTIFY activeVaultChanged)
     Q_PROPERTY(QStringList availableVaultIds READ availableVaultIds NOTIFY vaultListChanged)
     Q_PROPERTY(QStringList availableVaultNames READ availableVaultNames NOTIFY vaultListChanged)
+    Q_PROPERTY(QStringList availableVaultColors READ availableVaultColors NOTIFY vaultListChanged)
     Q_PROPERTY(QString recoveryKey READ recoveryKey NOTIFY recoveryKeyChanged)
     Q_PROPERTY(QString deletionPin READ deletionPin NOTIFY deletionPinChanged)
     Q_PROPERTY(QVariantList files READ files NOTIFY filesChanged)
@@ -103,6 +104,7 @@ public:
     QString activeVaultName() const;
     QStringList availableVaultIds() const;
     QStringList availableVaultNames() const;
+    QStringList availableVaultColors() const;
     QString recoveryKey() const;
     QString deletionPin() const;
     QVariantList files() const;
@@ -126,6 +128,9 @@ public:
     /** Change only the public display name of a locked vault. */
     Q_INVOKABLE bool renameVaultDisplayName(const QString &vaultId,
                                             const QString &displayName);
+    /** Change the non-secret header colour of a locked vault. */
+    Q_INVOKABLE bool setVaultHeaderColor(const QString &vaultId,
+                                         const QString &color);
 
     /** Unlock an existing vault with its password. */
     Q_INVOKABLE bool unlockVaultWithPassword(const QString &vaultId,
@@ -269,6 +274,7 @@ private:
     QHash<QString, QString> m_vaultPaths;
     QStringList m_availableVaultIds;
     QStringList m_availableVaultNames;
+    QStringList m_availableVaultColors;
     QString m_activeVaultId;
     QString m_activeVaultName;
     QString m_activeVaultPath;

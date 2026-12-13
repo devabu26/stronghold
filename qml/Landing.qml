@@ -27,6 +27,12 @@ MainView {
     property string pendingRenameVaultName: ""
     property string vaultRenameMessage: ""
     property var vaultRenameDialogObject: null
+    property string pendingColourVaultId: ""
+    property string colourPickerMessage: ""
+    property var colourPickerDialogObject: null
+    // Fixed, safe palette: only these opaque colours can be saved as metadata.
+    property var vaultHeaderPalette: ["#00BCD4", "#2196F3", "#3F51B5",
+        "#673AB7", "#E91E63", "#F44336", "#FF9800", "#4CAF50", "#607D8B"]
     property bool useRecoveryKey: false
     property string pendingDeleteVaultId: ""
     property var deletionDialogObject: null
@@ -394,6 +400,15 @@ MainView {
                 ? VaultManager.availableVaultNames[vaultIndex] : i18n.tr("Unnamed vault")
         root.vaultRenameMessage = ""
         root.vaultRenameDialogObject = PopupUtils.open(vaultRenameDialogComponent)
+    }
+
+    /** Open the colour picker for the selected locked vault. */
+    function requestVaultColourChange() {
+        if (root.selectedVaultId === "")
+            return
+        root.pendingColourVaultId = root.selectedVaultId
+        root.colourPickerMessage = ""
+        root.colourPickerDialogObject = PopupUtils.open(vaultColourDialogComponent)
     }
 
     /** Show the credential screen for the selected vault. */
@@ -1444,7 +1459,12 @@ MainView {
                                 onClicked: root.requestVaultRename()
                             }
                             Button {
-                                text: i18n.tr("Clear")
+                                text: i18n.tr("Colour")
+                                onClicked: root.requestVaultColourChange()
+                            }
+                            Button {
+                                text: "×"
+                                Layout.preferredWidth: units.gu(4)
                                 onClicked: root.selectedVaultId = ""
                             }
                         }
@@ -1505,7 +1525,8 @@ MainView {
                                     anchors.right: parent.right
                                     height: units.gu(5)
                                     radius: units.gu(2)
-                                    color: theme.palette.normal.focus
+                                    color: index < VaultManager.availableVaultColors.length
+                                           ? VaultManager.availableVaultColors[index] : "#00BCD4"
                                 }
                                 Rectangle {
                                     anchors.left: nameBanner.left
@@ -2484,6 +2505,76 @@ MainView {
                 root.pendingRenameVaultName = ""
                 root.vaultRenameMessage = ""
                 root.vaultRenameDialogObject = null
+            }
+        }
+    }
+
+
+    // Header colours are cosmetic public metadata; the picker offers only a
+    // small fixed palette and never changes the encrypted vault contents.
+    Component {
+        id: vaultColourDialogComponent
+
+        Dialog {
+            id: vaultColourDialog
+            title: i18n.tr("Choose vault colour")
+            text: i18n.tr("Select a colour for this vault's header.")
+
+            GridLayout {
+                width: parent.width
+                columns: 3
+                rowSpacing: units.gu(1)
+                columnSpacing: units.gu(1)
+
+                Repeater {
+                    model: root.vaultHeaderPalette
+                    delegate: Rectangle {
+                        Layout.preferredWidth: units.gu(8)
+                        Layout.preferredHeight: units.gu(8)
+                        radius: units.gu(1.5)
+                        color: modelData
+                        border.width: 2
+                        border.color: "#ffffff"
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                if (VaultManager.setVaultHeaderColor(
+                                            root.pendingColourVaultId, modelData)) {
+                                    root.pendingColourVaultId = ""
+                                    root.colourPickerMessage = ""
+                                    root.colourPickerDialogObject = null
+                                    PopupUtils.close(vaultColourDialog)
+                                } else {
+                                    root.colourPickerMessage = VaultManager.lastError
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Label {
+                width: parent.width
+                visible: root.colourPickerMessage.length > 0
+                wrapMode: Text.WordWrap
+                text: root.colourPickerMessage
+                color: theme.palette.normal.negative
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingColourVaultId = ""
+                    root.colourPickerMessage = ""
+                    root.colourPickerDialogObject = null
+                    PopupUtils.close(vaultColourDialog)
+                }
+            }
+            Component.onDestruction: {
+                root.pendingColourVaultId = ""
+                root.colourPickerMessage = ""
+                root.colourPickerDialogObject = null
             }
         }
     }
