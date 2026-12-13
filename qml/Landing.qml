@@ -2002,6 +2002,7 @@ MainView {
                 }
                 Pages.Files {
                     Layout.fillWidth: true
+                    previewSuspended: videoViewer.opened
                     selectedObjectId: root.selectedObjectId
                     selectedObjectType: root.selectedObjectType
                     selectedObjects: root.selectedObjects
