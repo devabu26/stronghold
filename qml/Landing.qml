@@ -1333,20 +1333,9 @@ MainView {
                     }
                 }
             ]
-            // Give each visible action a generous touch target. The slot
-            // count grows with the actual header width, leaving the remaining
-            // actions in Lomiri's overflow menu on narrow screens.
-            trailingActionBar.numberOfSlots: Math.max(2, Math.min(6,
-                Math.floor((pageHeader.width - units.gu(22)) / units.gu(7))))
-            trailingActionBar.delegate: Component {
-                Button {
-                    action: modelData
-                    width: Math.max(units.gu(7),
-                        pageHeader.trailingActionBar.width /
-                        pageHeader.trailingActionBar.numberOfSlots)
-                    height: pageHeader.height
-                }
-            }
+            // Keep the original compact header action layout. The larger,
+            // adaptive touch targets belong to the object selection menu below.
+            trailingActionBar.numberOfSlots: 2
             trailingActionBar.actions: [
                 Action {
                     iconName: "search"
@@ -1525,12 +1514,13 @@ MainView {
                 // Compact icon actions keep the selection bar usable on
                 // narrow phone screens. Accessible names retain clear labels.
                 Button {
-                    width: units.gu(3.5)
-                    height: units.gu(3.5)
+                    // Adapt to available width, preferring extra padding
+                    // and limiting growth to twice the original button size.
                     Layout.minimumWidth: units.gu(3.5)
-                    Layout.preferredWidth: units.gu(3.5)
-                    Layout.maximumWidth: units.gu(3.5)
-                    Layout.preferredHeight: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(5)
+                    Layout.maximumWidth: units.gu(7)
+                    Layout.preferredHeight: units.gu(5)
+                    Layout.maximumHeight: units.gu(7)
                     visible: root.selectedObjects.length === 1 &&
                              root.selectedObjects[0].type === "file"
                     Accessible.name: i18n.tr("Rename")
@@ -1545,12 +1535,13 @@ MainView {
                     }
                 }
                 Button {
-                    width: units.gu(3.5)
-                    height: units.gu(3.5)
+                    // Adapt to available width, preferring extra padding
+                    // and limiting growth to twice the original button size.
                     Layout.minimumWidth: units.gu(3.5)
-                    Layout.preferredWidth: units.gu(3.5)
-                    Layout.maximumWidth: units.gu(3.5)
-                    Layout.preferredHeight: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(5)
+                    Layout.maximumWidth: units.gu(7)
+                    Layout.preferredHeight: units.gu(5)
+                    Layout.maximumHeight: units.gu(7)
                     Accessible.name: i18n.tr("Move")
                     onClicked: root.requestSelectedObjectsMove()
 
@@ -1578,12 +1569,13 @@ MainView {
                     }
                 }
                 Button {
-                    width: units.gu(3.5)
-                    height: units.gu(3.5)
+                    // Adapt to available width, preferring extra padding
+                    // and limiting growth to twice the original button size.
                     Layout.minimumWidth: units.gu(3.5)
-                    Layout.preferredWidth: units.gu(3.5)
-                    Layout.maximumWidth: units.gu(3.5)
-                    Layout.preferredHeight: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(5)
+                    Layout.maximumWidth: units.gu(7)
+                    Layout.preferredHeight: units.gu(5)
+                    Layout.maximumHeight: units.gu(7)
                     visible: root.selectionContainsOnlyFiles()
                     Accessible.name: i18n.tr("Download decrypted copy")
                     onClicked: root.downloadSelectedFiles()
@@ -1597,12 +1589,13 @@ MainView {
                     }
                 }
                 Button {
-                    width: units.gu(3.5)
-                    height: units.gu(3.5)
+                    // Adapt to available width, preferring extra padding
+                    // and limiting growth to twice the original button size.
                     Layout.minimumWidth: units.gu(3.5)
-                    Layout.preferredWidth: units.gu(3.5)
-                    Layout.maximumWidth: units.gu(3.5)
-                    Layout.preferredHeight: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(5)
+                    Layout.maximumWidth: units.gu(7)
+                    Layout.preferredHeight: units.gu(5)
+                    Layout.maximumHeight: units.gu(7)
                     color: theme.palette.normal.negative
                     Accessible.name: i18n.tr("Delete")
                     onClicked: root.deleteSelectedObject()
@@ -1616,12 +1609,13 @@ MainView {
                     }
                 }
                 Button {
-                    width: units.gu(3.5)
-                    height: units.gu(3.5)
+                    // Adapt to available width, preferring extra padding
+                    // and limiting growth to twice the original button size.
                     Layout.minimumWidth: units.gu(3.5)
-                    Layout.preferredWidth: units.gu(3.5)
-                    Layout.maximumWidth: units.gu(3.5)
-                    Layout.preferredHeight: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(5)
+                    Layout.maximumWidth: units.gu(7)
+                    Layout.preferredHeight: units.gu(5)
+                    Layout.maximumHeight: units.gu(7)
                     Accessible.name: i18n.tr("Cancel")
                     onClicked: root.clearSelection()
 
