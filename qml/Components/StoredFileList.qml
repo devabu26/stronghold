@@ -485,7 +485,7 @@ ColumnLayout {
     Component {
         id: fileCardDelegate
         Rectangle {
-            width: mediaGrid.cellWidth - units.gu(1)
+            width: (root.mediaType === "all" ? mediaGrid.cellWidth : singleMediaGrid.cellWidth) - units.gu(1)
             height: mediaGrid.cellHeight - units.gu(1)
             radius: units.gu(1.5)
             color: theme.palette.normal.base
