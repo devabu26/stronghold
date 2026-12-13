@@ -367,6 +367,7 @@ MainView {
             return
         root.librarySearchVisible = false
         root.librarySearchText = ""
+        root.librarySearchRecursive = false
     }
 
     function showVaults() {
@@ -1166,6 +1167,7 @@ MainView {
                              root.screen === "videos" || root.screen === "files"
                     onTriggered: {
                         root.librarySearchVisible = !root.librarySearchVisible
+                        root.librarySearchRecursive = false
                         if (!root.librarySearchVisible) {
                             root.librarySearchText = ""
                         } else {
@@ -1264,10 +1266,6 @@ MainView {
                         placeholderText: i18n.tr("Search files and folders")
                         text: root.librarySearchText
                         onTextChanged: root.librarySearchText = text
-                        onActiveFocusChanged: {
-                            if (!activeFocus)
-                                root.minimizeLibrarySearch()
-                        }
                         inputMethodHints: Qt.ImhNoPredictiveText
                     }
                     Button {
