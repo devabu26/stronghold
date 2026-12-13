@@ -123,6 +123,9 @@ public:
 
     /** Scan vault metadata without opening or decrypting vault contents. */
     Q_INVOKABLE bool refreshVaults();
+    /** Change only the public display name of a locked vault. */
+    Q_INVOKABLE bool renameVaultDisplayName(const QString &vaultId,
+                                            const QString &displayName);
 
     /** Unlock an existing vault with its password. */
     Q_INVOKABLE bool unlockVaultWithPassword(const QString &vaultId,
