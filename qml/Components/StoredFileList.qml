@@ -81,13 +81,22 @@ ColumnLayout {
 
     // Present file sizes in a compact, readable form instead of raw bytes.
     function formatFileSize(byteCount) {
-        var size = Math.max(0, Number(byteCount) || 0)
+        // Some Qt/QML numeric values arrive as locale-formatted strings
+        // (for example, "1,50375e+06"). Normalize the decimal separator
+        // before parsing so the value is not mistaken for zero or NaN.
+        var rawSize = String(byteCount).trim().replace(",", ".")
+        var parsedSize = parseFloat(rawSize)
+        if (!isFinite(parsedSize) || parsedSize < 0)
+            parsedSize = 0
+
+        var size = parsedSize
         var units = ["B", "KB", "MB", "GB", "TB"]
         var unitIndex = 0
         while (size >= 1024 && unitIndex < units.length - 1) {
             size /= 1024
             unitIndex++
         }
+
         var digits = unitIndex === 0 ? 0 : (size >= 10 ? 1 : 2)
         return size.toFixed(digits) + " " + units[unitIndex]
     }
