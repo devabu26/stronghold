@@ -3955,74 +3955,127 @@ bool VaultManager::removeFolder(const QString &folderId)
 }
 
 /**
- * Export one authenticated vault item into the user's Downloads directory.
- * The encrypted source remains in the vault; existing downloads are never
- * overwritten, and the storage layer verifies the complete payload on export.
+ * Decrypt selected vault items into a private, short-lived staging directory.
+ *
+ * Content Hub needs a local file URL to hand an item to the selected
+ * destination application. The staging directory remains inside Stronghold's
+ * confined cache; it is removed as soon as the transfer completes or aborts.
+ * The encrypted originals and authenticated vault index are never modified.
  */
-bool VaultManager::exportFileToDownloads(const QString &fileId)
+QVariantList VaultManager::prepareFilesForContentHub(const QStringList &fileIds)
 {
     clearError();
     if (!ensureActiveStorageAvailable())
-        return false;
+        return {};
     if (!isUnlocked() || !m_activeStorage) {
         setError(QStringLiteral("Unlock a vault before downloading files."));
-        return false;
+        return {};
+    }
+    if (fileIds.isEmpty()) {
+        setError(QStringLiteral("Select at least one file to download."));
+        return {};
     }
 
-    QString displayName;
-    for (const QVariant &value : m_files) {
-        const QVariantMap item = value.toMap();
-        if (item.value(QStringLiteral("id")).toString() == fileId) {
-            displayName = item.value(QStringLiteral("name")).toString();
-            break;
+    // Only one export can be active because the UI blocks other transfers.
+    cleanupContentHubExports();
+
+    const QString cachePath =
+        QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (cachePath.isEmpty()) {
+        setError(QStringLiteral("The application cache directory is unavailable."));
+        return {};
+    }
+
+    QDir cacheDirectory(cachePath);
+    if (!cacheDirectory.exists() && !cacheDirectory.mkpath(QStringLiteral("."))) {
+        setError(QStringLiteral("Could not prepare private export storage."));
+        return {};
+    }
+
+    const QString stagingName =
+        QStringLiteral("content-export-%1").arg(
+            QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const QString stagingPath = cacheDirectory.filePath(stagingName);
+    if (!cacheDirectory.mkpath(stagingName)) {
+        setError(QStringLiteral("Could not create private export storage."));
+        return {};
+    }
+    m_contentHubExportDirectory = stagingPath;
+
+    QVariantList preparedItems;
+    QSet<QString> usedNames;
+    for (const QString &fileId : fileIds) {
+        QString displayName;
+        for (const QVariant &value : m_files) {
+            const QVariantMap item = value.toMap();
+            if (item.value(QStringLiteral("id")).toString() == fileId) {
+                displayName = item.value(QStringLiteral("name")).toString();
+                break;
+            }
         }
-    }
-    if (displayName.isEmpty()) {
-        setError(QStringLiteral("The selected file is no longer available."));
-        return false;
+        if (displayName.isEmpty()) {
+            cleanupContentHubExports();
+            setError(QStringLiteral("A selected file is no longer available."));
+            return {};
+        }
+
+        // Use only the basename from authenticated metadata; never accept a
+        // path supplied by QML as an export destination or filename.
+        QString safeName = QFileInfo(displayName).fileName();
+        if (safeName.isEmpty() || safeName == QStringLiteral(".") ||
+            safeName == QStringLiteral("..")) {
+            cleanupContentHubExports();
+            setError(QStringLiteral("A stored filename is invalid."));
+            return {};
+        }
+
+        // Keep duplicate names distinct within this one transfer.
+        const QFileInfo nameInfo(safeName);
+        const QString baseName = nameInfo.completeBaseName().isEmpty()
+            ? nameInfo.fileName() : nameInfo.completeBaseName();
+        const QString suffix = nameInfo.completeSuffix();
+        const QString originalName = safeName;
+        int duplicate = 1;
+        while (usedNames.contains(safeName)) {
+            safeName = baseName + QStringLiteral(" (%1)").arg(duplicate++);
+            if (!suffix.isEmpty())
+                safeName += QStringLiteral(".") + suffix;
+        }
+        usedNames.insert(safeName);
+
+        const QString destinationPath =
+            QDir(stagingPath).filePath(safeName);
+        QString error;
+        if (!m_activeStorage->exportFile(m_masterKey, fileId,
+                                         destinationPath, &error)) {
+            cleanupContentHubExports();
+            setError(error);
+            return {};
+        }
+
+        QVariantMap contentItem;
+        contentItem.insert(QStringLiteral("name"), safeName);
+        contentItem.insert(QStringLiteral("url"),
+                           QUrl::fromLocalFile(destinationPath));
+        preparedItems.append(contentItem);
+        Q_UNUSED(originalName);
     }
 
-    // Use only the basename from authenticated metadata so a crafted name
-    // cannot escape the Downloads directory.
-    const QString safeName = QFileInfo(displayName).fileName();
-    if (safeName.isEmpty() || safeName == QStringLiteral(".") ||
-        safeName == QStringLiteral("..")) {
-        setError(QStringLiteral("The stored filename is invalid."));
-        return false;
-    }
+    return preparedItems;
+}
 
-    const QString downloadsPath =
-        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-    if (downloadsPath.isEmpty()) {
-        setError(QStringLiteral("The device Downloads folder is unavailable."));
-        return false;
-    }
-    QDir downloads(downloadsPath);
-    if (!downloads.exists() && !downloads.mkpath(QStringLiteral("."))) {
-        setError(QStringLiteral("Could not create the device Downloads folder."));
-        return false;
-    }
+/** Wipe the temporary export directory after Content Hub has finished with it. */
+void VaultManager::cleanupContentHubExports()
+{
+    if (m_contentHubExportDirectory.isEmpty())
+        return;
 
-    // Never overwrite an existing local file. Add a numbered suffix instead.
-    const QFileInfo nameInfo(safeName);
-    const QString baseName = nameInfo.completeBaseName().isEmpty()
-        ? nameInfo.fileName() : nameInfo.completeBaseName();
-    const QString suffix = nameInfo.completeSuffix();
-    QString candidateName = safeName;
-    int duplicate = 1;
-    while (QFileInfo::exists(downloads.filePath(candidateName))) {
-        candidateName = baseName + QStringLiteral(" (%1)").arg(duplicate++);
-        if (!suffix.isEmpty())
-            candidateName += QStringLiteral(".") + suffix;
-    }
-
-    QString error;
-    if (!m_activeStorage->exportFile(m_masterKey, fileId,
-                                     downloads.filePath(candidateName), &error)) {
-        setError(error);
-        return false;
-    }
-    return true;
+    // The directory name is generated internally and is always a direct child
+    // of the app-private cache directory.
+    QDir exportDirectory(m_contentHubExportDirectory);
+    if (exportDirectory.exists())
+        exportDirectory.removeRecursively();
+    m_contentHubExportDirectory.clear();
 }
 
 /**
