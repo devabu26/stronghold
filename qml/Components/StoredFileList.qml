@@ -79,6 +79,19 @@ ColumnLayout {
         return false
     }
 
+    // Present file sizes in a compact, readable form instead of raw bytes.
+    function formatFileSize(byteCount) {
+        var size = Math.max(0, Number(byteCount) || 0)
+        var units = ["B", "KB", "MB", "GB", "TB"]
+        var unitIndex = 0
+        while (size >= 1024 && unitIndex < units.length - 1) {
+            size /= 1024
+            unitIndex++
+        }
+        var digits = unitIndex === 0 ? 0 : (size >= 10 ? 1 : 2)
+        return size.toFixed(digits) + " " + units[unitIndex]
+    }
+
     // Debounce scroll/layout changes so fast swipes do not rebuild the
     // preview schedule for every individual contentY notification.
     function schedulePreviewQueueUpdate() {
@@ -252,20 +265,38 @@ ColumnLayout {
         delegate: Rectangle {
             width: folderGrid.cellWidth - units.gu(1)
             height: units.gu(6)
-            radius: units.gu(1)
+            radius: units.gu(1.5)
             color: theme.palette.normal.base
-            border.width: root.isSelected("folder", modelData.id) ? units.dp(3) : 1
-            border.color: root.isSelected("folder", modelData.id) ? "#1687ff"
-                          : theme.palette.normal.baseText
+            border.width: root.isSelected("folder", modelData.id) ? units.dp(2) : 0
+            border.color: root.isSelected("folder", modelData.id) ? "#1687ff" : "transparent"
 
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: units.gu(1)
                 anchors.rightMargin: units.gu(1)
+                spacing: units.gu(1)
+
+                // A consistent folder glyph is clearer and scales better than a text symbol.
+                Icon {
+                    Layout.preferredWidth: units.gu(3.5)
+                    Layout.preferredHeight: units.gu(3.5)
+                    name: "folder"
+                    color: theme.palette.normal.baseText
+                }
+
                 Label {
                     Layout.fillWidth: true
-                    text: "▰  " + modelData.name
+                    text: modelData.name
                     elide: Text.ElideRight
+                    font.weight: Font.Medium
+                }
+
+                Icon {
+                    Layout.preferredWidth: units.gu(2)
+                    Layout.preferredHeight: units.gu(2)
+                    name: "go-next"
+                    color: theme.palette.normal.baseText
+                    opacity: 0.55
                 }
             }
 
@@ -421,11 +452,10 @@ ColumnLayout {
         delegate: Rectangle {
             width: mediaGrid.cellWidth - units.gu(1)
             height: mediaGrid.cellHeight - units.gu(1)
-            radius: units.gu(1)
+            radius: units.gu(1.5)
             color: theme.palette.normal.base
-            border.width: root.isSelected("file", modelData.id) ? units.dp(3) : 1
-            border.color: root.isSelected("file", modelData.id) ? "#1687ff"
-                          : theme.palette.normal.baseText
+            border.width: root.isSelected("file", modelData.id) ? units.dp(2) : 0
+            border.color: root.isSelected("file", modelData.id) ? "#1687ff" : "transparent"
 
             Column {
                 anchors.fill: parent
@@ -435,6 +465,13 @@ ColumnLayout {
                 Item {
                     width: parent.width
                     height: units.gu(15)
+
+                    // Keep a quiet, consistent backdrop behind every preview.
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: units.gu(1)
+                        color: theme.palette.normal.background
+                    }
 
                     Image {
                         id: photoThumbnail
@@ -517,7 +554,7 @@ ColumnLayout {
                 }
                 Label {
                     width: parent.width
-                    text: Number(modelData.size).toLocaleString() + " " + i18n.tr("bytes")
+                    text: root.formatFileSize(modelData.size)
                     opacity: 0.7
                     fontSize: "small"
                     elide: Text.ElideRight
