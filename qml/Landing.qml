@@ -1204,6 +1204,9 @@ MainView {
                     }
                 }
             ]
+            // Reserve two visible slots so the overflow dropdown is present
+            // consistently, including the All view with fewer actions.
+            trailingActionBar.numberOfSlots: 2
             trailingActionBar.actions: [
                 Action {
                     iconName: "search"
@@ -1246,9 +1249,8 @@ MainView {
                     onTriggered: root.requestImport()
                 },
                 Action {
-                    // Use a bundled icon so the folder-plus mark is available
-                    // even when the device icon theme lacks folder-new.
-                    iconName: "folder"
+                    // Use a bundled monochrome icon because some device icon
+                    // themes do not provide folder-new consistently.
                     iconSource: "qrc:/assets/folder-plus.svg"
                     text: i18n.tr("Create folder")
                     visible: root.screen === "all" || root.screen === "photos" || root.screen === "videos" || root.screen === "files"
