@@ -1455,6 +1455,9 @@ VaultManager::~VaultManager()
     m_lockRequestedDuringImport = false;
     m_playbackReadPool.waitForDone();
     m_filePreviewPool.waitForDone();
+    // A process exit is terminal for Content Hub, so no peer can still be
+    // reading these staged files. Remove them before releasing vault state.
+    cleanupContentHubExports();
     lockVault();
 }
 
@@ -4901,8 +4904,8 @@ void VaultManager::setExternalTransferActive(bool active)
 void VaultManager::lockVault()
 {
     if (m_importInProgress) { m_lockRequestedDuringImport = true; return; }
-    // Remove any staged plaintext export before the vault key is wiped.
-    cleanupContentHubExports();
+    // An active Content Hub destination may still be reading the staged
+    // files. Its terminal transfer callback (or the destructor) removes them.
     stopVideoPlayback();
     closePdfDocument();
     closeTextDocumentInternal();
