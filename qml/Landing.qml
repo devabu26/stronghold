@@ -405,6 +405,8 @@ MainView {
 
     function requestVaultDeletion(vaultId) {
         if (VaultManager.beginVaultDeletion(vaultId)) {
+            if (root.selectedVaultId === vaultId)
+                root.selectedVaultId = ""
             pendingDeleteVaultId = vaultId
             deletionDialogObject = PopupUtils.open(deletionDialogComponent)
         }
@@ -1406,7 +1408,13 @@ MainView {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: i18n.tr("Vault selected")
+                                text: {
+                                    var selectedIndex = VaultManager.availableVaultIds.indexOf(root.selectedVaultId)
+                                    return selectedIndex >= 0 &&
+                                           selectedIndex < VaultManager.availableVaultNames.length
+                                            ? VaultManager.availableVaultNames[selectedIndex]
+                                            : i18n.tr("Vault selected")
+                                }
                                 font.bold: true
                                 elide: Text.ElideRight
                             }
@@ -1520,7 +1528,6 @@ MainView {
 
                                 MouseArea {
                                     anchors.fill: parent
-                                    anchors.topMargin: units.gu(5)
                                     onClicked: {
                                         root.selectedVaultId = root.selectedVaultId === modelData
                                                 ? "" : modelData
