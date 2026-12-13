@@ -1428,12 +1428,6 @@ MainView {
                     }
                 },
                 Action {
-                    iconName: "settings"
-                    text: i18n.tr("Settings")
-                    visible: root.screen === "vaults"
-                    onTriggered: PopupUtils.open(settingsDialogComponent)
-                },
-                Action {
                     iconName: "info"
                     text: i18n.tr("About Stronghold")
                     visible: root.screen === "vaults"
@@ -2989,13 +2983,6 @@ MainView {
                 root.deletionDialogObject = null
             }
         }
-    }
-
-    // Settings is maintained in its own QML file so storage controls stay
-    // separate from the landing-page navigation and About information.
-    Component {
-        id: settingsDialogComponent
-        Pages.Settings {}
     }
 
     // About contains application identity and version information only.
