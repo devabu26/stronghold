@@ -3822,6 +3822,24 @@ bool VaultManager::moveFileToFolder(const QString &fileId, const QString &folder
     return refreshFiles();
 }
 
+/** Rename a file by changing only its authenticated metadata, then refresh the UI model. */
+bool VaultManager::renameFile(const QString &fileId, const QString &newName)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before renaming files."));
+        return false;
+    }
+    QString error;
+    if (!m_activeStorage->renameFile(m_masterKey, fileId, newName, &error)) {
+        setError(error);
+        return false;
+    }
+    return refreshFiles();
+}
+
 /** Move a folder together with all descendants by updating encrypted hierarchy metadata. */
 bool VaultManager::moveFolderToFolder(const QString &folderId, const QString &parentId)
 {
