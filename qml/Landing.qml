@@ -81,6 +81,8 @@ MainView {
     property string pendingFileImportError: ""
     property bool startingQueuedFileImport: false
     property bool contentPickerVisible: false
+    property bool contentPickerIsExport: false
+    property var pendingExportItems: []
     property int requestedContentType: ContentType.Documents
     property string importCategory: "Documents"
     property string importMessage: ""
@@ -686,8 +688,9 @@ MainView {
      * ContentPeer.request() only requests the default provider. The picker is
      * required when the user must choose an app such as File Manager.
      */
-    function openContentPicker(contentType) {
+    function openContentPicker(contentType, isExport) {
         requestedContentType = contentType
+        contentPickerIsExport = isExport === true
         contentPickerVisible = true
         VaultManager.setExternalTransferActive(true)
     }
@@ -753,7 +756,8 @@ MainView {
     function startContentTransfer(peer) {
         contentPickerVisible = false
         if (peer)
-            peer.selectionType = ContentTransfer.Single
+            peer.selectionType = contentPickerIsExport
+                    ? ContentTransfer.Multiple : ContentTransfer.Single
         activeTransferHandled = false
         processingTransferItems = false
         transferCollectedPending = false
@@ -761,6 +765,11 @@ MainView {
         if (!activeTransfer) {
             folderArchiveImport = false
             importFolderId = ""
+            if (contentPickerIsExport) {
+                VaultManager.cleanupContentHubExports()
+                pendingExportItems = []
+            }
+            contentPickerIsExport = false
             VaultManager.setExternalTransferActive(false)
             showImportMessage(i18n.tr("Could not start the Content Hub transfer."))
             return
@@ -782,6 +791,11 @@ MainView {
         transferCollectedPending = false
         importFolderId = ""
         folderArchiveImport = false
+        if (contentPickerIsExport) {
+            VaultManager.cleanupContentHubExports()
+            pendingExportItems = []
+            contentPickerIsExport = false
+        }
         VaultManager.setExternalTransferActive(false)
         if (transfer.state !== ContentTransfer.Finalized)
             transfer.finalize()
@@ -799,6 +813,27 @@ MainView {
     function handleContentTransferState(transfer, stateChanged) {
         if (!transfer || transfer !== activeTransfer)
             return
+
+        // An export peer requests its files by moving the transfer to
+        // InProgress. Supply ContentItems and charge it for delivery.
+        if (contentPickerIsExport &&
+                transfer.state === ContentTransfer.InProgress) {
+            var exportContentItems = []
+            for (var exportIndex = 0;
+                    exportIndex < pendingExportItems.length; ++exportIndex) {
+                var stagedItem = pendingExportItems[exportIndex]
+                exportContentItems.push(exportContentItemComponent.createObject(
+                    root, { "url": stagedItem.url }))
+            }
+            if (exportContentItems.length === 0) {
+                showImportMessage(i18n.tr("There are no files ready to export."))
+                transfer.state = ContentTransfer.Aborted
+                return
+            }
+            transfer.items = exportContentItems
+            transfer.state = ContentTransfer.Charged
+            return
+        }
 
         if (transfer.state === ContentTransfer.Collected) {
             if (processingTransferItems) {
@@ -866,6 +901,11 @@ MainView {
                 return
             root.importFolderId = ""
             root.folderArchiveImport = false
+            if (root.contentPickerIsExport) {
+                VaultManager.cleanupContentHubExports()
+                root.pendingExportItems = []
+                root.contentPickerIsExport = false
+            }
             root.activeTransfer = null
             root.activeTransferHandled = false
             root.processingTransferItems = false
@@ -888,6 +928,11 @@ MainView {
                 transferCollectedPending = false
                 importFolderId = ""
                 folderArchiveImport = false
+                if (contentPickerIsExport) {
+                    VaultManager.cleanupContentHubExports()
+                    pendingExportItems = []
+                    contentPickerIsExport = false
+                }
                 VaultManager.setExternalTransferActive(false)
             }
             if (pendingImportRestart) {
@@ -902,6 +947,11 @@ MainView {
         contentPickerVisible = false
         folderArchiveImport = false
         importFolderId = ""
+        if (contentPickerIsExport) {
+            VaultManager.cleanupContentHubExports()
+            pendingExportItems = []
+            contentPickerIsExport = false
+        }
         VaultManager.setExternalTransferActive(false)
     }
 
@@ -939,21 +989,28 @@ MainView {
     // Export selected files as ordinary decrypted copies. Folders are not
     // downloadable objects; keep the action hidden unless every selection
     // is a file so the result is predictable.
+    /** Prepare selected files privately, then let Content Hub choose the destination. */
     function downloadSelectedFiles() {
-        var downloaded = 0
+        var fileIds = []
         for (var i = 0; i < root.selectedObjects.length; ++i) {
             var item = root.selectedObjects[i]
-            if (item.type !== "file")
-                continue
-            if (!VaultManager.exportFileToDownloads(item.id)) {
-                root.showImportMessage(downloaded > 0
-                    ? i18n.tr("%1 files downloaded; the remaining export failed: ").arg(downloaded) + VaultManager.lastError
-                    : VaultManager.lastError)
-                return
-            }
-            ++downloaded
+            if (item.type === "file")
+                fileIds.push(item.id)
         }
-        root.showImportMessage(i18n.tr("%1 decrypted file(s) saved to Downloads.").arg(downloaded))
+        if (fileIds.length === 0)
+            return
+
+        var prepared = VaultManager.prepareFilesForContentHub(fileIds)
+        if (!prepared || prepared.length !== fileIds.length) {
+            root.showImportMessage(VaultManager.lastError)
+            return
+        }
+
+        pendingExportItems = prepared
+        folderArchiveImport = false
+        importFolderId = ""
+        // ContentType.All allows File Manager to accept arbitrary file formats.
+        openContentPicker(ContentType.All, true)
         root.clearSelection()
     }
 
@@ -2206,10 +2263,17 @@ MainView {
         visible: root.contentPickerVisible
         showTitle: false
         contentType: root.requestedContentType
-        handler: ContentHandler.Source
+        handler: root.contentPickerIsExport
+                 ? ContentHandler.Destination : ContentHandler.Source
 
         onPeerSelected: root.startContentTransfer(contentPeerPicker.peer)
         onCancelPressed: root.cancelContentPicker()
+    }
+
+    // Content Hub expects ContentItem objects containing local file URLs.
+    Component {
+        id: exportContentItemComponent
+        ContentItem {}
     }
 
     ContentTransferHint {
