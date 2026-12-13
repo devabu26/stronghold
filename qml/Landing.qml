@@ -2299,7 +2299,10 @@ MainView {
         handler: root.contentPickerIsExport
                  ? ContentHandler.Destination : ContentHandler.Source
 
-        onPeerSelected: root.startContentTransfer(contentPeerPicker.peer)
+        // Use the ContentPeer supplied by the selection signal, matching
+        // Astro's working Content Hub hand-off. Do not re-read a picker
+        // property after the chooser has started dismissing itself.
+        onPeerSelected: root.startContentTransfer(peer)
         onCancelPressed: root.cancelContentPicker()
     }
 
