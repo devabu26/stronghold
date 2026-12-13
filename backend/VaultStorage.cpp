@@ -1244,6 +1244,57 @@ bool VaultStorage::createFolder(const SecureKey &masterKey, const QString &name,
     return true;
 }
 
+/**
+ * Rename a stored file without touching its encrypted payload. The display
+ * name lives in the authenticated index, so saving the index preserves the
+ * vault's normal integrity guarantees.
+ */
+bool VaultStorage::renameFile(const SecureKey &masterKey,
+                              const QString &fileId,
+                              const QString &newName,
+                              QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    const QString cleanName = newName.trimmed();
+    if (!masterKey.isValid() || !validFileId(fileId) ||
+        cleanName.isEmpty() || cleanName.size() > MaximumFileNameChars ||
+        cleanName.contains(QLatin1Char('/')) ||
+        cleanName.contains(QLatin1Char('\\')) ||
+        cleanName.contains(QChar::Null)) {
+        setError(error, QStringLiteral("The new filename is invalid."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+    for (int i = 0; i < entries.size(); ++i) {
+        if (entries[i].id != fileId)
+            continue;
+        for (const VaultFileEntry &other : entries) {
+            if (other.id != fileId && other.folderId == entries[i].folderId &&
+                other.name.compare(cleanName, Qt::CaseInsensitive) == 0) {
+                setError(error, QStringLiteral("A file with that name already exists in this folder."));
+                return false;
+            }
+        }
+        const QString previousName = entries[i].name;
+        entries[i].name = cleanName;
+        if (!saveIndex(masterKey, entries, error)) {
+            entries[i].name = previousName;
+            return false;
+        }
+        return true;
+    }
+    setError(error, QStringLiteral("The requested file is not in this vault."));
+    return false;
+}
+
 bool VaultStorage::moveFileToFolder(const SecureKey &masterKey,
                                     const QString &fileId,
                                     const QString &folderId,
