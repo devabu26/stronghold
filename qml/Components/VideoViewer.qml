@@ -31,6 +31,14 @@ Item {
         onTriggered: root.displayedPosition = VaultManager.playbackPlayer.position
     }
 
+    Timer {
+        id: diagnosticsRefreshTimer
+        interval: 500
+        repeat: true
+        running: root.opened && root.diagnosticsVisible
+        onTriggered: root.diagnosticValues = VaultManager.playbackDiagnostics
+    }
+
     function formatTime(milliseconds) {
         var seconds = Math.floor(Math.max(0, milliseconds) / 1000)
         var minutes = Math.floor(seconds / 60)
