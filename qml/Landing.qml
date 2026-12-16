@@ -59,6 +59,9 @@ MainView {
     property string pendingColourVaultId: ""
     property string colourPickerMessage: ""
     property var colourPickerDialogObject: null
+    property string pendingFolderColourId: ""
+    property string folderColourMessage: ""
+    property var folderColourDialogObject: null
     // Fixed, safe palette: only these opaque colours can be saved as metadata.
     property var vaultHeaderPalette: ["#00BCD4", "#2196F3", "#3F51B5",
         "#673AB7", "#E91E63", "#F44336", "#FF9800", "#4CAF50", "#607D8B"]
@@ -1021,6 +1024,15 @@ MainView {
         root.renameFileDialogObject = PopupUtils.open(fileRenameDialogComponent)
     }
 
+    function requestSelectedFolderColour() {
+        if (root.selectedObjects.length !== 1 ||
+                root.selectedObjects[0].type !== "folder")
+            return
+        root.pendingFolderColourId = root.selectedObjects[0].id
+        root.folderColourMessage = ""
+        root.folderColourDialogObject = PopupUtils.open(folderColourDialogComponent)
+    }
+
     function requestSelectedObjectsMove() {
         root.importMessage = ""
         root.pendingMoveObjects = root.selectedObjects.slice(0)
@@ -1564,6 +1576,24 @@ MainView {
                         width: units.gu(2)
                         height: units.gu(2)
                         name: "edit"
+                        color: theme.palette.normal.baseText
+                    }
+                }
+                Button {
+                    Layout.minimumWidth: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(5)
+                    Layout.maximumWidth: units.gu(7)
+                    Layout.preferredHeight: units.gu(5)
+                    Layout.maximumHeight: units.gu(7)
+                    visible: root.selectedObjects.length === 1 &&
+                             root.selectedObjects[0].type === "folder"
+                    Accessible.name: i18n.tr("Folder colour")
+                    onClicked: root.requestSelectedFolderColour()
+                    Icon {
+                        anchors.centerIn: parent
+                        width: units.gu(2)
+                        height: units.gu(2)
+                        name: "color-picker"
                         color: theme.palette.normal.baseText
                     }
                 }
@@ -2533,6 +2563,84 @@ MainView {
             }
             Component.onCompleted: folderNameField.forceActiveFocus()
             Component.onDestruction: root.folderCreationDialogObject = null
+        }
+    }
+
+    // Folder colours are stored inside the encrypted vault index.
+    Component {
+        id: folderColourDialogComponent
+
+        Dialog {
+            id: folderColourDialog
+            title: i18n.tr("Choose folder colour")
+            text: i18n.tr("Choose a subtle accent for this folder.")
+
+            GridLayout {
+                width: parent.width
+                columns: 3
+                rowSpacing: units.gu(1)
+                columnSpacing: units.gu(1)
+                Repeater {
+                    model: root.vaultHeaderPalette
+                    delegate: Rectangle {
+                        Layout.preferredWidth: units.gu(8)
+                        Layout.preferredHeight: units.gu(7)
+                        radius: units.gu(1.5)
+                        color: modelData
+                        border.width: 2
+                        border.color: "#ffffff"
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                if (VaultManager.setFolderColor(root.pendingFolderColourId, modelData)) {
+                                    root.pendingFolderColourId = ""
+                                    root.folderColourMessage = ""
+                                    root.folderColourDialogObject = null
+                                    PopupUtils.close(folderColourDialog)
+                                } else {
+                                    root.folderColourMessage = VaultManager.lastError
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Use default colour")
+                onClicked: {
+                    if (VaultManager.setFolderColor(root.pendingFolderColourId, "")) {
+                        root.pendingFolderColourId = ""
+                        root.folderColourMessage = ""
+                        root.folderColourDialogObject = null
+                        PopupUtils.close(folderColourDialog)
+                    } else {
+                        root.folderColourMessage = VaultManager.lastError
+                    }
+                }
+            }
+            Label {
+                width: parent.width
+                visible: root.folderColourMessage.length > 0
+                wrapMode: Text.WordWrap
+                text: root.folderColourMessage
+                color: theme.palette.normal.negative
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingFolderColourId = ""
+                    root.folderColourMessage = ""
+                    root.folderColourDialogObject = null
+                    PopupUtils.close(folderColourDialog)
+                }
+            }
+            Component.onDestruction: {
+                root.pendingFolderColourId = ""
+                root.folderColourMessage = ""
+                root.folderColourDialogObject = null
+            }
         }
     }
 
