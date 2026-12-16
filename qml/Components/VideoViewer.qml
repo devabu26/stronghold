@@ -151,10 +151,11 @@ Item {
         z: 3
         visible: root.opened && root.diagnosticsVisible
         width: Math.min(parent.width - units.gu(4), units.gu(42))
-        height: units.gu(25)
+        height: Math.min(units.gu(25), parent.height - units.gu(20))
         radius: units.gu(1)
         color: "#E6101820"
         border.color: "#668AABB8"
+        clip: true
 
         Column {
             anchors.fill: parent
@@ -162,12 +163,15 @@ Item {
             spacing: units.gu(0.7)
 
             Row {
+                id: diagnosticsHeader
                 width: parent.width
+                height: units.gu(3)
                 Label {
                     width: parent.width - units.gu(4)
                     text: "Playback diagnostics"
                     color: "white"
                     font.bold: true
+                    verticalAlignment: Text.AlignVCenter
                 }
                 Label {
                     text: "×"
@@ -182,18 +186,36 @@ Item {
                     }
                 }
             }
-            Label { text: "Source: " + (root.diagnosticValues.transport || "—"); color: "white"; fontSize: "small" }
-            Label { text: "Backend buffer: " + (root.diagnosticValues.backendBufferPercent >= 0 ? root.diagnosticValues.backendBufferPercent + "%" : "not reported"); color: "white"; fontSize: "small" }
-            Label { text: "Stronghold read-ahead: " + (root.diagnosticValues.readAheadMetricsAvailable ? Math.round(root.diagnosticValues.readAheadBytes / 1024) + " KiB ready" : "not applicable for QIODevice"); color: "white"; fontSize: "small" }
-            Label { text: "Decrypting / ready records: " + (root.diagnosticValues.readAheadMetricsAvailable ? root.diagnosticValues.readAheadPendingRecords + " / " + root.diagnosticValues.readAheadReadyRecords : "not applicable"); color: "white"; fontSize: "small" }
-            Label { text: "Adaptive target: " + (root.diagnosticValues.readAheadMetricsAvailable ? Math.round(root.diagnosticValues.readAheadTargetBytes / 1024) + " KiB" : "not applicable"); color: "white"; fontSize: "small" }
-            Label { text: "HTTP socket queue: " + (root.diagnosticValues.readAheadMetricsAvailable ? Math.round(root.diagnosticValues.httpSocketQueuedBytes / 1024) + " KiB" : "not applicable"); color: "white"; fontSize: "small" }
-            Label { text: "Decoded frames: " + (root.diagnosticValues.frameRate || 0) + " FPS"; color: "white"; fontSize: "small" }
-            Label { text: "Frame arrival gap avg/max: " + (root.diagnosticValues.arrivalGapAverageMs || 0) + " / " + (root.diagnosticValues.arrivalGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
-            Label { text: "PTS gap avg/max: " + (root.diagnosticValues.ptsGapAverageUs || 0) + " / " + (root.diagnosticValues.ptsGapMaximumUs || 0) + " µs"; color: "white"; fontSize: "small" }
-            Label { text: "PTS discontinuities: " + (root.diagnosticValues.ptsDiscontinuities || 0); color: "white"; fontSize: "small" }
-            Label { text: "Frame size: " + (root.diagnosticValues.frameWidth || 0) + " × " + (root.diagnosticValues.frameHeight || 0); color: "white"; fontSize: "small" }
-            Label { text: "Player state/status: " + (root.diagnosticValues.playerState || 0) + " / " + (root.diagnosticValues.mediaStatus || 0); color: "white"; fontSize: "small" }
+
+            Flickable {
+                id: diagnosticsScroll
+                width: parent.width
+                height: Math.max(0, parent.height - diagnosticsHeader.height - units.gu(0.7))
+                contentWidth: width
+                contentHeight: diagnosticsRows.implicitHeight
+                clip: true
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
+
+                Column {
+                    id: diagnosticsRows
+                    width: diagnosticsScroll.width
+                    spacing: units.gu(0.7)
+
+                    Label { text: "Source: " + (root.diagnosticValues.transport || "—"); color: "white"; fontSize: "small" }
+                    Label { text: "Backend buffer: " + (root.diagnosticValues.backendBufferPercent >= 0 ? root.diagnosticValues.backendBufferPercent + "%" : "not reported"); color: "white"; fontSize: "small" }
+                    Label { text: "Stronghold read-ahead: " + (root.diagnosticValues.readAheadMetricsAvailable ? Math.round(root.diagnosticValues.readAheadBytes / 1024) + " KiB ready" : "not applicable for QIODevice"); color: "white"; fontSize: "small" }
+                    Label { text: "Decrypting / ready records: " + (root.diagnosticValues.readAheadMetricsAvailable ? root.diagnosticValues.readAheadPendingRecords + " / " + root.diagnosticValues.readAheadReadyRecords : "not applicable"); color: "white"; fontSize: "small" }
+                    Label { text: "Adaptive target: " + (root.diagnosticValues.readAheadMetricsAvailable ? Math.round(root.diagnosticValues.readAheadTargetBytes / 1024) + " KiB" : "not applicable"); color: "white"; fontSize: "small" }
+                    Label { text: "HTTP socket queue: " + (root.diagnosticValues.readAheadMetricsAvailable ? Math.round(root.diagnosticValues.httpSocketQueuedBytes / 1024) + " KiB" : "not applicable"); color: "white"; fontSize: "small" }
+                    Label { text: "Decoded frames: " + (root.diagnosticValues.frameRate || 0) + " FPS"; color: "white"; fontSize: "small" }
+                    Label { text: "Frame arrival gap avg/max: " + (root.diagnosticValues.arrivalGapAverageMs || 0) + " / " + (root.diagnosticValues.arrivalGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
+                    Label { text: "PTS gap avg/max: " + (root.diagnosticValues.ptsGapAverageUs || 0) + " / " + (root.diagnosticValues.ptsGapMaximumUs || 0) + " µs"; color: "white"; fontSize: "small" }
+                    Label { text: "PTS discontinuities: " + (root.diagnosticValues.ptsDiscontinuities || 0); color: "white"; fontSize: "small" }
+                    Label { text: "Frame size: " + (root.diagnosticValues.frameWidth || 0) + " × " + (root.diagnosticValues.frameHeight || 0); color: "white"; fontSize: "small" }
+                    Label { text: "Player state/status: " + (root.diagnosticValues.playerState || 0) + " / " + (root.diagnosticValues.mediaStatus || 0); color: "white"; fontSize: "small" }
+                }
+            }
         }
     }
 
