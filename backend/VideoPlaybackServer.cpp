@@ -5,12 +5,16 @@
  */
 #include "VideoPlaybackServer.h"
 
+#include <QTimer>
+
 namespace Stronghold {
 
 VideoPlaybackServer::VideoPlaybackServer(QObject *parent)
     : QObject(parent)
 {
     m_server.setMaxPendingConnections(4);
+    connect(&m_server, &QTcpServer::newConnection,
+            this, &VideoPlaybackServer::acceptPendingConnections);
 }
 
 bool VideoPlaybackServer::listen(const QHostAddress &address, quint16 port)
@@ -21,6 +25,45 @@ bool VideoPlaybackServer::listen(const QHostAddress &address, quint16 port)
 quint16 VideoPlaybackServer::serverPort() const
 {
     return m_server.serverPort();
+}
+
+void VideoPlaybackServer::acceptPendingConnections()
+{
+    while (m_server.hasPendingConnections()) {
+        QTcpSocket *socket = m_server.nextPendingConnection();
+        if (!socket)
+            continue;
+
+        if (m_clients.size() >= 4) {
+            socket->abort();
+            socket->deleteLater();
+            continue;
+        }
+
+        socket->setReadBufferSize(16384);
+        ClientState clientState;
+        clientState.transferTimer.start();
+        m_clients.insert(socket, clientState);
+
+        connect(socket, &QTcpSocket::readyRead, this,
+                [this, socket]() { emit clientReadyRead(socket); });
+        connect(socket, &QTcpSocket::bytesWritten, this,
+                [this, socket](qint64 bytes) {
+            emit clientBytesWritten(socket, bytes);
+        });
+        connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
+            emit clientDisconnected(socket);
+            m_clients.remove(socket);
+            socket->deleteLater();
+        });
+
+        // Do not let an incomplete local request hold a client slot forever.
+        QTimer::singleShot(5000, socket, [this, socket]() {
+            const auto client = m_clients.constFind(socket);
+            if (client != m_clients.constEnd() && !client->headersSent)
+                socket->abort();
+        });
+    }
 }
 
 void VideoPlaybackServer::stop()
