@@ -1288,8 +1288,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
           : QDir::cleanPath(QFileInfo(dataDirectory).absoluteFilePath()))
 {
     // Keep authenticated video range reads in their dedicated component.
-    // Two workers allow bounded read-ahead while limiting concurrent vault I/O.
-    m_playbackReader.setMaxThreadCount(2);
+    // Four workers allow HTTP fallback to keep pace with the QIODevice path.
+    m_playbackReader.setMaxThreadCount(4);
 
     // Qt selects a media service using the requested feature flags. This
     // short-lived probe asks the Ubuntu Touch backend for a service that
