@@ -1251,8 +1251,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     });
     // Frame probing is opt-in because observing every decoded frame can
     // perturb MediaHub's normal presentation path on some Ubuntu Touch builds.
-    // startVideoPlayback() attaches this probe only when
-    // STRONGHOLD_VIDEO_FRAME_DIAGNOSTICS=1 is present in the process environment.
+    // The viewer attaches it only while the user has the diagnostic panel open.
     m_playbackProbe = new QVideoProbe(this);
     connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
             this, [this](const QVideoFrame &frame) {
@@ -1290,15 +1289,28 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             m_playbackLastPtsUs = ptsUs;
         }
 
+        m_playbackDiagnosticFrameWidth = frame.width();
+        m_playbackDiagnosticFrameHeight = frame.height();
+
         // Emit bounded summaries rather than logging on every frame.
         if (nowMs >= 1000) {
             const qint64 averageArrivalGap = m_playbackArrivalGapCount > 0
                 ? m_playbackArrivalGapTotalMs / m_playbackArrivalGapCount : 0;
             const qint64 averagePtsGap = m_playbackPtsGapCount > 0
                 ? m_playbackPtsGapTotalUs / m_playbackPtsGapCount : 0;
+            m_playbackDiagnosticFrameRate =
+                static_cast<int>(m_playbackFrameCount * 1000 /
+                                 qMax<qint64>(1, nowMs));
+            m_playbackDiagnosticArrivalGapAverageMs = averageArrivalGap;
+            m_playbackDiagnosticArrivalGapMaximumMs = m_playbackArrivalGapMaxMs;
+            m_playbackDiagnosticPtsGapAverageUs = averagePtsGap;
+            m_playbackDiagnosticPtsGapMaximumUs = m_playbackPtsGapMaxUs;
+            m_playbackDiagnosticPtsDiscontinuities = m_playbackPtsDiscontinuities;
+            emit playbackDiagnosticsChanged();
+
             qInfo() << "Stronghold video: decoded frames"
                     << m_playbackFrameCount << "fps"
-                    << (m_playbackFrameCount * 1000 / qMax<qint64>(1, nowMs))
+                    << m_playbackDiagnosticFrameRate
                     << "arrival gap avg/max ms"
                     << averageArrivalGap << m_playbackArrivalGapMaxMs
                     << "PTS gap avg/max us"
@@ -1324,6 +1336,25 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         }
     });
 
+    connect(m_playbackPlayer, &QMediaPlayer::bufferStatusChanged,
+            this, [this](int percent) {
+        if (m_playbackBufferPercent == percent)
+            return;
+        m_playbackBufferPercent = percent;
+        emit playbackDiagnosticsChanged();
+    });
+    connect(m_playbackPlayer, &QMediaPlayer::stateChanged,
+            this, [this](QMediaPlayer::State state) {
+        Q_UNUSED(state);
+        if (!m_activePlaybackFileId.isEmpty())
+            emit playbackDiagnosticsChanged();
+    });
+    connect(m_playbackPlayer, &QMediaPlayer::mediaStatusChanged,
+            this, [this](QMediaPlayer::MediaStatus status) {
+        Q_UNUSED(status);
+        if (!m_activePlaybackFileId.isEmpty())
+            emit playbackDiagnosticsChanged();
+    });
     connect(m_playbackPlayer, &QMediaPlayer::stateChanged,
             this, [](QMediaPlayer::State state) {
         qInfo() << "Stronghold video: player state" << state;
@@ -1924,6 +1955,41 @@ QVariantList VaultManager::files() const { return m_files; }
 QVariantList VaultManager::folders() const { return m_folders; }
 QString VaultManager::lastError() const { return m_lastError; }
 bool VaultManager::playbackUsingHttpFallback() const { return m_playbackUsingHttpFallback; }
+bool VaultManager::playbackDiagnosticsEnabled() const { return m_playbackDiagnosticsEnabled; }
+
+QVariantMap VaultManager::playbackDiagnostics() const
+{
+    QVariantMap values;
+    values.insert(QStringLiteral("transport"),
+                  m_playbackUsingHttpFallback
+                      ? QStringLiteral("HTTP fallback")
+                      : QStringLiteral("QIODevice"));
+    values.insert(QStringLiteral("bufferPercent"), m_playbackBufferPercent);
+    values.insert(QStringLiteral("frameRate"), m_playbackDiagnosticFrameRate);
+    values.insert(QStringLiteral("arrivalGapAverageMs"),
+                  m_playbackDiagnosticArrivalGapAverageMs);
+    values.insert(QStringLiteral("arrivalGapMaximumMs"),
+                  m_playbackDiagnosticArrivalGapMaximumMs);
+    values.insert(QStringLiteral("ptsGapAverageUs"),
+                  m_playbackDiagnosticPtsGapAverageUs);
+    values.insert(QStringLiteral("ptsGapMaximumUs"),
+                  m_playbackDiagnosticPtsGapMaximumUs);
+    values.insert(QStringLiteral("ptsDiscontinuities"),
+                  m_playbackDiagnosticPtsDiscontinuities);
+    values.insert(QStringLiteral("frameWidth"), m_playbackDiagnosticFrameWidth);
+    values.insert(QStringLiteral("frameHeight"), m_playbackDiagnosticFrameHeight);
+    values.insert(QStringLiteral("playerState"),
+                  m_playbackPlayer ? static_cast<int>(m_playbackPlayer->state()) : -1);
+    values.insert(QStringLiteral("mediaStatus"),
+                  m_playbackPlayer ? static_cast<int>(m_playbackPlayer->mediaStatus()) : -1);
+    values.insert(QStringLiteral("positionMs"),
+                  m_playbackPlayer ? m_playbackPlayer->position() : 0);
+    values.insert(QStringLiteral("durationMs"),
+                  m_playbackPlayer ? m_playbackPlayer->duration() : 0);
+    values.insert(QStringLiteral("enabled"), m_playbackDiagnosticsEnabled);
+    return values;
+}
+
 QMediaPlayer *VaultManager::playbackPlayer() const { return m_playbackPlayer; }
 QObject *VaultManager::playbackVideoSource() const { return m_playbackVideoSource; }
 QMediaPlayer *VaultManager::previewPlayer() const { return m_videoPlayer; }
@@ -3255,10 +3321,8 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     // Keep frame instrumentation detached during ordinary playback. When
     // explicitly enabled for a diagnostic run, attach it before playback and
     // measure decoded-frame arrival/PTS independently of HTTP delivery timing.
-    const bool frameDiagnosticsEnabled =
-        qgetenv("STRONGHOLD_VIDEO_FRAME_DIAGNOSTICS") == QByteArrayLiteral("1");
     if (m_playbackProbe) {
-        if (frameDiagnosticsEnabled) {
+        if (m_playbackDiagnosticsEnabled) {
             m_playbackFrameCount = 0;
             m_playbackLastArrivalMs = -1;
             m_playbackArrivalGapTotalMs = 0;
@@ -3328,6 +3392,45 @@ void VaultManager::toggleVideoPlayback()
         m_playbackPlayer->pause();
     else
         m_playbackPlayer->play();
+}
+
+void VaultManager::setPlaybackDiagnosticsEnabled(bool enabled)
+{
+    if (m_playbackDiagnosticsEnabled == enabled)
+        return;
+    m_playbackDiagnosticsEnabled = enabled;
+    if (m_playbackProbe && m_playbackPlayer) {
+        if (enabled && !m_activePlaybackFileId.isEmpty()) {
+            m_playbackFrameCount = 0;
+            m_playbackLastArrivalMs = -1;
+            m_playbackArrivalGapTotalMs = 0;
+            m_playbackArrivalGapMaxMs = 0;
+            m_playbackArrivalGapCount = 0;
+            m_playbackPtsValidCount = 0;
+            m_playbackLastPtsUs = -1;
+            m_playbackPtsGapTotalUs = 0;
+            m_playbackPtsGapMaxUs = 0;
+            m_playbackPtsGapCount = 0;
+            m_playbackPtsDiscontinuities = 0;
+            m_playbackDiagnosticFrameRate = 0;
+            m_playbackDiagnosticArrivalGapAverageMs = 0;
+            m_playbackDiagnosticArrivalGapMaximumMs = 0;
+            m_playbackDiagnosticPtsGapAverageUs = 0;
+            m_playbackDiagnosticPtsGapMaximumUs = 0;
+            m_playbackDiagnosticPtsDiscontinuities = 0;
+            if (m_playbackProbe->setSource(m_playbackPlayer)) {
+                m_playbackFrameWindow.start();
+                qInfo() << "Stronghold video: decoded-frame diagnostics enabled";
+            } else {
+                m_playbackFrameWindow.invalidate();
+                qWarning() << "Stronghold video: could not attach decoded-frame probe";
+            }
+        } else {
+            m_playbackProbe->setSource(static_cast<QMediaObject *>(nullptr));
+            m_playbackFrameWindow.invalidate();
+        }
+    }
+    emit playbackDiagnosticsChanged();
 }
 
 void VaultManager::seekVideoPlayback(qint64 positionMs)
@@ -3501,6 +3604,16 @@ void VaultManager::clearVideoPlayback()
         m_playbackProbe->setSource(static_cast<QMediaObject *>(nullptr));
     m_playbackFrameWindow.invalidate();
     m_playbackFrameCount = 0;
+    m_playbackBufferPercent = 0;
+    m_playbackDiagnosticFrameRate = 0;
+    m_playbackDiagnosticArrivalGapAverageMs = 0;
+    m_playbackDiagnosticArrivalGapMaximumMs = 0;
+    m_playbackDiagnosticPtsGapAverageUs = 0;
+    m_playbackDiagnosticPtsGapMaximumUs = 0;
+    m_playbackDiagnosticPtsDiscontinuities = 0;
+    m_playbackDiagnosticFrameWidth = 0;
+    m_playbackDiagnosticFrameHeight = 0;
+    emit playbackDiagnosticsChanged();
     m_playbackLastArrivalMs = -1;
     m_playbackLastPtsUs = -1;
     if (m_playbackPlayer) {
@@ -3579,7 +3692,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
     constexpr qint64 HighWaterBytes = 2 * 1024 * 1024;
     constexpr qint64 LowWaterBytes = 512 * 1024;
-    constexpr qint64 MaximumPrefetchRecords = 2;
+    constexpr int MaximumPrefetchRecords = 4;
     constexpr qint64 RecordBytes = 1024 * 1024;
 
     const qint64 pumpStartedMs = it->transferTimer.elapsed();
@@ -3597,6 +3710,23 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         if (queuedAtPump == 0)
             socket->disconnectFromHost();
         return;
+    }
+
+    // Adapt the bounded read-ahead window to actual socket consumption.
+    // A congested socket contracts toward one record; sustained draining below
+    // the low watermark grows it gradually to at most four records (4 MiB).
+    if (queuedAtPump >= HighWaterBytes) {
+        it->adaptivePrefetchRecords =
+            qMax(1, it->adaptivePrefetchRecords - 1);
+        it->lastPrefetchAdjustmentMs = pumpStartedMs;
+        it->bytesWrittenAtLastPrefetchAdjustment = it->bytesWritten;
+    } else if (queuedAtPump <= LowWaterBytes &&
+               it->bytesWritten > it->bytesWrittenAtLastPrefetchAdjustment &&
+               pumpStartedMs - it->lastPrefetchAdjustmentMs >= 500) {
+        it->adaptivePrefetchRecords =
+            qMin(MaximumPrefetchRecords, it->adaptivePrefetchRecords + 1);
+        it->lastPrefetchAdjustmentMs = pumpStartedMs;
+        it->bytesWrittenAtLastPrefetchAdjustment = it->bytesWritten;
     }
 
     // Hysteresis prevents repeatedly waking the producer while the socket is
@@ -3640,10 +3770,11 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         return;
     }
 
-    // Keep no more than two records (2 MiB) pending or cached for this
-    // client. Do not start more disk/decryption work while the socket is full.
+    // The adaptive target remains a hard per-client plaintext-memory bound.
+    // Seek/initial reads are submitted at higher priority than speculative
+    // read-ahead so a newly requested range can jump ahead of queued prefetch.
     while (it->pendingReadOffsets.size() + it->readyRanges.size()
-               < MaximumPrefetchRecords &&
+               < it->adaptivePrefetchRecords &&
            it->nextReadRemaining > 0 &&
            socket->bytesToWrite() < HighWaterBytes) {
         const qint64 recordRemaining = RecordBytes -
@@ -3680,10 +3811,13 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
                 }, Qt::QueuedConnection);
         };
 
+        const int readPriority =
+            (it->bytesWritten == 0 && it->pendingReadOffsets.size() == 1 &&
+             it->readyRanges.isEmpty()) ? 10 : 0;
         m_playbackReader.readRange(
             m_activeVaultPath, sourceFileId, sourcePlaintextSize, requestedOffset,
             chunkSize, generation, socket, std::move(workerKey),
-            std::move(completion));
+            std::move(completion), readPriority);
     }
 }
 
