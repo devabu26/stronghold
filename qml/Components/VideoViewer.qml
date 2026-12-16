@@ -113,6 +113,28 @@ Item {
         // the video and can complicate presentation on mobile GPUs.
     }
 
+    // Persistent, non-blocking notice that this session is using the HTTP
+    // compatibility transport instead of the direct authenticated QIODevice.
+    Rectangle {
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: units.gu(10)
+        z: 2
+        visible: root.opened && VaultManager.playbackUsingHttpFallback
+        width: fallbackLabel.implicitWidth + units.gu(4)
+        height: units.gu(4)
+        radius: units.gu(0.8)
+        color: "#8A4B12"
+
+        Label {
+            id: fallbackLabel
+            anchors.centerIn: parent
+            text: "Compatibility mode · HTTP streaming"
+            color: "white"
+            fontSize: "small"
+        }
+    }
+
     // Create the controls only while they are actually needed. In particular,
     // the seek bar and time label bind to the frequently changing playback
     // position; unloading this layer while hidden prevents those bindings from
