@@ -6,6 +6,7 @@
 #include "VaultManager.h"
 
 #include "VaultStorage.h"
+#include "VideoPlaybackReader.h"
 
 #include <QDir>
 #include <QCoreApplication>
@@ -72,19 +73,6 @@
 #include <utility>
 
 namespace Stronghold {
-
-/** Owns a decrypted range and wipes it even if a queued callback is discarded. */
-class PlaybackPlaintext final
-{
-public:
-    QByteArray bytes;
-    qint64 elapsedMs = 0;
-    ~PlaybackPlaintext()
-    {
-        if (!bytes.isEmpty())
-            sodium_memzero(bytes.data(), static_cast<size_t>(bytes.size()));
-    }
-};
 
 namespace {
 
@@ -459,64 +447,6 @@ struct ZipMemberInfo
     qint64 size = 0;
 };
 /**
- * Read and authenticate one bounded SHS2 range away from the GUI thread.
- * The task owns an independent guarded key allocation and storage object. It
- * never touches a socket; completion is marshalled back to the manager thread.
- */
-class PlaybackRangeTask final : public QRunnable
-{
-public:
-    using Completion = std::function<void(
-        QTcpSocket *, quint64, qint64,
-        const std::shared_ptr<PlaybackPlaintext> &, const QString &)>;
-
-    PlaybackRangeTask(QString vaultPath, QString fileId, qint64 fileSize,
-                      qint64 offset, qint64 length, quint64 generation,
-                      QTcpSocket *socket, SecureKey key, Completion completion)
-        : m_vaultPath(std::move(vaultPath)), m_fileId(std::move(fileId)),
-          m_fileSize(fileSize), m_offset(offset), m_length(length),
-          m_generation(generation), m_socket(socket), m_key(std::move(key)),
-          m_completion(std::move(completion))
-    {
-        setAutoDelete(true);
-    }
-
-    void run() override
-    {
-        auto plaintext = std::make_shared<PlaybackPlaintext>();
-        QString error;
-        QElapsedTimer timer;
-        timer.start();
-        VaultStorage storage(m_vaultPath);
-        const bool ok = storage.readFileRangeKnownSize(
-            m_key, m_fileId, m_fileSize, m_offset, m_length,
-            &plaintext->bytes, &error);
-        plaintext->elapsedMs = timer.elapsed();
-        if (!ok || plaintext->bytes.size() != m_length) {
-            if (error.isEmpty())
-                error = QStringLiteral("The authenticated playback range was incomplete.");
-            if (!plaintext->bytes.isEmpty())
-                sodium_memzero(plaintext->bytes.data(),
-                               static_cast<size_t>(plaintext->bytes.size()));
-            plaintext->bytes.clear();
-        }
-        // m_key is destroyed with this task, wiping the worker's guarded copy.
-        m_completion(m_socket, m_generation, m_offset, plaintext, error);
-    }
-
-private:
-    QString m_vaultPath;
-    QString m_fileId;
-    qint64 m_fileSize = 0;
-    qint64 m_offset = 0;
-    qint64 m_length = 0;
-    quint64 m_generation = 0;
-    QTcpSocket *m_socket = nullptr; // Identity only; never dereferenced by the worker.
-    SecureKey m_key;
-    Completion m_completion;
-};
-
-/**
  * Verify only the newly imported encrypted payload away from the UI thread.
  * The task owns a separate guarded key copy and storage object. On failure it
  * removes the new payload; rollback failure is reported for manual recovery.
@@ -831,7 +761,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // without making concurrent reads contend for the vault lock.
     // Two workers allow bounded read-ahead while keeping the total number
     // of in-flight plaintext records predictable.
-    m_playbackReadPool.setMaxThreadCount(2);
+    m_playbackReader.setMaxThreadCount(2);
     // Two workers improve preview throughput while bounding concurrent memory use.
     m_filePreviewPool.setMaxThreadCount(2);
     // Only one integrity scan runs at a time; imports are already serialised.
@@ -1456,7 +1386,7 @@ VaultManager::~VaultManager()
     ++m_importVerificationGeneration;
     m_importInProgress = false;
     m_lockRequestedDuringImport = false;
-    m_playbackReadPool.waitForDone();
+    m_playbackReader.waitForDone();
     m_filePreviewPool.waitForDone();
     // A process exit is terminal for Content Hub, so no peer can still be
     // reading these staged files. Remove them before releasing vault state.
@@ -3466,10 +3396,10 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
                 }, Qt::QueuedConnection);
         };
 
-        m_playbackReadPool.start(new PlaybackRangeTask(
+        m_playbackReader.readRange(
             m_activeVaultPath, sourceFileId, sourcePlaintextSize, requestedOffset,
             chunkSize, generation, socket, std::move(workerKey),
-            std::move(completion)));
+            std::move(completion));
     }
 }
 
@@ -5007,7 +4937,7 @@ void VaultManager::lockVault()
     cancelVideoPreviews();
     // AEAD cannot be interrupted mid-record. Wait for the single bounded read;
     // its now-stale result is discarded before the master key is wiped.
-    m_playbackReadPool.waitForDone();
+    m_playbackReader.waitForDone();
     // Preview jobs own guarded key copies; finish them before wiping the vault key.
     ++m_filePreviewGeneration;
     m_filePreviewPool.waitForDone();
