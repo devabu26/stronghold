@@ -1992,12 +1992,21 @@ QVariantMap VaultManager::playbackDiagnostics() const
                 socketQueuedBytes += it.key()->bytesToWrite();
         }
     }
-    values.insert(QStringLiteral("readAheadBytes"), readyPlaintextBytes);
-    values.insert(QStringLiteral("readAheadPendingRecords"), pendingReadRecords);
-    values.insert(QStringLiteral("readAheadReadyRecords"), readyReadRecords);
+    const bool readAheadMetricsAvailable =
+        m_playbackUsingHttpFallback && httpClientActive;
+    values.insert(QStringLiteral("readAheadMetricsAvailable"),
+                  readAheadMetricsAvailable);
+    values.insert(QStringLiteral("readAheadBytes"),
+                  readAheadMetricsAvailable ? readyPlaintextBytes : -1);
+    values.insert(QStringLiteral("readAheadPendingRecords"),
+                  readAheadMetricsAvailable ? pendingReadRecords : -1);
+    values.insert(QStringLiteral("readAheadReadyRecords"),
+                  readAheadMetricsAvailable ? readyReadRecords : -1);
     values.insert(QStringLiteral("readAheadTargetBytes"),
-                  prefetchTargetRecords * 1024 * 1024);
-    values.insert(QStringLiteral("httpSocketQueuedBytes"), socketQueuedBytes);
+                  readAheadMetricsAvailable
+                      ? prefetchTargetRecords * 1024 * 1024 : -1);
+    values.insert(QStringLiteral("httpSocketQueuedBytes"),
+                  readAheadMetricsAvailable ? socketQueuedBytes : -1);
     values.insert(QStringLiteral("httpClientActive"), httpClientActive);
     values.insert(QStringLiteral("readAheadDescription"),
                   m_playbackUsingHttpFallback
