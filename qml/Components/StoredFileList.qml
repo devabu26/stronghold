@@ -322,6 +322,7 @@ ColumnLayout {
                 // A soft gradient, fine outline and top highlight give the folder
                 // a little depth without obscuring its selected colour.
                 Item {
+                    id: folderGlyph
                     Layout.preferredWidth: units.gu(3.5)
                     Layout.preferredHeight: units.gu(3.5)
 
@@ -338,8 +339,8 @@ ColumnLayout {
                         border.width: units.dp(1)
                         border.color: parent.folderEdge
                         gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.lighter(parent.parent.folderTint, 1.3) }
-                            GradientStop { position: 1.0; color: parent.parent.folderTint }
+                            GradientStop { position: 0.0; color: Qt.lighter(folderGlyph.folderTint, 1.3) }
+                            GradientStop { position: 1.0; color: folderGlyph.folderTint }
                         }
                     }
 
@@ -352,9 +353,9 @@ ColumnLayout {
                         border.width: units.dp(1)
                         border.color: parent.folderEdge
                         gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.lighter(parent.parent.folderTint, 1.28) }
-                            GradientStop { position: 0.48; color: parent.parent.folderTint }
-                            GradientStop { position: 1.0; color: Qt.darker(parent.parent.folderTint, 1.18) }
+                            GradientStop { position: 0.0; color: Qt.lighter(folderGlyph.folderTint, 1.28) }
+                            GradientStop { position: 0.48; color: folderGlyph.folderTint }
+                            GradientStop { position: 1.0; color: Qt.darker(folderGlyph.folderTint, 1.18) }
                         }
 
                         Rectangle {
