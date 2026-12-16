@@ -170,41 +170,59 @@ protected:
             return 0;
         }
 
-        // SHS2 authenticates 1 MiB records independently. Keep one record
-        // only, so repeated small reads do not repeatedly decrypt that record.
+        // SHS2 authenticates 1 MiB records independently. A media demuxer
+        // may request data spanning several records; satisfy that request
+        // in one readData() call while retaining only one plaintext record
+        // in memory at a time.
         constexpr qint64 RecordBytes = 1024 * 1024;
-        if (m_cacheOffset < 0 || current < m_cacheOffset ||
-            current >= m_cacheOffset + m_cache.size()) {
-            wipeCache();
-            m_cacheOffset = (current / RecordBytes) * RecordBytes;
-            const qint64 length = qMin(RecordBytes,
-                                       m_plaintextSize - m_cacheOffset);
-            QString error;
-            QElapsedTimer timer;
-            timer.start();
-            if (!m_storage.readFileRangeKnownSize(
-                    m_key, m_fileId, m_plaintextSize, m_cacheOffset,
-                    length, &m_cache, &error) ||
-                m_cache.size() != length) {
+        const qint64 wanted = qMin(maximumSize, m_plaintextSize - current);
+        qint64 copied = 0;
+        while (copied < wanted) {
+            const qint64 absoluteOffset = current + copied;
+            if (m_cacheOffset < 0 || absoluteOffset < m_cacheOffset ||
+                absoluteOffset >= m_cacheOffset + m_cache.size()) {
                 wipeCache();
-                setErrorString(error.isEmpty()
-                    ? QStringLiteral("Authenticated video stream read was incomplete.")
-                    : error);
-                qWarning() << "Stronghold video: authenticated stream read failed"
-                           << "offset" << current << error;
+                m_cacheOffset = (absoluteOffset / RecordBytes) * RecordBytes;
+                const qint64 length = qMin(RecordBytes,
+                                           m_plaintextSize - m_cacheOffset);
+                QString error;
+                QElapsedTimer timer;
+                timer.start();
+                if (!m_storage.readFileRangeKnownSize(
+                        m_key, m_fileId, m_plaintextSize, m_cacheOffset,
+                        length, &m_cache, &error) ||
+                    m_cache.size() != length) {
+                    wipeCache();
+                    setErrorString(error.isEmpty()
+                        ? QStringLiteral("Authenticated video stream read was incomplete.")
+                        : error);
+                    qWarning() << "Stronghold video: authenticated stream read failed"
+                               << "offset" << absoluteOffset
+                               << "after copying" << copied << error;
+                    // Do not report a successful partial read: the caller
+                    // must not mistake an authentication failure for EOF.
+                    return -1;
+                }
+                qInfo() << "Stronghold video: authenticated stream record"
+                        << "offset" << m_cacheOffset
+                        << "bytes" << m_cache.size()
+                        << "decrypt ms" << timer.elapsed();
+            }
+
+            const qint64 withinRecord = absoluteOffset - m_cacheOffset;
+            const qint64 available = m_cache.size() - withinRecord;
+            if (available <= 0) {
+                setErrorString(QStringLiteral("Authenticated video stream made no read progress."));
+                wipeCache();
                 return -1;
             }
-            qInfo() << "Stronghold video: authenticated stream record"
-                    << "offset" << m_cacheOffset
-                    << "bytes" << m_cache.size()
-                    << "decrypt ms" << timer.elapsed();
+            const qint64 chunk = qMin(wanted - copied, available);
+            std::memcpy(destination + copied,
+                        m_cache.constData() + withinRecord,
+                        static_cast<size_t>(chunk));
+            copied += chunk;
         }
 
-        const qint64 withinRecord = current - m_cacheOffset;
-        const qint64 available = m_cache.size() - withinRecord;
-        const qint64 copied = qMin(maximumSize, available);
-        std::memcpy(destination, m_cache.constData() + withinRecord,
-                    static_cast<size_t>(copied));
         if (traceRead || copied != maximumSize)
             qInfo() << "Stronghold video: QIODevice read result"
                     << "call" << m_readCallCount
