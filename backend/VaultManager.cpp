@@ -3361,11 +3361,21 @@ void VaultManager::startPlaybackHttpFallback()
     m_playbackStreamDevice = nullptr;
     m_playbackHttpFallbackActive = true;
     m_playbackHttpRequestSeen = false;
-    m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
-    m_playbackPlayer->play();
 
     const quint64 generation = m_playbackGeneration;
     const QString fileId = m_activePlaybackFileId;
+    // Let the media service process the empty source before assigning the URL.
+    // Setting both sources synchronously can race MediaHub's asynchronous
+    // detach and cause the replacement URL to be rejected without a request.
+    QTimer::singleShot(150, this, [this, generation, fileId]() {
+        if (generation != m_playbackGeneration ||
+            fileId != m_activePlaybackFileId ||
+            !m_playbackHttpFallbackActive || !m_playbackPlayer)
+            return;
+        m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
+        m_playbackPlayer->play();
+    });
+
     // Always arm a watchdog when fallback begins. It must not depend on a
     // second InvalidMedia signal, which some MediaHub versions never emit.
     QTimer::singleShot(12000, this, [this, generation, fileId]() {
@@ -3381,7 +3391,11 @@ void VaultManager::startPlaybackHttpFallback()
                 << "media status" << status << "state" << state
                 << "position" << position
                 << "error" << m_playbackPlayer->errorString();
-        if (state == QMediaPlayer::PlayingState || position > 0) {
+        if (position > 0 ||
+            (m_playbackHttpRequestSeen &&
+             state == QMediaPlayer::PlayingState &&
+             (status == QMediaPlayer::LoadedMedia ||
+              status == QMediaPlayer::BufferedMedia))) {
             qInfo() << "Stronghold video: HTTP fallback recovered";
             m_playbackHttpFallbackActive = false;
             return;
@@ -3401,8 +3415,13 @@ void VaultManager::startPlaybackHttpFallback()
                 fileId != m_activePlaybackFileId ||
                 !m_playbackHttpFallbackActive || !m_playbackPlayer)
                 return;
-            if (m_playbackPlayer->state() == QMediaPlayer::PlayingState ||
-                m_playbackPlayer->position() > 0) {
+            const auto status = m_playbackPlayer->mediaStatus();
+            const auto state = m_playbackPlayer->state();
+            if (m_playbackPlayer->position() > 0 ||
+                (m_playbackHttpRequestSeen &&
+                 state == QMediaPlayer::PlayingState &&
+                 (status == QMediaPlayer::LoadedMedia ||
+                  status == QMediaPlayer::BufferedMedia))) {
                 qInfo() << "Stronghold video: HTTP fallback recovered after extended probe";
                 m_playbackHttpFallbackActive = false;
                 return;
