@@ -115,7 +115,20 @@ public:
     {
         m_prefetchPool.setMaxThreadCount(1);
         m_prefetchPool.setExpiryTimeout(30000);
+        QString openError;
+        m_playbackFile = m_storage.openPlaybackFile(
+            m_key, m_fileId, m_plaintextSize, &openError);
+        if (!m_playbackFile) {
+            setErrorString(openError.isEmpty()
+                ? QStringLiteral("Could not retain the encrypted playback file.")
+                : openError);
+            qWarning() << "Stronghold video: could not open persistent encrypted file"
+                       << errorString();
+            return;
+        }
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+        qInfo() << "Stronghold video: encrypted playback file opened for session"
+                << m_fileId << "bytes" << m_plaintextSize;
         // Warm the first authenticated record before Qt Multimedia asks for it.
         schedulePrefetchAhead(0);
     }
@@ -442,13 +455,12 @@ private:
                 QString error;
                 QElapsedTimer timer;
                 timer.start();
-                // This pool has one worker, so the device-owned storage
-                // facade is reused serially across records. It avoids
-                // reconstructing VaultStorage for every read; the storage
-                // layer still opens and authenticates each requested range.
-                const bool ok = m_storage.readFileRangeKnownSize(
-                    *key, fileId, fileSize, offset, length, &plaintext, &error)
-                    && plaintext.size() == length;
+                // Reuse the session-scoped encrypted file handle. Only the
+                // requested authenticated plaintext record is materialised.
+                const bool ok = m_playbackFile &&
+                    m_playbackFile->readRange(*key, offset, length,
+                                              &plaintext, &error) &&
+                    plaintext.size() == length;
                 const qint64 elapsed = timer.elapsed();
                 {
                     QMutexLocker statsLocker(&m_statsMutex);
@@ -550,6 +562,7 @@ private:
     }
 
     VaultStorage m_storage;
+    std::unique_ptr<VaultStorage::PlaybackFile> m_playbackFile;
     QString m_fileId;
     qint64 m_plaintextSize = 0;
     SecureKey m_key;
