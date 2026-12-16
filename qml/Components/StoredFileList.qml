@@ -317,10 +317,9 @@ ColumnLayout {
                 anchors.rightMargin: units.gu(1)
                 spacing: units.gu(1)
 
-                // Draw the folder glyph from coloured shapes instead of a themed
-                // icon: some Lomiri icon themes ignore Icon.color for named SVGs.
-                // A soft gradient, fine outline and top highlight give the folder
-                // a little depth without obscuring its selected colour.
+                // Use flat, separate fills for the folder tab and front panel.
+                // The narrow top strip supplies the highlight; the outline keeps
+                // the folder shape distinct without gradients or heavy shading.
                 Item {
                     id: folderGlyph
                     Layout.preferredWidth: units.gu(3.5)
@@ -328,43 +327,40 @@ ColumnLayout {
 
                     property color folderTint: modelData.color && modelData.color.length > 0
                                                ? modelData.color : theme.palette.normal.baseText
+                    property color folderBackground: Qt.lighter(folderTint, 1.18)
                     property color folderEdge: Qt.darker(folderTint, 1.3)
 
+                    // Rear tab / folder background.
                     Rectangle {
                         x: units.gu(0.25)
                         y: units.gu(0.55)
                         width: units.gu(1.55)
                         height: units.gu(0.75)
                         radius: units.gu(0.18)
+                        color: folderGlyph.folderBackground
                         border.width: units.dp(1)
-                        border.color: parent.folderEdge
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.lighter(folderGlyph.folderTint, 1.3) }
-                            GradientStop { position: 1.0; color: folderGlyph.folderTint }
-                        }
+                        border.color: folderGlyph.folderEdge
                     }
 
+                    // Foreground panel uses the selected folder colour.
                     Rectangle {
                         x: units.gu(0.15)
                         y: units.gu(1.05)
                         width: units.gu(3.15)
                         height: units.gu(2.15)
                         radius: units.gu(0.3)
+                        color: folderGlyph.folderTint
                         border.width: units.dp(1)
-                        border.color: parent.folderEdge
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.lighter(folderGlyph.folderTint, 1.28) }
-                            GradientStop { position: 0.48; color: folderGlyph.folderTint }
-                            GradientStop { position: 1.0; color: Qt.darker(folderGlyph.folderTint, 1.18) }
-                        }
+                        border.color: folderGlyph.folderEdge
 
+                        // A restrained colour bar along the top edge.
                         Rectangle {
                             x: units.gu(0.18)
                             y: units.gu(0.12)
                             width: parent.width - units.gu(0.36)
-                            height: units.dp(1)
+                            height: units.dp(2)
                             radius: units.dp(1)
-                            color: "#66ffffff"
+                            color: folderGlyph.folderBackground
                         }
                     }
                 }
