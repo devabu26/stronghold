@@ -40,7 +40,7 @@ public:
     void readRange(const QString &vaultPath, const QString &fileId,
                    qint64 fileSize, qint64 offset, qint64 length,
                    quint64 generation, QTcpSocket *socket, SecureKey key,
-                   Completion completion);
+                   Completion completion, int priority = 0);
     void waitForDone();
 
 private:
