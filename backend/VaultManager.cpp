@@ -1026,6 +1026,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         if (!m_playbackUsingHttpFallback) {
             m_playbackUsingHttpFallback = true;
             emit playbackTransportChanged();
+        emit playbackDiagnosticsChanged();
         }
         m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
         m_playbackPlayer->play();
@@ -3370,6 +3371,7 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     if (m_playbackUsingHttpFallback) {
         m_playbackUsingHttpFallback = false;
         emit playbackTransportChanged();
+        emit playbackDiagnosticsChanged();
     }
     m_playbackHttpRequestSeen = false;
     qInfo() << "Stronghold video: assigning authenticated QIODevice stream"
@@ -3513,6 +3515,7 @@ void VaultManager::startPlaybackHttpFallback()
     if (!m_playbackUsingHttpFallback) {
         m_playbackUsingHttpFallback = true;
         emit playbackTransportChanged();
+        emit playbackDiagnosticsChanged();
     }
     m_playbackHttpRequestSeen = false;
 
@@ -3636,6 +3639,7 @@ void VaultManager::clearVideoPlayback()
     if (m_playbackUsingHttpFallback) {
         m_playbackUsingHttpFallback = false;
         emit playbackTransportChanged();
+        emit playbackDiagnosticsChanged();
     }
     m_playbackHttpRequestSeen = false;
 
