@@ -298,11 +298,9 @@ protected:
                 scheduleRequiredRecord(m_cacheOffset);
                 const PrefetchResult result =
                     takePrefetchedRecord(m_cacheOffset, &m_cache, &error);
-                if (result == PrefetchResult::Pending) {
-                    // Never stall the media backend's read thread waiting for
-                    // authenticated decryption. Leave the device position at
-                    // the first unavailable byte; readyRead() is emitted when
-                    // the worker publishes this record so the backend can retry.
+                if (result == PrefetchResult::Cancelled) {
+                    // A concurrent seek superseded this read. Do not turn a
+                    // normal seek cancellation into a media-source error.
                     if (copied > 0)
                         break;
                     return 0;
@@ -480,7 +478,6 @@ private:
                     }
                 }
 
-                bool notifyReader = false;
                 {
                     QMutexLocker resultLocker(&m_prefetchMutex);
                     if (m_prefetchQueued.contains(offset) &&
@@ -501,7 +498,6 @@ private:
                                         << "bytes" << m_prefetchedRecords.value(offset)->size()
                                         << "queued" << m_prefetchQueued.size()
                                         << "decrypt ms" << elapsed;
-                                notifyReader = true;
                             } else if (!plaintext.isEmpty()) {
                                 sodium_memzero(plaintext.data(),
                                               static_cast<size_t>(plaintext.size()));
@@ -515,7 +511,6 @@ private:
                                 : error);
                             qWarning() << "Stronghold video: asynchronous record read failed"
                                        << "offset" << offset << error;
-                            notifyReader = true;
                         }
                     } else if (!plaintext.isEmpty()) {
                         sodium_memzero(plaintext.data(),
@@ -524,26 +519,50 @@ private:
                     m_prefetchCondition.wakeAll();
                 }
 
-                // The worker must not make the media backend wait for a cache
-                // miss. Wake QIODevice consumers on their normal event path
-                // once the requested record (or its error) has been published.
-                if (notifyReader) {
-                    QMetaObject::invokeMethod(this, [this]() {
-                        emit readyRead();
-                    }, Qt::QueuedConnection);
-                }
             });
         task->setAutoDelete(true);
         m_prefetchPool.start(task);
     }
 
-    enum class PrefetchResult { Ready, Pending, Failed };
+    enum class PrefetchResult { Ready, Cancelled, Failed };
 
     PrefetchResult takePrefetchedRecord(qint64 offset, QByteArray *record,
                                         QString *error)
     {
+        QElapsedTimer waitTimer;
+        waitTimer.start();
+        bool waited = false;
         QMutexLocker locker(&m_prefetchMutex);
         const quint64 generation = m_prefetchGeneration;
+
+        // This is a seekable random-access device. MediaHub expects a read
+        // request to be fulfilled before readData() returns; returning zero
+        // for a temporary cache miss makes some backends reject the source.
+        // Wait only for this demanded record, and let seek() wake us when its
+        // generation is superseded.
+        while (m_prefetchGeneration == generation &&
+               m_prefetchQueued.contains(offset) &&
+               m_prefetchQueued.value(offset) == generation) {
+            waited = true;
+            m_prefetchCondition.wait(&m_prefetchMutex);
+        }
+
+        if (waited) {
+            const qint64 elapsed = waitTimer.elapsed();
+            locker.unlock();
+            {
+                QMutexLocker statsLocker(&m_statsMutex);
+                m_statsWaitTotalMs += elapsed;
+                m_statsWaitMaximumMs = qMax(m_statsWaitMaximumMs, elapsed);
+            }
+            if (elapsed > 1)
+                qInfo() << "Stronghold video: waited for read-ahead"
+                        << "offset" << offset << "wait ms" << elapsed;
+            locker.relock();
+        }
+
+        if (m_prefetchGeneration != generation)
+            return PrefetchResult::Cancelled;
 
         auto ready = m_prefetchedRecords.find(offset);
         if (ready != m_prefetchedRecords.end()) {
@@ -559,10 +578,6 @@ private:
             m_prefetchErrors.erase(failed);
             return PrefetchResult::Failed;
         }
-
-        if (m_prefetchQueued.contains(offset) &&
-            m_prefetchQueued.value(offset) == generation)
-            return PrefetchResult::Pending;
 
         return PrefetchResult::Failed;
     }
