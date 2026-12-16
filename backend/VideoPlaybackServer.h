@@ -63,6 +63,10 @@ struct ClientState {
     QSet<qint64> pendingReadOffsets;
     QMap<qint64, std::shared_ptr<PlaybackPlaintext>> readyRanges;
     qint64 cachedPlaintextBytes = 0;
+    // Bytes already handed to the socket from the first ready range. This
+    // lets the server drain in bounded writes without dropping a plaintext tail.
+    qint64 readyRangeBytesSent = 0;
+    bool socketBackpressured = false;
 };
 
 /**
