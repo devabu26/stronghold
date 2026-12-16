@@ -1626,6 +1626,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
 
         m_playbackDiagnosticFrameWidth = frame.width();
         m_playbackDiagnosticFrameHeight = frame.height();
+        m_playbackDiagnosticFrameHandleType = static_cast<int>(frame.handleType());
+        m_playbackDiagnosticPixelFormat = static_cast<int>(frame.pixelFormat());
 
         // Emit bounded summaries rather than logging on every frame.
         if (nowMs >= 1000) {
@@ -1652,7 +1654,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                     << averagePtsGap << m_playbackPtsGapMaxUs
                     << "PTS valid" << m_playbackPtsValidCount
                     << "PTS discontinuities" << m_playbackPtsDiscontinuities
-                    << "frame" << frame.width() << "x" << frame.height();
+                    << "frame" << frame.width() << "x" << frame.height()
+                    << "handle type" << static_cast<int>(frame.handleType())
+                    << "pixel format" << static_cast<int>(frame.pixelFormat());
 
             m_playbackFrameWindow.restart();
             m_playbackFrameCount = 0;
@@ -2371,6 +2375,8 @@ QVariantMap VaultManager::playbackDiagnostics() const
                   m_playbackDiagnosticPtsDiscontinuities);
     values.insert(QStringLiteral("frameWidth"), m_playbackDiagnosticFrameWidth);
     values.insert(QStringLiteral("frameHeight"), m_playbackDiagnosticFrameHeight);
+    values.insert(QStringLiteral("frameHandleType"), m_playbackDiagnosticFrameHandleType);
+    values.insert(QStringLiteral("framePixelFormat"), m_playbackDiagnosticPixelFormat);
     values.insert(QStringLiteral("playerState"),
                   m_playbackPlayer ? static_cast<int>(m_playbackPlayer->state()) : -1);
     values.insert(QStringLiteral("mediaStatus"),
@@ -4008,6 +4014,8 @@ void VaultManager::clearVideoPlayback()
     m_playbackDiagnosticPtsDiscontinuities = 0;
     m_playbackDiagnosticFrameWidth = 0;
     m_playbackDiagnosticFrameHeight = 0;
+    m_playbackDiagnosticFrameHandleType = -1;
+    m_playbackDiagnosticPixelFormat = -1;
     emit playbackDiagnosticsChanged();
     m_playbackLastArrivalMs = -1;
     m_playbackLastPtsUs = -1;
