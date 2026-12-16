@@ -756,11 +756,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
           ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
           : QDir::cleanPath(QFileInfo(dataDirectory).absoluteFilePath()))
 {
-    // VaultStorage uses an exclusive lock for authenticated range reads.
-    // Queue two records ahead on this single worker to hide scheduling gaps
-    // without making concurrent reads contend for the vault lock.
-    // Two workers allow bounded read-ahead while keeping the total number
-    // of in-flight plaintext records predictable.
+    // Keep authenticated video range reads in their dedicated component.
+    // Two workers allow bounded read-ahead while limiting concurrent vault I/O.
     m_playbackReader.setMaxThreadCount(2);
     // Two workers improve preview throughput while bounding concurrent memory use.
     m_filePreviewPool.setMaxThreadCount(2);
@@ -4935,8 +4932,8 @@ void VaultManager::lockVault()
     closePdfDocument();
     closeTextDocumentInternal();
     cancelVideoPreviews();
-    // AEAD cannot be interrupted mid-record. Wait for the single bounded read;
-    // its now-stale result is discarded before the master key is wiped.
+    // AEAD cannot be interrupted mid-record. Wait for all bounded in-flight
+    // playback reads; their stale results are discarded before key destruction.
     m_playbackReader.waitForDone();
     // Preview jobs own guarded key copies; finish them before wiping the vault key.
     ++m_filePreviewGeneration;
