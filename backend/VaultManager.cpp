@@ -127,9 +127,18 @@ public:
 
     bool seek(qint64 position) override
     {
-        if (position < 0 || position > m_plaintextSize)
+        const qint64 previous = pos();
+        if (position < 0 || position > m_plaintextSize) {
+            qWarning() << "Stronghold video: QIODevice rejected seek"
+                       << "from" << previous << "to" << position
+                       << "size" << m_plaintextSize;
             return false;
-        return QIODevice::seek(position);
+        }
+        const bool result = QIODevice::seek(position);
+        qInfo() << "Stronghold video: QIODevice seek"
+                << "from" << previous << "to" << position
+                << "result" << result << "reported position" << pos();
+        return result;
     }
 
 protected:
@@ -139,8 +148,22 @@ protected:
             return 0;
 
         const qint64 current = pos();
-        if (current >= m_plaintextSize)
+        ++m_readCallCount;
+        const bool traceRead = m_readCallCount <= 40 ||
+                               (m_readCallCount % 64) == 0;
+        if (traceRead)
+            qInfo() << "Stronghold video: QIODevice read request"
+                    << "call" << m_readCallCount
+                    << "position" << current
+                    << "requested" << maximumSize
+                    << "remaining" << (m_plaintextSize - current);
+        if (current >= m_plaintextSize) {
+            if (traceRead)
+                qInfo() << "Stronghold video: QIODevice reached EOF"
+                        << "call" << m_readCallCount
+                        << "position" << current;
             return 0;
+        }
 
         // SHS2 authenticates 1 MiB records independently. Keep one record
         // only, so repeated small reads do not repeatedly decrypt that record.
@@ -177,6 +200,12 @@ protected:
         const qint64 copied = qMin(maximumSize, available);
         std::memcpy(destination, m_cache.constData() + withinRecord,
                     static_cast<size_t>(copied));
+        if (traceRead)
+            qInfo() << "Stronghold video: QIODevice read result"
+                    << "call" << m_readCallCount
+                    << "position" << current
+                    << "returned" << copied
+                    << "next position" << (current + copied);
         return copied;
     }
 
@@ -201,6 +230,7 @@ private:
     SecureKey m_key;
     QByteArray m_cache;
     qint64 m_cacheOffset = -1;
+    quint64 m_readCallCount = 0;
 };
 
 
