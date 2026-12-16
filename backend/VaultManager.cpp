@@ -53,6 +53,7 @@
 #include <QTextCodec>
 #include <QFont>
 #include <cmath>
+#include <cstring>
 
 #include <poppler-qt5.h>
 #include <QRegularExpression>
@@ -90,6 +91,116 @@ public:
         Q_UNUSED(name);
         return QVariant();
     }
+};
+
+
+/**
+ * Seekable, bounded-memory stream for Qt Multimedia. Each cache refill
+ * authenticates one SHS2 record directly from the encrypted vault. No
+ * plaintext staging file or network socket is involved.
+ */
+class VaultVideoStreamDevice final : public QIODevice
+{
+public:
+    VaultVideoStreamDevice(const QString &vaultPath, const QString &fileId,
+                           qint64 plaintextSize, SecureKey key,
+                           QObject *parent = nullptr)
+        : QIODevice(parent), m_storage(vaultPath), m_fileId(fileId),
+          m_plaintextSize(plaintextSize), m_key(std::move(key))
+    {
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+
+    ~VaultVideoStreamDevice() override
+    {
+        wipeCache();
+    }
+
+    bool isSequential() const override { return false; }
+    qint64 size() const override { return m_plaintextSize; }
+
+    qint64 bytesAvailable() const override
+    {
+        return qMax<qint64>(0, m_plaintextSize - pos())
+            + QIODevice::bytesAvailable();
+    }
+
+    bool seek(qint64 position) override
+    {
+        if (position < 0 || position > m_plaintextSize)
+            return false;
+        return QIODevice::seek(position);
+    }
+
+protected:
+    qint64 readData(char *destination, qint64 maximumSize) override
+    {
+        if (!destination || maximumSize <= 0)
+            return 0;
+
+        const qint64 current = pos();
+        if (current >= m_plaintextSize)
+            return 0;
+
+        // SHS2 authenticates 1 MiB records independently. Keep one record
+        // only, so repeated small reads do not repeatedly decrypt that record.
+        constexpr qint64 RecordBytes = 1024 * 1024;
+        if (m_cacheOffset < 0 || current < m_cacheOffset ||
+            current >= m_cacheOffset + m_cache.size()) {
+            wipeCache();
+            m_cacheOffset = (current / RecordBytes) * RecordBytes;
+            const qint64 length = qMin(RecordBytes,
+                                       m_plaintextSize - m_cacheOffset);
+            QString error;
+            QElapsedTimer timer;
+            timer.start();
+            if (!m_storage.readFileRangeKnownSize(
+                    m_key, m_fileId, m_plaintextSize, m_cacheOffset,
+                    length, &m_cache, &error) ||
+                m_cache.size() != length) {
+                wipeCache();
+                setErrorString(error.isEmpty()
+                    ? QStringLiteral("Authenticated video stream read was incomplete.")
+                    : error);
+                qWarning() << "Stronghold video: authenticated stream read failed"
+                           << "offset" << current << error;
+                return -1;
+            }
+            qInfo() << "Stronghold video: authenticated stream record"
+                    << "offset" << m_cacheOffset
+                    << "bytes" << m_cache.size()
+                    << "decrypt ms" << timer.elapsed();
+        }
+
+        const qint64 withinRecord = current - m_cacheOffset;
+        const qint64 available = m_cache.size() - withinRecord;
+        const qint64 copied = qMin(maximumSize, available);
+        std::memcpy(destination, m_cache.constData() + withinRecord,
+                    static_cast<size_t>(copied));
+        return copied;
+    }
+
+    qint64 writeData(const char *, qint64) override
+    {
+        setErrorString(QStringLiteral("The encrypted video stream is read-only."));
+        return -1;
+    }
+
+private:
+    void wipeCache()
+    {
+        if (!m_cache.isEmpty())
+            sodium_memzero(m_cache.data(), static_cast<size_t>(m_cache.size()));
+        m_cache.clear();
+        m_cacheOffset = -1;
+    }
+
+    VaultStorage m_storage;
+    QString m_fileId;
+    qint64 m_plaintextSize = 0;
+    SecureKey m_key;
+    QByteArray m_cache;
+    qint64 m_cacheOffset = -1;
 };
 
 
@@ -830,7 +941,28 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // the player is created with VideoSurface enabled. Without this flag,
     // QML VideoOutput can bind to the player object but MediaHub keeps its
     // native video surface null and silently drops decoded frames.
-    m_playbackPlayer = new QMediaPlayer(this, QMediaPlayer::VideoSurface);
+    m_playbackPlayer = new QMediaPlayer(
+        this, QMediaPlayer::Flags(QMediaPlayer::StreamPlayback) |
+            QMediaPlayer::Flags(QMediaPlayer::VideoSurface));
+    // If the MediaHub service rejects the stream at runtime, detach it before
+    // retrying through the existing authenticated loopback HTTP implementation.
+    connect(m_playbackPlayer,
+            QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error),
+            this, [this](QMediaPlayer::Error error) {
+        if (!m_playbackStreamDevice || m_playbackHttpFallbackActive ||
+            m_playbackHttpUrl.isEmpty() || m_activePlaybackFileId.isEmpty())
+            return;
+        qWarning() << "Stronghold video: QIODevice stream failed; falling back to HTTP"
+                   << "error" << static_cast<int>(error)
+                   << m_playbackPlayer->errorString();
+        m_playbackPlayer->stop();
+        m_playbackPlayer->setMedia(QMediaContent());
+        delete m_playbackStreamDevice;
+        m_playbackStreamDevice = nullptr;
+        m_playbackHttpFallbackActive = true;
+        m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
+        m_playbackPlayer->play();
+    });
     // Give QML VideoOutput the documented QObject/mediaObject source interface.
     m_playbackVideoSource = new VideoOutputSource(m_playbackPlayer, this);
     // MediaHub needs a normal URL source. This server is bound exclusively to
@@ -3041,8 +3173,29 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     }
     m_playbackPlayer->setMuted(false);
     m_playbackPlayer->setVolume(100);
-    qInfo() << "Stronghold video: assigning media URL" << playbackUrl.toString();
-    m_playbackPlayer->setMedia(QMediaContent(playbackUrl));
+    SecureKey streamKey;
+    QString streamKeyError;
+    if (!CryptoManager::cloneKey(m_masterKey, &streamKey, &streamKeyError)) {
+        setError(streamKeyError.isEmpty()
+            ? QStringLiteral("Could not prepare the authenticated video stream key.")
+            : streamKeyError);
+        clearVideoPlayback();
+        return false;
+    }
+    m_playbackStreamDevice = new VaultVideoStreamDevice(
+        m_activeVaultPath, fileId, sourceSize, std::move(streamKey), this);
+    if (!m_playbackStreamDevice->isOpen()) {
+        setError(QStringLiteral("Could not open the authenticated video stream."));
+        clearVideoPlayback();
+        return false;
+    }
+
+    m_playbackHttpUrl = playbackUrl;
+    m_playbackHttpFallbackActive = false;
+    qInfo() << "Stronghold video: assigning authenticated QIODevice stream"
+            << "bytes" << sourceSize << "mime" << mimeType
+            << "HTTP fallback ready" << playbackUrl.toString();
+    m_playbackPlayer->setMedia(QMediaContent(playbackUrl), m_playbackStreamDevice);
     m_playbackPlayer->play();
 
     // Do not request or release media-service controls here: VideoOutput owns
@@ -3144,6 +3297,10 @@ void VaultManager::clearVideoPlayback()
         m_playbackPlayer->stop();
         m_playbackPlayer->setMedia(QMediaContent());
     }
+    delete m_playbackStreamDevice;
+    m_playbackStreamDevice = nullptr;
+    m_playbackHttpUrl = QUrl();
+    m_playbackHttpFallbackActive = false;
 
     // Stop the private endpoint and wipe all per-client cached plaintext.
     if (m_playbackServer)
