@@ -1069,8 +1069,8 @@ MainView {
         root.pendingExportItems = prepared
         root.folderArchiveImport = false
         root.importFolderId = ""
+        PopupUtils.close(root.folderArchiveDialogObject)
         root.folderArchiveDialogObject = null
-        PopupUtils.close(folderArchiveDialogObject)
         root.pendingArchiveFolderId = ""
         root.pendingArchiveFolderName = ""
         root.openContentPicker(ContentType.All, true)
