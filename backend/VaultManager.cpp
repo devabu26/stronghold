@@ -262,18 +262,6 @@ protected:
                                << "after copying" << copied << error;
                     return -1;
                 }
-                if (m_cache.size() != length) {
-                    wipeCache();
-                    setErrorString(error.isEmpty()
-                        ? QStringLiteral("Authenticated video stream read was incomplete.")
-                        : error);
-                    qWarning() << "Stronghold video: authenticated stream read failed"
-                               << "offset" << absoluteOffset
-                               << "after copying" << copied << error;
-                    // Do not report a successful partial read: the caller
-                    // must not mistake an authentication failure for EOF.
-                    return -1;
-                }
                 qInfo() << "Stronghold video: authenticated stream record"
                         << "offset" << m_cacheOffset
                         << "bytes" << m_cache.size()
