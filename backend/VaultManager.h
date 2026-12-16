@@ -325,6 +325,9 @@ private:
     QMediaPlayer *m_playbackPlayer = nullptr;
     // The media service retains this seekable authenticated stream until detach.
     QIODevice *m_playbackStreamDevice = nullptr;
+    // Retain the detached stream while the asynchronous media backend probes
+    // the HTTP fallback; release it only when playback is cleared.
+    QIODevice *m_retiredPlaybackStreamDevice = nullptr;
     QUrl m_playbackHttpUrl;
     bool m_playbackHttpFallbackActive = false;
     bool m_playbackHttpRequestSeen = false;
