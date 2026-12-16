@@ -20,6 +20,8 @@
 #include <QHash>
 #include <QMap>
 #include <QElapsedTimer>
+#include <QUrl>
+#include <QIODevice>
 #include <QThreadPool>
 #include <QString>
 #include <QStringList>
@@ -321,6 +323,10 @@ private:
     QSet<QString> m_videoPreviewQueued;
 
     QMediaPlayer *m_playbackPlayer = nullptr;
+    // The media service retains this seekable authenticated stream until detach.
+    QIODevice *m_playbackStreamDevice = nullptr;
+    QUrl m_playbackHttpUrl;
+    bool m_playbackHttpFallbackActive = false;
     VideoOutputSource *m_playbackVideoSource = nullptr;
     QVideoProbe *m_playbackProbe = nullptr;
     // Opt-in decoded-frame telemetry; all counters are reset each reporting window.
