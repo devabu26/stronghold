@@ -2335,9 +2335,16 @@ QVariantMap VaultManager::playbackDiagnostics() const
                       ? QStringLiteral("Authenticated HTTP read-ahead")
                       : QStringLiteral("Direct QIODevice background reads"));
     if (m_playbackStreamDevice) {
-        const QVariantMap deviceValues = m_playbackStreamDevice->diagnostics();
-        for (auto it = deviceValues.cbegin(); it != deviceValues.cend(); ++it)
-            values.insert(it.key(), it.value());
+        // The manager stores the stream through QIODevice, while only the
+        // authenticated vault stream exposes the detailed read diagnostics.
+        const auto *vaultStream =
+            dynamic_cast<const VaultVideoStreamDevice *>(m_playbackStreamDevice);
+        if (vaultStream) {
+            const QVariantMap deviceValues = vaultStream->diagnostics();
+            for (auto it = deviceValues.cbegin();
+                 it != deviceValues.cend(); ++it)
+                values.insert(it.key(), it.value());
+        }
     }
     values.insert(QStringLiteral("frameRate"), m_playbackDiagnosticFrameRate);
     values.insert(QStringLiteral("arrivalGapAverageMs"),
