@@ -327,6 +327,7 @@ private:
     QIODevice *m_playbackStreamDevice = nullptr;
     QUrl m_playbackHttpUrl;
     bool m_playbackHttpFallbackActive = false;
+    bool m_playbackHttpRequestSeen = false;
     VideoOutputSource *m_playbackVideoSource = nullptr;
     QVideoProbe *m_playbackProbe = nullptr;
     // Opt-in decoded-frame telemetry; all counters are reset each reporting window.
