@@ -113,7 +113,7 @@ public:
           m_plaintextSize(plaintextSize), m_key(std::move(key)),
           m_vaultPath(vaultPath)
     {
-        m_prefetchPool.setMaxThreadCount(2);
+        m_prefetchPool.setMaxThreadCount(4);
         m_prefetchPool.setExpiryTimeout(30000);
         QString openError;
         m_playbackFile = m_storage.openPlaybackFile(
