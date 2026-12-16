@@ -929,6 +929,75 @@ bool VaultStorage::readFileRangeKnownSize(const SecureKey &masterKey,
         fileId.toUtf8(), &encryptedFile, plaintextSize, offset, length, plaintext, error);
 }
 
+VaultStorage::PlaybackFile::PlaybackFile(const QString &path,
+                                                   const QString &fileId,
+                                                   qint64 plaintextSize)
+    : m_file(path), m_fileId(fileId), m_plaintextSize(plaintextSize)
+{
+}
+
+bool VaultStorage::PlaybackFile::readRange(const SecureKey &masterKey,
+                                           qint64 offset, qint64 length,
+                                           QByteArray *plaintext,
+                                           QString *error)
+{
+    if (plaintext) {
+        if (!plaintext->isEmpty())
+            sodium_memzero(plaintext->data(), static_cast<size_t>(plaintext->size()));
+        plaintext->clear();
+    }
+    if (!plaintext || !masterKey.isValid() || offset < 0 || length < 0 ||
+        offset > m_plaintextSize || length > m_plaintextSize - offset) {
+        setError(error, QStringLiteral("Invalid key, output buffer, or playback range."));
+        return false;
+    }
+
+    // QFile maintains a shared seek position. The mutex also makes the session
+    // safe if a future playback transport requests ranges concurrently.
+    QMutexLocker locker(&m_mutex);
+    if (!m_file.isOpen()) {
+        setError(error, QStringLiteral("The encrypted playback file is no longer open."));
+        return false;
+    }
+    return CryptoManager::decryptStreamRange(masterKey, QByteArray(FileContext, 8),
+        m_fileId.toUtf8(), &m_file, m_plaintextSize, offset, length, plaintext, error);
+}
+
+std::unique_ptr<VaultStorage::PlaybackFile> VaultStorage::openPlaybackFile(
+    const SecureKey &masterKey, const QString &fileId, qint64 plaintextSize,
+    QString *error) const
+{
+    if (!masterKey.isValid() || !validFileId(fileId) || plaintextSize < 0) {
+        setError(error, QStringLiteral("Invalid key, file identifier, or playback size."));
+        return {};
+    }
+
+    // Serialize the initial path validation/open with vault mutations. Once
+    // opened, the read-only descriptor remains attached to this file object;
+    // unlinking/replacing its pathname cannot redirect an active session.
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return {};
+    }
+
+    const QString path = dataPath(fileId);
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink()) {
+        setError(error, QStringLiteral("The encrypted file is missing or invalid."));
+        return {};
+    }
+
+    auto playbackFile = std::unique_ptr<PlaybackFile>(
+        new PlaybackFile(path, fileId, plaintextSize));
+    if (!playbackFile->m_file.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("The encrypted file is missing or unreadable."));
+        return {};
+    }
+    return playbackFile;
+}
+
 bool VaultStorage::readFileToMemory(const SecureKey &masterKey,
                                        const QString &fileId,
                                        QByteArray *plaintext,
