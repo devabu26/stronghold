@@ -234,8 +234,10 @@ protected:
         qint64 copied = 0;
         while (copied < wanted) {
             const qint64 absoluteOffset = current + copied;
-            if (m_cacheOffset < 0 || absoluteOffset < m_cacheOffset ||
-                absoluteOffset >= m_cacheOffset + m_cache.size()) {
+            const bool cacheContainsOffset =
+                m_cacheOffset >= 0 && absoluteOffset >= m_cacheOffset &&
+                absoluteOffset < m_cacheOffset + m_cache.size();
+            if (!cacheContainsOffset) {
                 wipeCache();
                 {
                     QMutexLocker statsLocker(&m_statsMutex);
@@ -279,7 +281,7 @@ protected:
                 schedulePrefetchAhead(m_cacheOffset + RecordBytes);
             }
 
-            if (copied == 0) {
+            else if (copied == 0) {
                 QMutexLocker statsLocker(&m_statsMutex);
                 ++m_statsCacheHits;
             }
