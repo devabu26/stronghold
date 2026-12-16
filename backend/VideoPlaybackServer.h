@@ -1,0 +1,88 @@
+/*
+ * Private loopback HTTP endpoint and per-client playback state.
+ * Copyright (C) 2026 madabu
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include "VideoPlaybackReader.h"
+
+#include <QObject>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QMap>
+#include <QSet>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <memory>
+
+namespace Stronghold {
+
+struct ClientState {
+    QByteArray request;
+    qint64 offset = 0;
+    qint64 remaining = 0;
+    qint64 bytesWritten = 0;
+    qint64 lastReportedBytes = 0;
+    qint64 lastReportMs = 0;
+    // Observe Qt's socket-drain notifications independently of storage reads.
+    qint64 bytesWrittenSignalCount = 0;
+    qint64 bytesWrittenSignalBytes = 0;
+    qint64 bytesWrittenSignalMaxBytes = 0;
+    qint64 lastBytesWrittenSignalMs = -1;
+    qint64 bytesWrittenSignalGapTotalMs = 0;
+    qint64 bytesWrittenSignalGapMaxMs = 0;
+    qint64 bytesWrittenSignalGapCount = 0;
+    qint64 bytesToWriteMin = -1;
+    qint64 bytesToWriteMax = 0;
+    qint64 pumpCallbackCount = 0;
+    // Measure gaps between successive plaintext batches handed to the local socket.
+    qint64 lastDataWriteMs = -1;
+    qint64 dataWriteGapTotalMs = 0;
+    qint64 dataWriteGapMaxMs = 0;
+    qint64 dataWriteGapCount = 0;
+    // Per-report-window timings help separate storage/decryption cost from
+    // socket back-pressure without logging every media chunk.
+    qint64 decryptTimeMs = 0;
+    qint64 decryptMaxMs = 0;
+    qint64 decryptCalls = 0;
+    qint64 writeTimeMs = 0;
+    qint64 writeMaxMs = 0;
+    qint64 pumpTimeMs = 0;
+    qint64 pumpMaxMs = 0;
+    qint64 queueHighWaterMs = 0;
+    qint64 lastPumpMs = 0;
+    bool lastQueueHigh = false;
+    QElapsedTimer transferTimer;
+    bool headersSent = false;
+    // At most two authenticated 1 MiB records may be pending or cached
+    // for this client. Cached plaintext is released (and wiped by its
+    // owner) as soon as it has been handed to the socket.
+    qint64 nextReadOffset = 0;
+    qint64 nextReadRemaining = 0;
+    QSet<qint64> pendingReadOffsets;
+    QMap<qint64, std::shared_ptr<PlaybackPlaintext>> readyRanges;
+    qint64 cachedPlaintextBytes = 0;
+};
+
+/**
+ * Owns the loopback listener and bounded client/session state shared by
+ * encrypted video playback and the in-memory video preview pipeline.
+ */
+class VideoPlaybackServer final : public QObject
+{
+public:
+    explicit VideoPlaybackServer(QObject *parent = nullptr);
+
+    QTcpServer *server() { return &m_server; }
+    QHash<QTcpSocket *, ClientState> &clients() { return m_clients; }
+    bool listen(const QHostAddress &address, quint16 port);
+    quint16 serverPort() const;
+    void stop();
+
+private:
+    QTcpServer m_server;
+    QHash<QTcpSocket *, ClientState> m_clients;
+};
+
+} // namespace Stronghold
