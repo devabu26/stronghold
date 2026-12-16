@@ -337,7 +337,7 @@ private:
     qint64 m_playbackPtsGapCount = 0;
     qint64 m_playbackPtsDiscontinuities = 0;
     VideoPlaybackServer *m_playbackServer = nullptr;
-    // A single worker serialises authenticated range reads and bounds key copies.
+    // Dedicated workers authenticate and decrypt bounded video ranges.
     VideoPlaybackReader m_playbackReader;
     // Two independent workers decode photo/document previews without blocking QML.
     QThreadPool m_filePreviewPool;
