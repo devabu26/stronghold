@@ -86,9 +86,14 @@ signals:
     void clientReadyRead(QTcpSocket *socket);
     void clientBytesWritten(QTcpSocket *socket, qint64 bytes);
     void clientDisconnected(QTcpSocket *socket);
+    void clientResponseReady(QTcpSocket *socket);
 
 private:
     void acceptPendingConnections();
+public:
+    void processRequest(QTcpSocket *socket, const QByteArray &expectedPath,
+                        const QByteArray &mimeType, qint64 totalSize);
+private:
     QTcpServer m_server;
     QHash<QTcpSocket *, ClientState> m_clients;
 };
