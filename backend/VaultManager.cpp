@@ -1074,8 +1074,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     });
     // Frame probing is opt-in because observing every decoded frame can
     // perturb MediaHub's normal presentation path on some Ubuntu Touch builds.
-    // Set STRONGHOLD_VIDEO_FRAME_DIAGNOSTICS=1 before launching Stronghold to
-    // collect one-second summaries during full-screen playback.
+    // startVideoPlayback() attaches this probe only when
+    // STRONGHOLD_VIDEO_FRAME_DIAGNOSTICS=1 is present in the process environment.
     m_playbackProbe = new QVideoProbe(this);
     connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
             this, [this](const QVideoFrame &frame) {
@@ -3074,10 +3074,36 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     // avoidable QML binding and layout work on lower-powered devices.
     m_playbackPlayer->setNotifyInterval(500);
 
-    // Leave the full-screen decoded-frame probe detached during normal
-    // playback. Observing every frame can add work to MediaHub's presentation
-    // path; the measurements collected during investigation showed that the
-    // decoder is already delivering frames at a stable rate.
+    // Keep frame instrumentation detached during ordinary playback. When
+    // explicitly enabled for a diagnostic run, attach it before playback and
+    // measure decoded-frame arrival/PTS independently of HTTP delivery timing.
+    const bool frameDiagnosticsEnabled =
+        qgetenv("STRONGHOLD_VIDEO_FRAME_DIAGNOSTICS") == QByteArrayLiteral("1");
+    if (m_playbackProbe) {
+        if (frameDiagnosticsEnabled) {
+            m_playbackFrameCount = 0;
+            m_playbackLastArrivalMs = -1;
+            m_playbackArrivalGapTotalMs = 0;
+            m_playbackArrivalGapMaxMs = 0;
+            m_playbackArrivalGapCount = 0;
+            m_playbackPtsValidCount = 0;
+            m_playbackLastPtsUs = -1;
+            m_playbackPtsGapTotalUs = 0;
+            m_playbackPtsGapMaxUs = 0;
+            m_playbackPtsGapCount = 0;
+            m_playbackPtsDiscontinuities = 0;
+            if (m_playbackProbe->setSource(m_playbackPlayer)) {
+                m_playbackFrameWindow.start();
+                qInfo() << "Stronghold video: decoded-frame diagnostics enabled";
+            } else {
+                m_playbackFrameWindow.invalidate();
+                qWarning() << "Stronghold video: could not attach decoded-frame probe";
+            }
+        } else {
+            m_playbackProbe->setSource(static_cast<QMediaObject *>(nullptr));
+            m_playbackFrameWindow.invalidate();
+        }
+    }
     m_playbackPlayer->setMuted(false);
     m_playbackPlayer->setVolume(100);
     qInfo() << "Stronghold video: assigning media URL" << playbackUrl.toString();
