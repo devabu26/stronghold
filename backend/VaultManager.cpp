@@ -3542,13 +3542,10 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         socket->state() != QAbstractSocket::ConnectedState)
         return;
 
-    if (it->remaining <= 0) {
-        if (socket->bytesToWrite() == 0)
-            socket->disconnectFromHost();
-        return;
-    }
-    if (socket->bytesToWrite() >= 6 * 1024 * 1024)
-        return;
+    constexpr qint64 HighWaterBytes = 2 * 1024 * 1024;
+    constexpr qint64 LowWaterBytes = 512 * 1024;
+    constexpr qint64 MaximumPrefetchRecords = 2;
+    constexpr qint64 RecordBytes = 1024 * 1024;
 
     const qint64 pumpStartedMs = it->transferTimer.elapsed();
     ++it->pumpCallbackCount;
@@ -3559,7 +3556,36 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     if (it->lastQueueHigh && it->lastPumpMs > 0)
         it->queueHighWaterMs += qMax<qint64>(0, pumpStartedMs - it->lastPumpMs);
     it->lastPumpMs = pumpStartedMs;
-    it->lastQueueHigh = queuedAtPump >= 6 * 1024 * 1024;
+    it->lastQueueHigh = queuedAtPump >= HighWaterBytes;
+
+    if (it->remaining <= 0) {
+        if (queuedAtPump == 0)
+            socket->disconnectFromHost();
+        return;
+    }
+
+    // Hysteresis prevents repeatedly waking the producer while the socket is
+    // still congested. Resume only after the queued data falls below 512 KiB.
+    if (queuedAtPump >= HighWaterBytes)
+        it->socketBackpressured = true;
+    if (it->socketBackpressured) {
+        if (queuedAtPump > LowWaterBytes)
+            return;
+        it->socketBackpressured = false;
+    }
+
+    // First drain any already-authenticated data. Writes are capped separately
+    // so one large record cannot overshoot the socket high-water mark.
+    drainPlaybackClient(socket);
+    it = m_playbackServer->clients().find(socket);
+    if (it == m_playbackServer->clients().end() ||
+        socket->state() != QAbstractSocket::ConnectedState)
+        return;
+
+    if (socket->bytesToWrite() >= HighWaterBytes) {
+        it->socketBackpressured = true;
+        return;
+    }
 
     const bool previewActive = !m_activeVideoPreviewId.isEmpty();
     const QString sourceFileId = previewActive
@@ -3573,12 +3599,11 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     }
 
     // Keep no more than two records (2 MiB) pending or cached for this
-    // client. This is a strict plaintext bound, independent of file size.
-    constexpr qint64 MaximumPrefetchRecords = 2;
-    constexpr qint64 RecordBytes = 1024 * 1024;
+    // client. Do not start more disk/decryption work while the socket is full.
     while (it->pendingReadOffsets.size() + it->readyRanges.size()
                < MaximumPrefetchRecords &&
-           it->nextReadRemaining > 0) {
+           it->nextReadRemaining > 0 &&
+           socket->bytesToWrite() < HighWaterBytes) {
         const qint64 recordRemaining = RecordBytes -
             (it->nextReadOffset % RecordBytes);
         const qint64 chunkSize = qMin(recordRemaining, it->nextReadRemaining);
@@ -3620,6 +3645,71 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     }
 }
 
+void VaultManager::drainPlaybackClient(QTcpSocket *socket)
+{
+    auto it = m_playbackServer->clients().find(socket);
+    if (it == m_playbackServer->clients().end() || !it->headersSent ||
+        socket->state() != QAbstractSocket::ConnectedState)
+        return;
+
+    constexpr qint64 HighWaterBytes = 2 * 1024 * 1024;
+    constexpr qint64 MaximumWriteBytes = 256 * 1024;
+
+    while (socket->bytesToWrite() < HighWaterBytes) {
+        // If a previous write consumed only part of a plaintext range, derive
+        // its original map key from the current response offset and cursor.
+        const qint64 rangeKey = it->offset - it->readyRangeBytesSent;
+        auto ready = it->readyRanges.find(rangeKey);
+        if (ready == it->readyRanges.end())
+            break;
+
+        const std::shared_ptr<PlaybackPlaintext> batch = ready.value();
+        const qint64 batchSize = batch->bytes.size();
+        const qint64 available = batchSize - it->readyRangeBytesSent;
+        if (available <= 0) {
+            it->cachedPlaintextBytes -= batchSize;
+            it->readyRanges.erase(ready);
+            it->readyRangeBytesSent = 0;
+            continue;
+        }
+
+        const qint64 capacity = HighWaterBytes - socket->bytesToWrite();
+        const qint64 writeSize = qMin(available,
+            qMin(capacity, MaximumWriteBytes));
+        if (writeSize <= 0)
+            break;
+
+        QElapsedTimer writeTimer;
+        writeTimer.start();
+        const qint64 written = socket->write(
+            batch->bytes.constData() + it->readyRangeBytesSent, writeSize);
+        const qint64 writeElapsed = writeTimer.elapsed();
+        it->writeTimeMs += writeElapsed;
+        it->writeMaxMs = qMax(it->writeMaxMs, writeElapsed);
+        if (written <= 0) {
+            socket->abort();
+            return;
+        }
+
+        it->offset += written;
+        it->remaining -= written;
+        it->readyRangeBytesSent += written;
+        if (it->readyRangeBytesSent == batchSize) {
+            // The shared plaintext owner wipes the complete record as soon
+            // as the final queued write no longer references it.
+            it->cachedPlaintextBytes -= batchSize;
+            it->readyRanges.erase(ready);
+            it->readyRangeBytesSent = 0;
+        }
+
+        if (written < writeSize)
+            break;
+    }
+
+    if (it->remaining <= 0 && socket->bytesToWrite() == 0)
+        socket->disconnectFromHost();
+}
+
 void VaultManager::finishPlaybackRange(
     QTcpSocket *socket, quint64 generation, qint64 requestedOffset,
     const std::shared_ptr<PlaybackPlaintext> &plaintext, const QString &error)
@@ -3643,7 +3733,7 @@ void VaultManager::finishPlaybackRange(
 
     // Ignore a completed range if a seek/restart has moved this response
     // window. Its shared plaintext owner wipes the discarded bytes.
-    if (requestedOffset < it->offset ||
+    if (requestedOffset < it->offset - it->readyRangeBytesSent ||
         requestedOffset >= it->nextReadOffset ||
         it->readyRanges.contains(requestedOffset))
         return;
@@ -3654,35 +3744,8 @@ void VaultManager::finishPlaybackRange(
     it->cachedPlaintextBytes += plaintext->bytes.size();
     it->readyRanges.insert(requestedOffset, plaintext);
 
-    // Drain only in byte order. A later record may finish first, but it is
-    // never exposed to the media client before all preceding bytes.
-    while (socket->bytesToWrite() < 8 * 1024 * 1024) {
-        auto ready = it->readyRanges.find(it->offset);
-        if (ready == it->readyRanges.end())
-            break;
-        const std::shared_ptr<PlaybackPlaintext> batch = ready.value();
-        const qint64 batchSize = batch->bytes.size();
-        const qint64 written = socket->write(batch->bytes.constData(), batchSize);
-        if (written <= 0) {
-            socket->abort();
-            return;
-        }
-        it->cachedPlaintextBytes -= batchSize;
-        it->readyRanges.erase(ready); // batch is wiped when its last owner leaves.
-        it->offset += written;
-        it->remaining -= written;
-        if (written != batchSize) {
-            // QTcpSocket normally accepts the complete bounded batch. If it
-            // does not, abort rather than lose the unwritten plaintext tail.
-            socket->abort();
-            return;
-        }
-    }
-
-    if (it->remaining <= 0 && socket->bytesToWrite() == 0) {
-        socket->disconnectFromHost();
-        return;
-    }
+    // Drain in byte order, respecting the socket's bounded queue. The
+    // bytesWritten callback will resume this pump after backpressure clears.
     pumpPlaybackClient(socket);
 }
 
