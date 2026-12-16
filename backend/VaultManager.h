@@ -6,6 +6,7 @@
 #pragma once
 
 #include "CryptoManager.h"
+#include "VideoPlaybackReader.h"
 
 #include <QObject>
 #include <QBuffer>
@@ -32,7 +33,6 @@ namespace Poppler { class Document; }
 namespace Stronghold {
 
 class VaultStorage;
-class PlaybackPlaintext;
 
 /**
  * Adapter for Qt Quick VideoOutput.
@@ -383,7 +383,7 @@ private:
     QTcpServer *m_playbackServer = nullptr;
     QHash<QTcpSocket *, PlaybackClientState> m_playbackClients;
     // A single worker serialises authenticated range reads and bounds key copies.
-    QThreadPool m_playbackReadPool;
+    VideoPlaybackReader m_playbackReader;
     // Two independent workers decode photo/document previews without blocking QML.
     QThreadPool m_filePreviewPool;
     QSet<QString> m_filePreviewQueued;
