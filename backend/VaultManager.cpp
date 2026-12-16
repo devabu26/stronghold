@@ -1023,6 +1023,10 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         delete m_playbackStreamDevice;
         m_playbackStreamDevice = nullptr;
         m_playbackHttpFallbackActive = true;
+        if (!m_playbackUsingHttpFallback) {
+            m_playbackUsingHttpFallback = true;
+            emit playbackTransportChanged();
+        }
         m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
         m_playbackPlayer->play();
     });
@@ -1919,6 +1923,7 @@ QString VaultManager::deletionPin() const { return m_deletionPin; }
 QVariantList VaultManager::files() const { return m_files; }
 QVariantList VaultManager::folders() const { return m_folders; }
 QString VaultManager::lastError() const { return m_lastError; }
+bool VaultManager::playbackUsingHttpFallback() const { return m_playbackUsingHttpFallback; }
 QMediaPlayer *VaultManager::playbackPlayer() const { return m_playbackPlayer; }
 QObject *VaultManager::playbackVideoSource() const { return m_playbackVideoSource; }
 QMediaPlayer *VaultManager::previewPlayer() const { return m_videoPlayer; }
@@ -3298,6 +3303,10 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
 
     m_playbackHttpUrl = playbackUrl;
     m_playbackHttpFallbackActive = false;
+    if (m_playbackUsingHttpFallback) {
+        m_playbackUsingHttpFallback = false;
+        emit playbackTransportChanged();
+    }
     m_playbackHttpRequestSeen = false;
     qInfo() << "Stronghold video: assigning authenticated QIODevice stream"
             << "bytes" << sourceSize << "mime" << mimeType
@@ -3398,6 +3407,10 @@ void VaultManager::startPlaybackHttpFallback()
     m_retiredPlaybackStreamDevice = m_playbackStreamDevice;
     m_playbackStreamDevice = nullptr;
     m_playbackHttpFallbackActive = true;
+    if (!m_playbackUsingHttpFallback) {
+        m_playbackUsingHttpFallback = true;
+        emit playbackTransportChanged();
+    }
     m_playbackHttpRequestSeen = false;
 
     const quint64 generation = m_playbackGeneration;
@@ -3507,6 +3520,10 @@ void VaultManager::clearVideoPlayback()
     }
     m_playbackHttpUrl = QUrl();
     m_playbackHttpFallbackActive = false;
+    if (m_playbackUsingHttpFallback) {
+        m_playbackUsingHttpFallback = false;
+        emit playbackTransportChanged();
+    }
     m_playbackHttpRequestSeen = false;
 
     // Stop the private endpoint and wipe all per-client cached plaintext.
