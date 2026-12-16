@@ -109,6 +109,7 @@ if(STRONGHOLD_BUILD_TESTS)
         backend/VaultStorage.cpp
         backend/VaultManager.cpp
         backend/VideoPlaybackReader.cpp
+        backend/VideoPlaybackServer.cpp
     )
     target_include_directories(tst_VaultManager PRIVATE
         ${SODIUM_INCLUDE_DIR}
