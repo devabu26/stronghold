@@ -1287,7 +1287,7 @@ bool VaultStorage::setFolderColor(const SecureKey &masterKey,
             const QChar ch = color.at(i);
             if (!((ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) ||
                   (ch >= QLatin1Char('a') && ch <= QLatin1Char('f')) ||
-                  (ch >= QLatin1Char('A') && ch <= QLatin1Char('F'))) {
+                  (ch >= QLatin1Char('A') && ch <= QLatin1Char('F')))) {
                 setError(error, QStringLiteral("The selected folder colour is invalid."));
                 return false;
             }
