@@ -87,6 +87,7 @@ class VaultManager final : public QObject
     Q_PROPERTY(QVariantList files READ files NOTIFY filesChanged)
     Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    Q_PROPERTY(bool playbackUsingHttpFallback READ playbackUsingHttpFallback NOTIFY playbackTransportChanged)
     Q_PROPERTY(QMediaPlayer* playbackPlayer READ playbackPlayer CONSTANT)
     Q_PROPERTY(QObject* playbackVideoSource READ playbackVideoSource CONSTANT)
     Q_PROPERTY(QMediaPlayer* previewPlayer READ previewPlayer CONSTANT)
@@ -114,6 +115,7 @@ public:
     QVariantList files() const;
     QVariantList folders() const;
     QString lastError() const;
+    bool playbackUsingHttpFallback() const;
     QMediaPlayer *playbackPlayer() const;
     QObject *playbackVideoSource() const;
     QMediaPlayer *previewPlayer() const;
@@ -243,6 +245,7 @@ signals:
     void filesChanged();
     void foldersChanged();
     void lastErrorChanged();
+    void playbackTransportChanged();
     void vaultCreated();
     void videoPreviewReady(const QString &fileId, const QString &dataUrl);
     void filePreviewReady(const QString &fileId, const QString &kind, const QString &dataUrl);
@@ -332,6 +335,9 @@ private:
     QIODevice *m_retiredPlaybackStreamDevice = nullptr;
     QUrl m_playbackHttpUrl;
     bool m_playbackHttpFallbackActive = false;
+    // Remains true for the entire playback session once the HTTP path is used,
+    // including after its startup watchdog confirms successful playback.
+    bool m_playbackUsingHttpFallback = false;
     bool m_playbackHttpRequestSeen = false;
     VideoOutputSource *m_playbackVideoSource = nullptr;
     QVideoProbe *m_playbackProbe = nullptr;
