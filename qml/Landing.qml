@@ -1621,12 +1621,27 @@ MainView {
                              root.selectedObjects[0].type === "folder"
                     Accessible.name: i18n.tr("Folder colour")
                     onClicked: root.requestSelectedFolderColour()
-                    Icon {
+                    Rectangle {
                         anchors.centerIn: parent
-                        width: units.gu(2)
-                        height: units.gu(2)
-                        name: "color-picker"
-                        color: theme.palette.normal.baseText
+                        width: units.gu(2.2)
+                        height: units.gu(2.2)
+                        radius: width / 2
+                        color: {
+                            var selectedId = root.selectedObjects.length === 1
+                                    ? root.selectedObjects[0].id : ""
+                            var selectedColor = ""
+                            var folders = VaultManager.folders
+                            for (var i = 0; i < folders.length; ++i) {
+                                if (folders[i].id === selectedId) {
+                                    selectedColor = folders[i].color || ""
+                                    break
+                                }
+                            }
+                            return selectedColor.length > 0
+                                    ? selectedColor : theme.palette.normal.baseText
+                        }
+                        border.width: 1
+                        border.color: theme.palette.normal.background
                     }
                 }
                 Button {
