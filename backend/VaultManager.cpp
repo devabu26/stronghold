@@ -273,7 +273,7 @@ protected:
 
         // SHS2 authenticates 1 MiB records independently. A media demuxer
         // may request data spanning several records; satisfy that request
-        // in one readData() call. The current record plus at most two
+        // in one readData() call. The current record plus at most four
         // prefetched records are retained in plaintext at any time.
         constexpr qint64 RecordBytes = 1024 * 1024;
         const qint64 wanted = qMin(maximumSize, m_plaintextSize - current);
