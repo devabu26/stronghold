@@ -113,7 +113,7 @@ public:
           m_plaintextSize(plaintextSize), m_key(std::move(key)),
           m_vaultPath(vaultPath)
     {
-        m_prefetchPool.setMaxThreadCount(1);
+        m_prefetchPool.setMaxThreadCount(2);
         m_prefetchPool.setExpiryTimeout(30000);
         QString openError;
         m_playbackFile = m_storage.openPlaybackFile(
@@ -296,9 +296,18 @@ protected:
                 QElapsedTimer timer;
                 timer.start();
                 scheduleRequiredRecord(m_cacheOffset);
-                const bool prefetched =
+                const PrefetchResult result =
                     takePrefetchedRecord(m_cacheOffset, &m_cache, &error);
-                if (!prefetched || m_cache.size() != length) {
+                if (result == PrefetchResult::Pending) {
+                    // Never stall the media backend's read thread waiting for
+                    // authenticated decryption. Leave the device position at
+                    // the first unavailable byte; readyRead() is emitted when
+                    // the worker publishes this record so the backend can retry.
+                    if (copied > 0)
+                        break;
+                    return 0;
+                }
+                if (result != PrefetchResult::Ready || m_cache.size() != length) {
                     wipeCache();
                     setErrorString(error.isEmpty()
                         ? QStringLiteral("Background authenticated video read was incomplete.")
@@ -471,76 +480,76 @@ private:
                     }
                 }
 
-                QMutexLocker resultLocker(&m_prefetchMutex);
-                if (m_prefetchQueued.contains(offset) &&
-                    m_prefetchQueued.value(offset) == generation)
-                    m_prefetchQueued.remove(offset);
+                bool notifyReader = false;
+                {
+                    QMutexLocker resultLocker(&m_prefetchMutex);
+                    if (m_prefetchQueued.contains(offset) &&
+                        m_prefetchQueued.value(offset) == generation)
+                        m_prefetchQueued.remove(offset);
 
-                if (generation == m_prefetchGeneration) {
-                    if (ok) {
-                        // A seek or a newer request may have filled the
-                        // bounded queue while this task was running.
-                        if (m_prefetchedRecords.size()
-                            < MaximumPrefetchedRecords) {
-                            m_prefetchedRecords.insert(
-                                offset, std::make_shared<QByteArray>(
-                                    std::move(plaintext)));
-                            qInfo() << "Stronghold video: asynchronous record ready"
-                                    << "offset" << offset
-                                    << "bytes" << m_prefetchedRecords.value(offset)->size()
-                                    << "queued" << m_prefetchQueued.size()
-                                    << "decrypt ms" << elapsed;
-                        } else if (!plaintext.isEmpty()) {
-                            sodium_memzero(plaintext.data(),
-                                          static_cast<size_t>(plaintext.size()));
+                    if (generation == m_prefetchGeneration) {
+                        if (ok) {
+                            // A seek or a newer request may have filled the
+                            // bounded queue while this task was running.
+                            if (m_prefetchedRecords.size()
+                                < MaximumPrefetchedRecords) {
+                                m_prefetchedRecords.insert(
+                                    offset, std::make_shared<QByteArray>(
+                                        std::move(plaintext)));
+                                qInfo() << "Stronghold video: asynchronous record ready"
+                                        << "offset" << offset
+                                        << "bytes" << m_prefetchedRecords.value(offset)->size()
+                                        << "queued" << m_prefetchQueued.size()
+                                        << "decrypt ms" << elapsed;
+                                notifyReader = true;
+                            } else if (!plaintext.isEmpty()) {
+                                sodium_memzero(plaintext.data(),
+                                              static_cast<size_t>(plaintext.size()));
+                            }
+                        } else {
+                            if (!plaintext.isEmpty())
+                                sodium_memzero(plaintext.data(),
+                                              static_cast<size_t>(plaintext.size()));
+                            m_prefetchErrors.insert(offset, error.isEmpty()
+                                ? QStringLiteral("Asynchronous authenticated video read was incomplete.")
+                                : error);
+                            qWarning() << "Stronghold video: asynchronous record read failed"
+                                       << "offset" << offset << error;
+                            notifyReader = true;
                         }
-                    } else {
-                        if (!plaintext.isEmpty())
-                            sodium_memzero(plaintext.data(),
-                                          static_cast<size_t>(plaintext.size()));
-                        m_prefetchErrors.insert(offset, error.isEmpty()
-                            ? QStringLiteral("Asynchronous authenticated video read was incomplete.")
-                            : error);
-                        qWarning() << "Stronghold video: asynchronous record read failed"
-                                   << "offset" << offset << error;
+                    } else if (!plaintext.isEmpty()) {
+                        sodium_memzero(plaintext.data(),
+                                      static_cast<size_t>(plaintext.size()));
                     }
-                } else if (!plaintext.isEmpty()) {
-                    sodium_memzero(plaintext.data(),
-                                  static_cast<size_t>(plaintext.size()));
+                    m_prefetchCondition.wakeAll();
                 }
-                m_prefetchCondition.wakeAll();
+
+                // The worker must not make the media backend wait for a cache
+                // miss. Wake QIODevice consumers on their normal event path
+                // once the requested record (or its error) has been published.
+                if (notifyReader) {
+                    QMetaObject::invokeMethod(this, [this]() {
+                        emit readyRead();
+                    }, Qt::QueuedConnection);
+                }
             });
         task->setAutoDelete(true);
         m_prefetchPool.start(task);
     }
 
-    bool takePrefetchedRecord(qint64 offset, QByteArray *record, QString *error)
+    enum class PrefetchResult { Ready, Pending, Failed };
+
+    PrefetchResult takePrefetchedRecord(qint64 offset, QByteArray *record,
+                                        QString *error)
     {
         QMutexLocker locker(&m_prefetchMutex);
         const quint64 generation = m_prefetchGeneration;
-        if (m_prefetchQueued.contains(offset) &&
-            m_prefetchQueued.value(offset) == generation) {
-            QElapsedTimer waitTimer;
-            waitTimer.start();
-            while (m_prefetchQueued.contains(offset) &&
-                   m_prefetchQueued.value(offset) == generation)
-                m_prefetchCondition.wait(&m_prefetchMutex);
-            {
-                const qint64 waited = waitTimer.elapsed();
-                QMutexLocker statsLocker(&m_statsMutex);
-                m_statsWaitTotalMs += waited;
-                m_statsWaitMaximumMs = qMax(m_statsWaitMaximumMs, waited);
-            }
-            if (waitTimer.elapsed() > 1)
-                qInfo() << "Stronghold video: waited for read-ahead"
-                        << "offset" << offset << "wait ms" << waitTimer.elapsed();
-        }
 
         auto ready = m_prefetchedRecords.find(offset);
         if (ready != m_prefetchedRecords.end()) {
             *record = std::move(*ready.value());
             m_prefetchedRecords.erase(ready);
-            return true;
+            return PrefetchResult::Ready;
         }
 
         auto failed = m_prefetchErrors.find(offset);
@@ -548,8 +557,14 @@ private:
             if (error)
                 *error = failed.value();
             m_prefetchErrors.erase(failed);
+            return PrefetchResult::Failed;
         }
-        return false;
+
+        if (m_prefetchQueued.contains(offset) &&
+            m_prefetchQueued.value(offset) == generation)
+            return PrefetchResult::Pending;
+
+        return PrefetchResult::Failed;
     }
 
     void wipeCache()
