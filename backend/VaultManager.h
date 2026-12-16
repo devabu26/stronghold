@@ -362,7 +362,7 @@ private:
     qint64 m_playbackPtsGapCount = 0;
     qint64 m_playbackPtsDiscontinuities = 0;
     bool m_playbackDiagnosticsEnabled = false;
-    int m_playbackBufferPercent = 0;
+    int m_playbackBufferPercent = -1;
     int m_playbackDiagnosticFrameRate = 0;
     qint64 m_playbackDiagnosticArrivalGapAverageMs = 0;
     qint64 m_playbackDiagnosticArrivalGapMaximumMs = 0;
