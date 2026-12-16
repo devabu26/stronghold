@@ -24,6 +24,7 @@
 #include <QAbstractVideoSurface>
 #include <QVideoSurfaceFormat>
 #include <QTimer>
+#include <QThread>
 #include <QThreadPool>
 #include <QRunnable>
 #include <QMetaObject>
@@ -137,7 +138,8 @@ public:
         const bool result = QIODevice::seek(position);
         qInfo() << "Stronghold video: QIODevice seek"
                 << "from" << previous << "to" << position
-                << "result" << result << "reported position" << pos();
+                << "result" << result << "reported position" << pos()
+                << "thread" << QThread::currentThreadId();
         return result;
     }
 
@@ -156,7 +158,8 @@ protected:
                     << "call" << m_readCallCount
                     << "position" << current
                     << "requested" << maximumSize
-                    << "remaining" << (m_plaintextSize - current);
+                    << "remaining" << (m_plaintextSize - current)
+                    << "thread" << QThread::currentThreadId();
         if (current >= m_plaintextSize) {
             if (traceRead)
                 qInfo() << "Stronghold video: QIODevice reached EOF"
@@ -1158,44 +1161,83 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             m_activePlaybackFileId.isEmpty())
             return;
 
-        // Some MediaHub builds report InvalidMedia before emitting the
-        // detailed QMediaPlayer::error signal. Give the HTTP fallback the
-        // first chance to recover instead of clearing the active playback.
+        // InvalidMedia can arrive before the detailed error signal. Switch
+        // to HTTP, but retain the old QIODevice until playback is explicitly
+        // stopped and the media source is detached in clearVideoPlayback().
         if (m_playbackStreamDevice && !m_playbackHttpFallbackActive &&
             !m_playbackHttpUrl.isEmpty()) {
             qWarning() << "Stronghold video: QIODevice reported InvalidMedia;"
                           " retrying with authenticated HTTP source";
             m_playbackPlayer->stop();
             m_playbackPlayer->setMedia(QMediaContent());
-            delete m_playbackStreamDevice;
+            m_retiredPlaybackStreamDevice = m_playbackStreamDevice;
             m_playbackStreamDevice = nullptr;
             m_playbackHttpFallbackActive = true;
+            m_playbackHttpRequestSeen = false;
             m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
             m_playbackPlayer->play();
-            return;
-        }
 
-        // MediaHub may deliver a delayed InvalidMedia notification from the
-        // detached QIODevice after the HTTP URL has already entered LoadingMedia.
-        // Do not tear down the fallback synchronously: give the new URL time to
-        // establish its loopback connection and begin requesting authenticated data.
-        if (m_playbackHttpFallbackActive) {
             const quint64 generation = m_playbackGeneration;
             const QString fileId = m_activePlaybackFileId;
-            QTimer::singleShot(3000, this, [this, generation, fileId]() {
+            // Always arm a watchdog when fallback begins. It must not depend
+            // on a second InvalidMedia signal, which some MediaHub versions
+            // never emit after moving through LoadingMedia.
+            QTimer::singleShot(12000, this, [this, generation, fileId]() {
                 if (generation != m_playbackGeneration ||
                     fileId.isEmpty() || fileId != m_activePlaybackFileId ||
-                    !m_playbackHttpFallbackActive || !m_playbackPlayer ||
-                    m_playbackPlayer->mediaStatus() != QMediaPlayer::InvalidMedia)
+                    !m_playbackHttpFallbackActive || !m_playbackPlayer)
                     return;
-                qWarning() << "Stronghold video: HTTP fallback remained invalid"
-                           << "request seen" << m_playbackHttpRequestSeen
-                           << m_playbackPlayer->errorString();
-                setError(QStringLiteral("This video could not be decoded by the device media backend."));
-                clearVideoPlayback();
+                const auto status = m_playbackPlayer->mediaStatus();
+                const auto state = m_playbackPlayer->state();
+                const qint64 position = m_playbackPlayer->position();
+                qInfo() << "Stronghold video: HTTP fallback watchdog"
+                        << "request seen" << m_playbackHttpRequestSeen
+                        << "media status" << status << "state" << state
+                        << "position" << position
+                        << "error" << m_playbackPlayer->errorString();
+                if (state == QMediaPlayer::PlayingState || position > 0) {
+                    qInfo() << "Stronghold video: HTTP fallback recovered";
+                    m_playbackHttpFallbackActive = false;
+                    return;
+                }
+                if (!m_playbackHttpRequestSeen ||
+                    status == QMediaPlayer::InvalidMedia ||
+                    status == QMediaPlayer::NoMedia) {
+                    setError(QStringLiteral("The device media backend could not open this video."));
+                    clearVideoPlayback();
+                    return;
+                }
+
+                // A request reached the private server, so allow one longer
+                // window for MediaHub to finish probing/buffering the source.
+                QTimer::singleShot(15000, this, [this, generation, fileId]() {
+                    if (generation != m_playbackGeneration ||
+                        fileId != m_activePlaybackFileId ||
+                        !m_playbackHttpFallbackActive || !m_playbackPlayer)
+                        return;
+                    if (m_playbackPlayer->state() == QMediaPlayer::PlayingState ||
+                        m_playbackPlayer->position() > 0) {
+                        qInfo() << "Stronghold video: HTTP fallback recovered after extended probe";
+                        m_playbackHttpFallbackActive = false;
+                        return;
+                    }
+                    qWarning() << "Stronghold video: HTTP fallback timed out"
+                               << "request seen" << m_playbackHttpRequestSeen
+                               << "media status" << m_playbackPlayer->mediaStatus()
+                               << "state" << m_playbackPlayer->state()
+                               << m_playbackPlayer->errorString();
+                    setError(QStringLiteral("The device media backend could not start this video."));
+                    clearVideoPlayback();
+                });
             });
             return;
         }
+
+        // A delayed InvalidMedia notification can belong to the old stream
+        // while the HTTP fallback is already being probed. The watchdog above
+        // owns timeout handling for this entire fallback attempt.
+        if (m_playbackHttpFallbackActive)
+            return;
 
         qWarning() << "Stronghold video: HTTP playback source was rejected"
                    << m_playbackPlayer->errorString();
@@ -1205,9 +1247,15 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     connect(m_playbackPlayer,
             QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error),
             this, [this](QMediaPlayer::Error error) {
-        if (error == QMediaPlayer::NoError || m_activePlaybackFileId.isEmpty() ||
-            m_playbackHttpFallbackActive)
+        if (error == QMediaPlayer::NoError || m_activePlaybackFileId.isEmpty())
             return;
+        if (m_playbackHttpFallbackActive) {
+            // This may be a late error from the detached QIODevice. Keep the
+            // fallback alive; its watchdog will decide whether HTTP recovered.
+            qWarning() << "Stronghold video: media error during HTTP fallback"
+                       << error << m_playbackPlayer->errorString();
+            return;
+        }
         QString message = m_playbackPlayer->errorString();
         if (message.isEmpty())
             message = QStringLiteral("The device media backend could not play this video.");
@@ -3372,8 +3420,17 @@ void VaultManager::clearVideoPlayback()
         m_playbackPlayer->stop();
         m_playbackPlayer->setMedia(QMediaContent());
     }
-    delete m_playbackStreamDevice;
-    m_playbackStreamDevice = nullptr;
+    // stop() plus clearing the media source asks the backend to cease I/O.
+    // Queue destruction rather than deleting a QIODevice synchronously from
+    // inside a media-status/error callback.
+    if (m_playbackStreamDevice) {
+        m_playbackStreamDevice->deleteLater();
+        m_playbackStreamDevice = nullptr;
+    }
+    if (m_retiredPlaybackStreamDevice) {
+        m_retiredPlaybackStreamDevice->deleteLater();
+        m_retiredPlaybackStreamDevice = nullptr;
+    }
     m_playbackHttpUrl = QUrl();
     m_playbackHttpFallbackActive = false;
     m_playbackHttpRequestSeen = false;
@@ -3400,8 +3457,12 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
         ? QByteArray()
         : "/" + m_playbackToken + "/media." + m_playbackExtension.toLatin1();
     const bool previewActive = !m_activeVideoPreviewId.isEmpty();
-    if (!previewActive && m_playbackHttpFallbackActive)
+    if (!previewActive && m_playbackHttpFallbackActive &&
+        !m_playbackHttpRequestSeen) {
         m_playbackHttpRequestSeen = true;
+        qInfo() << "Stronghold video: HTTP fallback request reached private server"
+                << "socket" << socket;
+    }
     qint64 totalSize = previewActive ? m_activeVideoPreviewSize : m_activePlaybackSize;
     if (!previewActive) {
         totalSize = -1;
