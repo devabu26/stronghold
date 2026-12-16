@@ -766,9 +766,11 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // It does not change the active player or the existing HTTP playback path.
     {
         QMediaPlayer streamPlaybackProbe(
-            nullptr, QMediaPlayer::StreamPlayback | QMediaPlayer::VideoSurface);
+            nullptr, QMediaPlayer::Flags(QMediaPlayer::StreamPlayback) |
+                QMediaPlayer::Flags(QMediaPlayer::VideoSurface));
         const QMediaPlayer::Flags streamVideoFlags =
-            QMediaPlayer::StreamPlayback | QMediaPlayer::VideoSurface;
+            QMediaPlayer::Flags(QMediaPlayer::StreamPlayback) |
+            QMediaPlayer::Flags(QMediaPlayer::VideoSurface);
         qInfo() << "Stronghold media capability:"
                 << "StreamPlayback + VideoSurface availability"
                 << static_cast<int>(streamPlaybackProbe.availability())
