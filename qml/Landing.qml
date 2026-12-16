@@ -2842,7 +2842,7 @@ MainView {
                 width: parent.width
                 text: root.pendingRenameFolderName
                 placeholderText: i18n.tr("Folder name")
-                maximumLength: 120
+                maximumLength: 255
             }
             Label {
                 width: parent.width
