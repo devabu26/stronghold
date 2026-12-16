@@ -3139,8 +3139,9 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
     if (!m_playbackServer || !socket)
         return;
 
-    const QByteArray expectedPath = "/" + m_playbackToken + "/media."
-        + m_playbackExtension.toLatin1();
+    const QByteArray expectedPath = m_playbackToken.isEmpty()
+        ? QByteArray()
+        : "/" + m_playbackToken + "/media." + m_playbackExtension.toLatin1();
     const bool previewActive = !m_activeVideoPreviewId.isEmpty();
     qint64 totalSize = previewActive ? m_activeVideoPreviewSize : m_activePlaybackSize;
     if (!previewActive) {
