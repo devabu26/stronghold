@@ -218,6 +218,9 @@ public:
 
     /** Prepare authenticated decrypted copies for a Content Hub destination transfer. */
     Q_INVOKABLE QVariantList prepareFilesForContentHub(const QStringList &fileIds);
+    /** Prepare a complete folder tree as a ZIP or TAR archive for Content Hub. */
+    Q_INVOKABLE QVariantList prepareFolderArchiveForContentHub(const QString &folderId,
+                                                               const QString &format);
     /** Remove temporary plaintext exports after Content Hub completes or cancels the transfer. */
     Q_INVOKABLE void cleanupContentHubExports();
 
