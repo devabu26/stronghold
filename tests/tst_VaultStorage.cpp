@@ -36,6 +36,7 @@ private slots:
     void movesAllFoldersIntoMatchingCategoryFolders();
     void importsSequentialDeviceWithoutPlaintextStaging();
     void storesAuthenticatedEncryptedThumbnails();
+    void storesEncryptedFolderColours();
 };
 
 static bool makeKey(SecureKey *key, QString *error)
@@ -521,6 +522,40 @@ void VaultStorageTests::createsNestedFoldersAndMovesFiles()
 
 
 /** Thumbnail sidecars are authenticated, bounded, and removed with originals. */
+void VaultStorageTests::storesEncryptedFolderColours()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QString error;
+    SecureKey key;
+    QVERIFY2(makeKey(&key, &error), qPrintable(error));
+
+    VaultStorage storage(temporary.filePath(QStringLiteral("vault")));
+    QVERIFY2(storage.createNew(key, &error), qPrintable(error));
+
+    QString folderId;
+    QVERIFY2(storage.createFolder(key, QStringLiteral("Colour test"), QString(),
+                                  QStringLiteral("Documents"), &folderId, &error),
+             qPrintable(error));
+
+    QVERIFY2(storage.setFolderColor(key, folderId, QStringLiteral("#2196F3"), &error),
+             qPrintable(error));
+    QList<VaultFolderEntry> folders;
+    QVERIFY2(storage.listFolders(key, &folders, &error), qPrintable(error));
+    QCOMPARE(folders.size(), 1);
+    QCOMPARE(folders.first().color, QStringLiteral("#2196F3"));
+
+    QVERIFY(!storage.setFolderColor(key, folderId, QStringLiteral("blue"), &error));
+    QVERIFY2(storage.listFolders(key, &folders, &error), qPrintable(error));
+    QCOMPARE(folders.first().color, QStringLiteral("#2196F3"));
+
+    // Empty colour resets the folder to the theme's default presentation.
+    QVERIFY2(storage.setFolderColor(key, folderId, QString(), &error), qPrintable(error));
+    QVERIFY2(storage.listFolders(key, &folders, &error), qPrintable(error));
+    QVERIFY(folders.first().color.isEmpty());
+    QVERIFY2(storage.verifyIntegrity(key, nullptr, nullptr, &error), qPrintable(error));
+}
+
 void VaultStorageTests::storesAuthenticatedEncryptedThumbnails()
 {
     QTemporaryDir temporary;
