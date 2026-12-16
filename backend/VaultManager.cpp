@@ -303,19 +303,23 @@ private:
         const QString fileId = m_fileId;
         const qint64 fileSize = m_plaintextSize;
         const qint64 length = qMin(RecordBytes, fileSize - offset);
+        // QRunnable::create stores its callable in std::function, which
+        // requires a copyable target. Keep the move-only guarded key in a
+        // shared owner captured by the task.
+        const auto key = std::make_shared<SecureKey>(std::move(workerKey));
         m_prefetchPending = true;
         m_prefetchRequestedOffset = offset;
 
         auto *task = QRunnable::create(
             [this, generation, offset, length, vaultPath, fileId,
-             fileSize, key = std::move(workerKey)]() mutable {
+             fileSize, key]() {
                 QByteArray plaintext;
                 QString error;
                 QElapsedTimer timer;
                 timer.start();
                 VaultStorage storage(vaultPath);
                 const bool ok = storage.readFileRangeKnownSize(
-                    key, fileId, fileSize, offset, length, &plaintext, &error)
+                    *key, fileId, fileSize, offset, length, &plaintext, &error)
                     && plaintext.size() == length;
                 const qint64 elapsed = timer.elapsed();
 
