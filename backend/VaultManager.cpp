@@ -1056,7 +1056,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                         << client->writeTimeMs << client->writeMaxMs
                         << "; pump total/max ms"
                         << client->pumpTimeMs << client->pumpMaxMs
-                        << "; queue >=6MiB ms" << client->queueHighWaterMs
+                        << "; queue >=2MiB ms" << client->queueHighWaterMs
                         << "; bytesWritten events" << client->bytesWrittenSignalCount
                         << "bytes avg/max"
                         << (client->bytesWrittenSignalCount
@@ -3566,12 +3566,19 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
     // Hysteresis prevents repeatedly waking the producer while the socket is
     // still congested. Resume only after the queued data falls below 512 KiB.
-    if (queuedAtPump >= HighWaterBytes)
+    if (queuedAtPump >= HighWaterBytes && !it->socketBackpressured) {
         it->socketBackpressured = true;
+        qInfo() << "Stronghold video: HTTP socket backpressure engaged"
+                << "queued" << queuedAtPump
+                << "high watermark" << HighWaterBytes;
+    }
     if (it->socketBackpressured) {
         if (queuedAtPump > LowWaterBytes)
             return;
         it->socketBackpressured = false;
+        qInfo() << "Stronghold video: HTTP socket backpressure released"
+                << "queued" << queuedAtPump
+                << "low watermark" << LowWaterBytes;
     }
 
     // First drain any already-authenticated data. Writes are capped separately
