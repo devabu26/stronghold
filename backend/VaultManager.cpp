@@ -116,6 +116,8 @@ public:
         m_prefetchPool.setMaxThreadCount(1);
         m_prefetchPool.setExpiryTimeout(30000);
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+        // Warm the first authenticated record before Qt Multimedia asks for it.
+        schedulePrefetchAhead(0);
     }
 
     ~VaultVideoStreamDevice() override
@@ -225,20 +227,18 @@ protected:
                 QString error;
                 QElapsedTimer timer;
                 timer.start();
-                if (!takePrefetchedRecord(m_cacheOffset, &m_cache, &error)) {
-                    if (!m_storage.readFileRangeKnownSize(
-                            m_key, m_fileId, m_plaintextSize, m_cacheOffset,
-                            length, &m_cache, &error) ||
-                        m_cache.size() != length) {
-                        wipeCache();
-                        setErrorString(error.isEmpty()
-                            ? QStringLiteral("Authenticated video stream read was incomplete.")
-                            : error);
-                        qWarning() << "Stronghold video: authenticated stream read failed"
-                                   << "offset" << absoluteOffset
-                                   << "after copying" << copied << error;
-                        return -1;
-                    }
+                scheduleRequiredRecord(m_cacheOffset);
+                const bool prefetched =
+                    takePrefetchedRecord(m_cacheOffset, &m_cache, &error);
+                if (!prefetched || m_cache.size() != length) {
+                    wipeCache();
+                    setErrorString(error.isEmpty()
+                        ? QStringLiteral("Background authenticated video read was incomplete.")
+                        : error);
+                    qWarning() << "Stronghold video: background stream read failed"
+                               << "offset" << absoluteOffset
+                               << "after copying" << copied << error;
+                    return -1;
                 }
                 if (m_cache.size() != length) {
                     wipeCache();
@@ -306,6 +306,27 @@ private:
         m_prefetchErrors.clear();
     }
 
+    void scheduleRequiredRecord(qint64 offset)
+    {
+        {
+            QMutexLocker locker(&m_prefetchMutex);
+            const quint64 generation = m_prefetchGeneration;
+            if (m_prefetchedRecords.contains(offset) ||
+                (m_prefetchQueued.contains(offset) &&
+                 m_prefetchQueued.value(offset) == generation))
+                return;
+
+            // A demuxer can jump to an offset outside the speculative window.
+            // Discard speculative work and give this demanded record priority.
+            ++m_prefetchGeneration;
+            wipePrefetchedLocked();
+            m_prefetchQueued.clear();
+            m_prefetchCondition.wakeAll();
+        }
+        m_prefetchPool.clear();
+        schedulePrefetch(offset);
+    }
+
     void schedulePrefetchAhead(qint64 firstOffset)
     {
         constexpr qint64 RecordBytes = 1024 * 1024;
@@ -358,8 +379,11 @@ private:
                 QString error;
                 QElapsedTimer timer;
                 timer.start();
-                VaultStorage storage(vaultPath);
-                const bool ok = storage.readFileRangeKnownSize(
+                // This pool has one worker, so the device-owned storage
+                // facade is reused serially across records. It avoids
+                // reconstructing VaultStorage for every read; the storage
+                // layer still opens and authenticates each requested range.
+                const bool ok = m_storage.readFileRangeKnownSize(
                     *key, fileId, fileSize, offset, length, &plaintext, &error)
                     && plaintext.size() == length;
                 const qint64 elapsed = timer.elapsed();
