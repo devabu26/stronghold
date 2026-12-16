@@ -4379,6 +4379,7 @@ bool VaultManager::refreshFiles()
         item.insert(QStringLiteral("name"), folder.name);
         item.insert(QStringLiteral("parentId"), folder.parentId);
         item.insert(QStringLiteral("category"), folder.category);
+        item.insert(QStringLiteral("color"), folder.color);
         item.insert(QStringLiteral("createdUtc"), folder.createdUtc);
         updatedFolders.append(item);
     }
@@ -4400,6 +4401,22 @@ bool VaultManager::createFolder(const QString &name, const QString &parentId,
     QString folderId, error;
     if (!m_activeStorage->createFolder(m_masterKey, name, parentId, category,
                                        &folderId, &error)) { setError(error); return false; }
+    return refreshFiles();
+}
+
+bool VaultManager::setFolderColor(const QString &folderId, const QString &color)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before changing folder colours."));
+        return false;
+    }
+    if (!m_activeStorage->setFolderColor(m_masterKey, folderId, color, &m_lastError)) {
+        emit lastErrorChanged();
+        return false;
+    }
     return refreshFiles();
 }
 
