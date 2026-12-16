@@ -330,8 +330,9 @@ ColumnLayout {
                     property color folderBackground: Qt.lighter(folderTint, 1.18)
                     property color folderEdge: Qt.darker(folderTint, 1.3)
 
-                    // Full-width rear tab. Its upper edge sweeps down from
-                    // left to right in a gentle curve, roughly following 45°.
+                    // Full-width rear tab with the familiar stepped folder
+                    // silhouette: a short flat crown, a rounded sloping shoulder,
+                    // then a long level edge leading into the right-hand corner.
                     Canvas {
                         id: folderRearTab
                         x: units.gu(0.15)
@@ -344,16 +345,28 @@ ColumnLayout {
                             var ctx = getContext("2d")
                             ctx.clearRect(0, 0, width, height)
                             ctx.beginPath()
-                            ctx.moveTo(0, units.gu(0.12))
-                            ctx.quadraticCurveTo(width * 0.48, units.gu(0.18),
-                                                 width, units.gu(0.62))
+                            ctx.moveTo(units.gu(0.34), units.gu(0.04))
+                            ctx.lineTo(units.gu(1.02), units.gu(0.04))
+                            ctx.quadraticCurveTo(units.gu(1.22), units.gu(0.04),
+                                                 units.gu(1.36), units.gu(0.20))
+                            ctx.lineTo(units.gu(1.66), units.gu(0.53))
+                            ctx.quadraticCurveTo(units.gu(1.78), units.gu(0.66),
+                                                 units.gu(1.96), units.gu(0.66))
+                            ctx.lineTo(width - units.gu(0.30), units.gu(0.66))
+                            ctx.quadraticCurveTo(width, units.gu(0.66),
+                                                 width, units.gu(0.94))
                             ctx.lineTo(width, height)
                             ctx.lineTo(0, height)
+                            ctx.lineTo(0, units.gu(0.38))
+                            ctx.quadraticCurveTo(0, units.gu(0.04),
+                                                 units.gu(0.34), units.gu(0.04))
                             ctx.closePath()
                             ctx.fillStyle = folderGlyph.folderBackground
                             ctx.fill()
                             ctx.lineWidth = units.dp(1)
                             ctx.strokeStyle = folderGlyph.folderEdge
+                            ctx.lineJoin = "round"
+                            ctx.lineCap = "round"
                             ctx.stroke()
                         }
 
