@@ -317,13 +317,32 @@ ColumnLayout {
                 anchors.rightMargin: units.gu(1)
                 spacing: units.gu(1)
 
-                // A consistent folder glyph is clearer and scales better than a text symbol.
-                Icon {
+                // Draw the folder glyph from coloured shapes instead of a themed
+                // icon: some Lomiri icon themes ignore Icon.color for named SVGs.
+                Item {
                     Layout.preferredWidth: units.gu(3.5)
                     Layout.preferredHeight: units.gu(3.5)
-                    name: "folder"
-                    color: modelData.color && modelData.color.length > 0
-                           ? modelData.color : theme.palette.normal.baseText
+
+                    property color folderTint: modelData.color && modelData.color.length > 0
+                                               ? modelData.color : theme.palette.normal.baseText
+
+                    Rectangle {
+                        x: units.gu(0.25)
+                        y: units.gu(0.55)
+                        width: units.gu(1.55)
+                        height: units.gu(0.75)
+                        radius: units.gu(0.18)
+                        color: parent.folderTint
+                    }
+
+                    Rectangle {
+                        x: units.gu(0.15)
+                        y: units.gu(1.05)
+                        width: units.gu(3.15)
+                        height: units.gu(2.15)
+                        radius: units.gu(0.3)
+                        color: parent.folderTint
+                    }
                 }
 
                 Label {
