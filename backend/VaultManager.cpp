@@ -4450,6 +4450,23 @@ bool VaultManager::renameFile(const QString &fileId, const QString &newName)
     return refreshFiles();
 }
 
+bool VaultManager::renameFolder(const QString &folderId, const QString &newName)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return false;
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before renaming folders."));
+        return false;
+    }
+    QString error;
+    if (!m_activeStorage->renameFolder(m_masterKey, folderId, newName, &error)) {
+        setError(error);
+        return false;
+    }
+    return refreshFiles();
+}
+
 /** Move a folder together with all descendants by updating encrypted hierarchy metadata. */
 bool VaultManager::moveFolderToFolder(const QString &folderId, const QString &parentId)
 {
