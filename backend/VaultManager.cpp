@@ -144,7 +144,12 @@ public:
         values.insert(QStringLiteral("devicePrefetchWaitMaximumMs"), m_statsWaitMaximumMs);
         values.insert(QStringLiteral("deviceDecryptTotalMs"), m_statsDecryptTotalMs);
         values.insert(QStringLiteral("deviceDecryptMaximumMs"), m_statsDecryptMaximumMs);
-        values.insert(QStringLiteral("adaptivePrefetchDepth"), m_adaptivePrefetchDepth);
+        const int effectivePrefetchDepth =
+            m_seekActivityTimer.isValid() &&
+            m_seekActivityTimer.elapsed() >= 2500
+                ? 2 : qBound(1, m_adaptivePrefetchDepth,
+                             MaximumPrefetchedRecords);
+        values.insert(QStringLiteral("adaptivePrefetchDepth"), effectivePrefetchDepth);
         values.insert(QStringLiteral("lastSeekDistanceBytes"), m_lastSeekDistanceBytes);
         values.insert(QStringLiteral("lastSeekIntervalMs"), m_lastSeekIntervalMs);
         return values;
