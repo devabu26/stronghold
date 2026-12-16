@@ -56,6 +56,7 @@ add_executable(${PROJECT_NAME}
     backend/CryptoManager.cpp
     backend/VaultStorage.cpp
     backend/VaultManager.cpp
+    backend/VideoPlaybackReader.cpp
     ${QT_RESOURCES}
 )
 target_include_directories(${PROJECT_NAME} PRIVATE ${SODIUM_INCLUDE_DIR} ${ARCHIVE_INCLUDE_DIR})
