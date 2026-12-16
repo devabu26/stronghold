@@ -376,6 +376,8 @@ private:
     qint64 m_playbackDiagnosticPtsDiscontinuities = 0;
     int m_playbackDiagnosticFrameWidth = 0;
     int m_playbackDiagnosticFrameHeight = 0;
+    int m_playbackDiagnosticFrameHandleType = -1;
+    int m_playbackDiagnosticPixelFormat = -1;
     VideoPlaybackServer *m_playbackServer = nullptr;
     // Dedicated workers authenticate and decrypt bounded video ranges.
     VideoPlaybackReader m_playbackReader;
