@@ -24,6 +24,7 @@ struct VaultFolderEntry
     QString name;
     QString parentId;
     QString category;
+    QString color;
     QString createdUtc;
 };
 
@@ -123,6 +124,8 @@ public:
     bool createFolder(const SecureKey &masterKey, const QString &name,
                       const QString &parentId, const QString &category,
                       QString *folderId, QString *error = nullptr);
+    bool setFolderColor(const SecureKey &masterKey, const QString &folderId,
+                        const QString &color, QString *error = nullptr);
     bool moveFileToFolder(const SecureKey &masterKey, const QString &fileId,
                           const QString &folderId, QString *error = nullptr);
     /** Rename a file by updating its authenticated encrypted-index metadata. */
