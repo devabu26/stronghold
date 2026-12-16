@@ -319,12 +319,15 @@ ColumnLayout {
 
                 // Draw the folder glyph from coloured shapes instead of a themed
                 // icon: some Lomiri icon themes ignore Icon.color for named SVGs.
+                // A soft gradient, fine outline and top highlight give the folder
+                // a little depth without obscuring its selected colour.
                 Item {
                     Layout.preferredWidth: units.gu(3.5)
                     Layout.preferredHeight: units.gu(3.5)
 
                     property color folderTint: modelData.color && modelData.color.length > 0
                                                ? modelData.color : theme.palette.normal.baseText
+                    property color folderEdge: Qt.darker(folderTint, 1.3)
 
                     Rectangle {
                         x: units.gu(0.25)
@@ -332,7 +335,12 @@ ColumnLayout {
                         width: units.gu(1.55)
                         height: units.gu(0.75)
                         radius: units.gu(0.18)
-                        color: parent.folderTint
+                        border.width: units.dp(1)
+                        border.color: parent.folderEdge
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Qt.lighter(parent.parent.folderTint, 1.3) }
+                            GradientStop { position: 1.0; color: parent.parent.folderTint }
+                        }
                     }
 
                     Rectangle {
@@ -341,7 +349,22 @@ ColumnLayout {
                         width: units.gu(3.15)
                         height: units.gu(2.15)
                         radius: units.gu(0.3)
-                        color: parent.folderTint
+                        border.width: units.dp(1)
+                        border.color: parent.folderEdge
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Qt.lighter(parent.parent.folderTint, 1.28) }
+                            GradientStop { position: 0.48; color: parent.parent.folderTint }
+                            GradientStop { position: 1.0; color: Qt.darker(parent.parent.folderTint, 1.18) }
+                        }
+
+                        Rectangle {
+                            x: units.gu(0.18)
+                            y: units.gu(0.12)
+                            width: parent.width - units.gu(0.36)
+                            height: units.dp(1)
+                            radius: units.dp(1)
+                            color: "#66ffffff"
+                        }
                     }
                 }
 
