@@ -1415,6 +1415,54 @@ bool VaultStorage::moveFileToFolder(const SecureKey &masterKey,
     return false;
 }
 
+bool VaultStorage::renameFolder(const SecureKey &masterKey,
+                                  const QString &folderId,
+                                  const QString &newName,
+                                  QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    const QString cleanName = newName.trimmed();
+    if (!masterKey.isValid() || !validFileId(folderId) ||
+        cleanName.isEmpty() || cleanName.size() > MaximumFileNameChars ||
+        cleanName.contains(QLatin1Char('/')) ||
+        cleanName.contains(QLatin1Char('\\')) ||
+        cleanName.contains(QChar::Null)) {
+        setError(error, QStringLiteral("The new folder name is invalid."));
+        return false;
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+
+    for (int i = 0; i < m_folders.size(); ++i) {
+        if (m_folders[i].id != folderId)
+            continue;
+        for (const VaultFolderEntry &other : m_folders) {
+            if (other.id != folderId &&
+                other.parentId == m_folders[i].parentId &&
+                other.name.compare(cleanName, Qt::CaseInsensitive) == 0) {
+                setError(error, QStringLiteral("A folder with that name already exists in this location."));
+                return false;
+            }
+        }
+        const QString previousName = m_folders[i].name;
+        m_folders[i].name = cleanName;
+        if (!saveIndex(masterKey, entries, error)) {
+            m_folders[i].name = previousName;
+            return false;
+        }
+        return true;
+    }
+    setError(error, QStringLiteral("The requested folder is not in this vault."));
+    return false;
+}
+
 bool VaultStorage::moveFolderToFolder(const SecureKey &masterKey,
                                           const QString &folderId,
                                           const QString &parentId,
