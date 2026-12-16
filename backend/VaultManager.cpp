@@ -1124,10 +1124,31 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     });
     connect(m_playbackPlayer, &QMediaPlayer::mediaStatusChanged,
             this, [this](QMediaPlayer::MediaStatus status) {
-        if (status == QMediaPlayer::InvalidMedia && !m_activePlaybackFileId.isEmpty()) {
-            setError(QStringLiteral("This video could not be decoded by the device media backend."));
-            clearVideoPlayback();
+        if (status != QMediaPlayer::InvalidMedia ||
+            m_activePlaybackFileId.isEmpty())
+            return;
+
+        // Some MediaHub builds report InvalidMedia before emitting the
+        // detailed QMediaPlayer::error signal. Give the HTTP fallback the
+        // first chance to recover instead of clearing the active playback.
+        if (m_playbackStreamDevice && !m_playbackHttpFallbackActive &&
+            !m_playbackHttpUrl.isEmpty()) {
+            qWarning() << "Stronghold video: QIODevice reported InvalidMedia;"
+                          " retrying with authenticated HTTP source";
+            m_playbackPlayer->stop();
+            m_playbackPlayer->setMedia(QMediaContent());
+            delete m_playbackStreamDevice;
+            m_playbackStreamDevice = nullptr;
+            m_playbackHttpFallbackActive = true;
+            m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
+            m_playbackPlayer->play();
+            return;
         }
+
+        qWarning() << "Stronghold video: HTTP playback source was rejected"
+                   << m_playbackPlayer->errorString();
+        setError(QStringLiteral("This video could not be decoded by the device media backend."));
+        clearVideoPlayback();
     });
     connect(m_playbackPlayer,
             QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error),
