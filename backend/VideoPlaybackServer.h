@@ -81,6 +81,8 @@ public:
     bool listen(const QHostAddress &address, quint16 port);
     quint16 serverPort() const;
     void stop();
+    void processRequest(QTcpSocket *socket, const QByteArray &expectedPath,
+                        const QByteArray &mimeType, qint64 totalSize);
 
 signals:
     void clientReadyRead(QTcpSocket *socket);
@@ -90,10 +92,6 @@ signals:
 
 private:
     void acceptPendingConnections();
-public:
-    void processRequest(QTcpSocket *socket, const QByteArray &expectedPath,
-                        const QByteArray &mimeType, qint64 totalSize);
-private:
     QTcpServer m_server;
     QHash<QTcpSocket *, ClientState> m_clients;
 };
