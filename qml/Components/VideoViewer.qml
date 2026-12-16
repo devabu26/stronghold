@@ -367,33 +367,42 @@ Item {
                         height: units.gu(6)
                         spacing: units.gu(2)
 
-                        Rectangle {
-                            width: units.gu(7)
+                        // Keep the complete pause/play target inside the
+                        // viewport's safe area, nudged slightly up and right.
+                        Item {
+                            width: units.gu(8)
                             height: units.gu(6)
-                            radius: units.gu(1)
-                            color: "#4B6172"
-                            Label {
-                                anchors.centerIn: parent
-                                text: VaultManager.playbackPlayer.state === 1
-                                      ? "Ⅱ" : "▶"
-                                color: "white"
-                                fontSize: "large"
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: {
-                                    if (VaultManager.playbackPlayer.position >=
-                                            VaultManager.playbackPlayer.duration &&
-                                            VaultManager.playbackPlayer.duration > 0)
-                                        VaultManager.seekVideoPlayback(0)
-                                    VaultManager.toggleVideoPlayback()
+
+                            Rectangle {
+                                x: units.gu(1)
+                                y: -units.gu(0.5)
+                                width: units.gu(7)
+                                height: units.gu(6)
+                                radius: units.gu(1)
+                                color: "#4B6172"
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: VaultManager.playbackPlayer.state === 1
+                                          ? "Ⅱ" : "▶"
+                                    color: "white"
+                                    fontSize: "large"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        if (VaultManager.playbackPlayer.position >=
+                                                VaultManager.playbackPlayer.duration &&
+                                                VaultManager.playbackPlayer.duration > 0)
+                                            VaultManager.seekVideoPlayback(0)
+                                        VaultManager.toggleVideoPlayback()
+                                    }
                                 }
                             }
                         }
 
                         Label {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - units.gu(9)
+                            width: parent.width - units.gu(10)
                             text: root.formatTime(root.displayedPosition)
                                   + " / " +
                                   root.formatTime(VaultManager.playbackPlayer.duration)
