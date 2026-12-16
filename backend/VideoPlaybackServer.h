@@ -67,6 +67,11 @@ struct ClientState {
     // lets the server drain in bounded writes without dropping a plaintext tail.
     qint64 readyRangeBytesSent = 0;
     bool socketBackpressured = false;
+    // Adaptive window: start conservatively, expand when the consumer drains
+    // promptly, and contract when the socket approaches its high watermark.
+    int adaptivePrefetchRecords = 2;
+    qint64 lastPrefetchAdjustmentMs = 0;
+    qint64 bytesWrittenAtLastPrefetchAdjustment = 0;
 };
 
 /**
