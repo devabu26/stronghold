@@ -1,0 +1,97 @@
+/*
+ * Dedicated authenticated range reader for encrypted video playback.
+ * Copyright (C) 2026 madabu
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "VideoPlaybackReader.h"
+
+#include "VaultStorage.h"
+
+#include <QElapsedTimer>
+#include <QRunnable>
+#include <sodium.h>
+#include <utility>
+
+namespace Stronghold {
+
+PlaybackPlaintext::~PlaybackPlaintext()
+{
+    if (!bytes.isEmpty())
+        sodium_memzero(bytes.data(), static_cast<size_t>(bytes.size()));
+}
+
+namespace {
+
+class PlaybackRangeTask final : public QRunnable
+{
+public:
+    PlaybackRangeTask(QString vaultPath, QString fileId, qint64 fileSize,
+                      qint64 offset, qint64 length, quint64 generation,
+                      QTcpSocket *socket, SecureKey key,
+                      VideoPlaybackReader::Completion completion)
+        : m_vaultPath(std::move(vaultPath)), m_fileId(std::move(fileId)),
+          m_fileSize(fileSize), m_offset(offset), m_length(length),
+          m_generation(generation), m_socket(socket), m_key(std::move(key)),
+          m_completion(std::move(completion))
+    {
+        setAutoDelete(true);
+    }
+
+    void run() override
+    {
+        auto plaintext = std::make_shared<PlaybackPlaintext>();
+        QString error;
+        QElapsedTimer timer;
+        timer.start();
+        VaultStorage storage(m_vaultPath);
+        const bool ok = storage.readFileRangeKnownSize(
+            m_key, m_fileId, m_fileSize, m_offset, m_length,
+            &plaintext->bytes, &error);
+        plaintext->elapsedMs = timer.elapsed();
+        if (!ok || plaintext->bytes.size() != m_length) {
+            if (error.isEmpty())
+                error = QStringLiteral("The authenticated playback range was incomplete.");
+            if (!plaintext->bytes.isEmpty())
+                sodium_memzero(plaintext->bytes.data(),
+                               static_cast<size_t>(plaintext->bytes.size()));
+            plaintext->bytes.clear();
+        }
+        // m_key is destroyed with this task, wiping the worker's guarded copy.
+        m_completion(m_socket, m_generation, m_offset, plaintext, error);
+    }
+
+private:
+    QString m_vaultPath;
+    QString m_fileId;
+    qint64 m_fileSize = 0;
+    qint64 m_offset = 0;
+    qint64 m_length = 0;
+    quint64 m_generation = 0;
+    QTcpSocket *m_socket = nullptr; // Identity only; never dereferenced by the worker.
+    SecureKey m_key;
+    VideoPlaybackReader::Completion m_completion;
+};
+
+} // namespace
+
+void VideoPlaybackReader::setMaxThreadCount(int count)
+{
+    m_workers.setMaxThreadCount(qMax(1, count));
+}
+
+void VideoPlaybackReader::readRange(
+    const QString &vaultPath, const QString &fileId, qint64 fileSize,
+    qint64 offset, qint64 length, quint64 generation, QTcpSocket *socket,
+    SecureKey key, Completion completion)
+{
+    m_workers.start(new PlaybackRangeTask(
+        vaultPath, fileId, fileSize, offset, length, generation, socket,
+        std::move(key), std::move(completion)));
+}
+
+void VideoPlaybackReader::waitForDone()
+{
+    m_workers.waitForDone();
+}
+
+} // namespace Stronghold
