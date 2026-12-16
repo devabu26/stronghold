@@ -382,21 +382,22 @@ private:
     {
         {
             QMutexLocker locker(&m_prefetchMutex);
-            const quint64 generation = m_prefetchGeneration;
-            if (m_prefetchedRecords.contains(offset) ||
-                (m_prefetchQueued.contains(offset) &&
-                 m_prefetchQueued.value(offset) == generation))
+            // A ready record needs no promotion. A queued record may be a
+            // low-priority speculative read, however, so promote it by
+            // invalidating that generation and submitting a fresh demand.
+            if (m_prefetchedRecords.contains(offset))
                 return;
 
-            // A demuxer can jump to an offset outside the speculative window.
-            // Discard speculative work and give this demanded record priority.
+            // A demuxer can jump outside the speculative window. Discard
+            // obsolete queued work and let the demanded record jump ahead of
+            // any remaining speculative tasks in QThreadPool's priority queue.
             ++m_prefetchGeneration;
             wipePrefetchedLocked();
             m_prefetchQueued.clear();
             m_prefetchCondition.wakeAll();
         }
         m_prefetchPool.clear();
-        schedulePrefetch(offset);
+        schedulePrefetch(offset, 10);
     }
 
     int adaptivePrefetchDepth() const
@@ -418,11 +419,13 @@ private:
             const qint64 offset = firstOffset + (i * RecordBytes);
             if (offset >= m_plaintextSize)
                 break;
-            schedulePrefetch(offset);
+            // Speculative work must never sit ahead of a record requested
+            // synchronously by the media demuxer.
+            schedulePrefetch(offset, -1);
         }
     }
 
-    void schedulePrefetch(qint64 offset)
+    void schedulePrefetch(qint64 offset, int priority = 0)
     {
         constexpr qint64 RecordBytes = 1024 * 1024;
         if (offset < 0 || offset >= m_plaintextSize)
@@ -521,7 +524,7 @@ private:
 
             });
         task->setAutoDelete(true);
-        m_prefetchPool.start(task);
+        m_prefetchPool.start(task, priority);
     }
 
     enum class PrefetchResult { Ready, Cancelled, Failed };
