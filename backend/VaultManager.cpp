@@ -4741,8 +4741,11 @@ QVariantList VaultManager::prepareFolderArchiveForContentHub(
     };
 
     const QString payloadDirectory = QDir(stagingPath).filePath(QStringLiteral("payloads"));
-    if (!QDir().mkpath(payloadDirectory))
-        return fail(QStringLiteral("Could not prepare temporary archive contents."));
+    if (!QDir().mkpath(payloadDirectory) ||
+        !QFile::setPermissions(payloadDirectory,
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+            QFileDevice::ExeOwner))
+        return fail(QStringLiteral("Could not prepare private temporary archive contents."));
 
     const QString archiveName = rootName + QLatin1Char('.') + archiveFormat;
     const QString archivePath = QDir(stagingPath).filePath(archiveName);
@@ -4788,6 +4791,13 @@ QVariantList VaultManager::prepareFolderArchiveForContentHub(
                 return false;
             }
             QByteArray buffer(64 * 1024, Qt::Uninitialized);
+            struct PlaintextBufferWiper {
+                QByteArray &bytes;
+                ~PlaintextBufferWiper() {
+                    if (!bytes.isEmpty())
+                        sodium_memzero(bytes.data(), static_cast<size_t>(bytes.size()));
+                }
+            } bufferWiper{buffer};
             while (!input.atEnd()) {
                 const qint64 count = input.read(buffer.data(), buffer.size());
                 if (count < 0) {
@@ -4871,8 +4881,12 @@ QVariantList VaultManager::prepareFolderArchiveForContentHub(
                 ok = false;
                 break;
             }
-            QFile::setPermissions(stagedFile,
-                QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+            if (!QFile::setPermissions(stagedFile,
+                    QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+                archiveError = QStringLiteral("Could not secure a temporary decrypted archive member.");
+                ok = false;
+                break;
+            }
             const qint64 size = QFileInfo(stagedFile).size();
             if (!addEntry(memberPath, stagedFile, false, size)) {
                 ok = false;
