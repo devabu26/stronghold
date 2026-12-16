@@ -153,6 +153,8 @@ protected:
         ++m_readCallCount;
         const bool traceRead = m_readCallCount <= 40 ||
                                (m_readCallCount % 64) == 0;
+        QElapsedTimer readTimer;
+        readTimer.start();
         if (traceRead)
             qInfo() << "Stronghold video: QIODevice read request"
                     << "call" << m_readCallCount
@@ -203,12 +205,15 @@ protected:
         const qint64 copied = qMin(maximumSize, available);
         std::memcpy(destination, m_cache.constData() + withinRecord,
                     static_cast<size_t>(copied));
-        if (traceRead)
+        if (traceRead || copied != maximumSize)
             qInfo() << "Stronghold video: QIODevice read result"
                     << "call" << m_readCallCount
                     << "position" << current
+                    << "requested" << maximumSize
                     << "returned" << copied
-                    << "next position" << (current + copied);
+                    << "next position" << (current + copied)
+                    << "elapsed ms" << readTimer.elapsed()
+                    << "thread" << QThread::currentThreadId();
         return copied;
     }
 
@@ -1157,6 +1162,14 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     });
     connect(m_playbackPlayer, &QMediaPlayer::mediaStatusChanged,
             this, [this](QMediaPlayer::MediaStatus status) {
+        if (!m_activePlaybackFileId.isEmpty())
+            qInfo() << "Stronghold video: media status transition"
+                    << status << "state" << m_playbackPlayer->state()
+                    << "position" << m_playbackPlayer->position()
+                    << "duration" << m_playbackPlayer->duration()
+                    << "buffer" << m_playbackPlayer->bufferStatus()
+                    << "error" << m_playbackPlayer->error()
+                    << m_playbackPlayer->errorString();
         if (status != QMediaPlayer::InvalidMedia ||
             m_activePlaybackFileId.isEmpty())
             return;
@@ -3391,11 +3404,10 @@ void VaultManager::startPlaybackHttpFallback()
                 << "media status" << status << "state" << state
                 << "position" << position
                 << "error" << m_playbackPlayer->errorString();
-        if (position > 0 ||
-            (m_playbackHttpRequestSeen &&
-             state == QMediaPlayer::PlayingState &&
+        if (m_playbackHttpRequestSeen && position > 0 &&
+            state == QMediaPlayer::PlayingState &&
              (status == QMediaPlayer::LoadedMedia ||
-              status == QMediaPlayer::BufferedMedia))) {
+              status == QMediaPlayer::BufferedMedia)) {
             qInfo() << "Stronghold video: HTTP fallback recovered";
             m_playbackHttpFallbackActive = false;
             return;
@@ -3417,11 +3429,11 @@ void VaultManager::startPlaybackHttpFallback()
                 return;
             const auto status = m_playbackPlayer->mediaStatus();
             const auto state = m_playbackPlayer->state();
-            if (m_playbackPlayer->position() > 0 ||
-                (m_playbackHttpRequestSeen &&
-                 state == QMediaPlayer::PlayingState &&
+            if (m_playbackHttpRequestSeen &&
+                m_playbackPlayer->position() > 0 &&
+                state == QMediaPlayer::PlayingState &&
                  (status == QMediaPlayer::LoadedMedia ||
-                  status == QMediaPlayer::BufferedMedia))) {
+                  status == QMediaPlayer::BufferedMedia)) {
                 qInfo() << "Stronghold video: HTTP fallback recovered after extended probe";
                 m_playbackHttpFallbackActive = false;
                 return;
