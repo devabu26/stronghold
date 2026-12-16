@@ -1965,7 +1965,44 @@ QVariantMap VaultManager::playbackDiagnostics() const
                   m_playbackUsingHttpFallback
                       ? QStringLiteral("HTTP fallback")
                       : QStringLiteral("QIODevice"));
-    values.insert(QStringLiteral("bufferPercent"), m_playbackBufferPercent);
+    // Qt's percentage is a backend estimate, not Stronghold's decrypted
+    // read-ahead. Keep it separate from the buffers we can measure directly.
+    values.insert(QStringLiteral("backendBufferPercent"), m_playbackBufferPercent);
+    values.insert(QStringLiteral("bufferPercent"), m_playbackBufferPercent); // legacy alias
+
+    qint64 readyPlaintextBytes = 0;
+    qint64 socketQueuedBytes = 0;
+    int pendingReadRecords = 0;
+    int readyReadRecords = 0;
+    int prefetchTargetRecords = 0;
+    bool httpClientActive = false;
+    if (m_playbackServer) {
+        for (auto it = m_playbackServer->clients().cbegin();
+             it != m_playbackServer->clients().cend(); ++it) {
+            const auto &client = it.value();
+            if (!client.headersSent)
+                continue;
+            httpClientActive = true;
+            readyPlaintextBytes += client.cachedPlaintextBytes;
+            pendingReadRecords += client.pendingReadOffsets.size();
+            readyReadRecords += client.readyRanges.size();
+            prefetchTargetRecords = qMax(prefetchTargetRecords,
+                                         client.adaptivePrefetchRecords);
+            if (it.key())
+                socketQueuedBytes += it.key()->bytesToWrite();
+        }
+    }
+    values.insert(QStringLiteral("readAheadBytes"), readyPlaintextBytes);
+    values.insert(QStringLiteral("readAheadPendingRecords"), pendingReadRecords);
+    values.insert(QStringLiteral("readAheadReadyRecords"), readyReadRecords);
+    values.insert(QStringLiteral("readAheadTargetBytes"),
+                  prefetchTargetRecords * 1024 * 1024);
+    values.insert(QStringLiteral("httpSocketQueuedBytes"), socketQueuedBytes);
+    values.insert(QStringLiteral("httpClientActive"), httpClientActive);
+    values.insert(QStringLiteral("readAheadDescription"),
+                  m_playbackUsingHttpFallback
+                      ? QStringLiteral("Authenticated HTTP read-ahead")
+                      : QStringLiteral("Direct QIODevice stream"));
     values.insert(QStringLiteral("frameRate"), m_playbackDiagnosticFrameRate);
     values.insert(QStringLiteral("arrivalGapAverageMs"),
                   m_playbackDiagnosticArrivalGapAverageMs);
@@ -3753,6 +3790,8 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     // First drain any already-authenticated data. Writes are capped separately
     // so one large record cannot overshoot the socket high-water mark.
     drainPlaybackClient(socket);
+    if (m_playbackDiagnosticsEnabled)
+        emit playbackDiagnosticsChanged();
     it = m_playbackServer->clients().find(socket);
     if (it == m_playbackServer->clients().end() ||
         socket->state() != QAbstractSocket::ConnectedState)
@@ -3927,6 +3966,8 @@ void VaultManager::finishPlaybackRange(
     // Drain in byte order, respecting the socket's bounded queue. The
     // bytesWritten callback will resume this pump after backpressure clears.
     pumpPlaybackClient(socket);
+    if (m_playbackDiagnosticsEnabled)
+        emit playbackDiagnosticsChanged();
 }
 
 /**
