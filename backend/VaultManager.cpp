@@ -4824,16 +4824,19 @@ QVariantList VaultManager::prepareFolderArchiveForContentHub(
         relativeFolderPath(b, &pb);
         return pa.count(QLatin1Char('/')) < pb.count(QLatin1Char('/'));
     });
+    QSet<QString> usedArchivePaths;
     for (const QString &id : folderIds) {
         QString path;
         if (!relativeFolderPath(id, &path) ||
+            usedArchivePaths.contains(path) ||
             !addEntry(path + QLatin1Char('/'), QString(), true, 0)) {
             ok = false;
             break;
         }
+        usedArchivePaths.insert(path);
     }
 
-    QSet<QString> usedArchivePaths;
+
     if (ok) {
         for (const QVariant &value : m_files) {
             const QVariantMap file = value.toMap();
