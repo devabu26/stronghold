@@ -131,6 +131,22 @@ public:
     bool isSequential() const override { return false; }
     qint64 size() const override { return m_plaintextSize; }
 
+    QVariantMap diagnostics() const
+    {
+        QMutexLocker locker(&m_statsMutex);
+        QVariantMap values;
+        values.insert(QStringLiteral("deviceReadCalls"), m_statsReadCalls);
+        values.insert(QStringLiteral("deviceCacheHits"), m_statsCacheHits);
+        values.insert(QStringLiteral("deviceCacheMisses"), m_statsCacheMisses);
+        values.insert(QStringLiteral("deviceBytesServed"), m_statsBytesServed);
+        values.insert(QStringLiteral("devicePrefetchRecords"), m_statsPrefetchRecords);
+        values.insert(QStringLiteral("devicePrefetchWaitTotalMs"), m_statsWaitTotalMs);
+        values.insert(QStringLiteral("devicePrefetchWaitMaximumMs"), m_statsWaitMaximumMs);
+        values.insert(QStringLiteral("deviceDecryptTotalMs"), m_statsDecryptTotalMs);
+        values.insert(QStringLiteral("deviceDecryptMaximumMs"), m_statsDecryptMaximumMs);
+        return values;
+    }
+
     qint64 bytesAvailable() const override
     {
         return qMax<qint64>(0, m_plaintextSize - pos())
@@ -221,6 +237,10 @@ protected:
             if (m_cacheOffset < 0 || absoluteOffset < m_cacheOffset ||
                 absoluteOffset >= m_cacheOffset + m_cache.size()) {
                 wipeCache();
+                {
+                    QMutexLocker statsLocker(&m_statsMutex);
+                    ++m_statsCacheMisses;
+                }
                 m_cacheOffset = (absoluteOffset / RecordBytes) * RecordBytes;
                 const qint64 length = qMin(RecordBytes,
                                            m_plaintextSize - m_cacheOffset);
@@ -259,6 +279,10 @@ protected:
                 schedulePrefetchAhead(m_cacheOffset + RecordBytes);
             }
 
+            if (copied == 0) {
+                QMutexLocker statsLocker(&m_statsMutex);
+                ++m_statsCacheHits;
+            }
             const qint64 withinRecord = absoluteOffset - m_cacheOffset;
             const qint64 available = m_cache.size() - withinRecord;
             if (available <= 0) {
@@ -273,6 +297,11 @@ protected:
             copied += chunk;
         }
 
+        {
+            QMutexLocker statsLocker(&m_statsMutex);
+            ++m_statsReadCalls;
+            m_statsBytesServed += copied;
+        }
         if (traceRead || copied != maximumSize)
             qInfo() << "Stronghold video: QIODevice read result"
                     << "call" << m_readCallCount
@@ -387,6 +416,15 @@ private:
                     *key, fileId, fileSize, offset, length, &plaintext, &error)
                     && plaintext.size() == length;
                 const qint64 elapsed = timer.elapsed();
+                {
+                    QMutexLocker statsLocker(&m_statsMutex);
+                    if (ok) {
+                        ++m_statsPrefetchRecords;
+                        m_statsDecryptTotalMs += elapsed;
+                        m_statsDecryptMaximumMs =
+                            qMax(m_statsDecryptMaximumMs, elapsed);
+                    }
+                }
 
                 QMutexLocker resultLocker(&m_prefetchMutex);
                 if (m_prefetchQueued.contains(offset) &&
@@ -442,6 +480,12 @@ private:
             while (m_prefetchQueued.contains(offset) &&
                    m_prefetchQueued.value(offset) == generation)
                 m_prefetchCondition.wait(&m_prefetchMutex);
+            {
+                const qint64 waited = waitTimer.elapsed();
+                QMutexLocker statsLocker(&m_statsMutex);
+                m_statsWaitTotalMs += waited;
+                m_statsWaitMaximumMs = qMax(m_statsWaitMaximumMs, waited);
+            }
             if (waitTimer.elapsed() > 1)
                 qInfo() << "Stronghold video: waited for read-ahead"
                         << "offset" << offset << "wait ms" << waitTimer.elapsed();
@@ -486,6 +530,16 @@ private:
     quint64 m_prefetchGeneration = 0;
     qint64 m_cacheOffset = -1;
     quint64 m_readCallCount = 0;
+    mutable QMutex m_statsMutex;
+    quint64 m_statsReadCalls = 0;
+    quint64 m_statsCacheHits = 0;
+    quint64 m_statsCacheMisses = 0;
+    quint64 m_statsBytesServed = 0;
+    quint64 m_statsPrefetchRecords = 0;
+    qint64 m_statsWaitTotalMs = 0;
+    qint64 m_statsWaitMaximumMs = 0;
+    qint64 m_statsDecryptTotalMs = 0;
+    qint64 m_statsDecryptMaximumMs = 0;
 };
 
 
@@ -2240,7 +2294,12 @@ QVariantMap VaultManager::playbackDiagnostics() const
     values.insert(QStringLiteral("readAheadDescription"),
                   m_playbackUsingHttpFallback
                       ? QStringLiteral("Authenticated HTTP read-ahead")
-                      : QStringLiteral("Direct QIODevice stream"));
+                      : QStringLiteral("Direct QIODevice background reads"));
+    if (m_playbackStreamDevice) {
+        const QVariantMap deviceValues = m_playbackStreamDevice->diagnostics();
+        for (auto it = deviceValues.cbegin(); it != deviceValues.cend(); ++it)
+            values.insert(it.key(), it.value());
+    }
     values.insert(QStringLiteral("frameRate"), m_playbackDiagnosticFrameRate);
     values.insert(QStringLiteral("arrivalGapAverageMs"),
                   m_playbackDiagnosticArrivalGapAverageMs);
