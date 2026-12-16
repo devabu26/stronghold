@@ -71,6 +71,8 @@ struct ClientState {
  */
 class VideoPlaybackServer final : public QObject
 {
+    Q_OBJECT
+
 public:
     explicit VideoPlaybackServer(QObject *parent = nullptr);
 
@@ -80,7 +82,13 @@ public:
     quint16 serverPort() const;
     void stop();
 
+signals:
+    void clientReadyRead(QTcpSocket *socket);
+    void clientBytesWritten(QTcpSocket *socket, qint64 bytes);
+    void clientDisconnected(QTcpSocket *socket);
+
 private:
+    void acceptPendingConnections();
     QTcpServer m_server;
     QHash<QTcpSocket *, ClientState> m_clients;
 };
