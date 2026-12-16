@@ -160,7 +160,7 @@ public:
         const int effectivePrefetchDepth =
             m_seekActivityTimer.isValid() &&
             m_seekActivityTimer.elapsed() >= 2500
-                ? 2 : qBound(1, m_adaptivePrefetchDepth,
+                ? MaximumPrefetchedRecords : qBound(1, m_adaptivePrefetchDepth,
                              MaximumPrefetchedRecords);
         values.insert(QStringLiteral("adaptivePrefetchDepth"), effectivePrefetchDepth);
         values.insert(QStringLiteral("lastSeekDistanceBytes"), m_lastSeekDistanceBytes);
@@ -357,7 +357,7 @@ protected:
     }
 
 private:
-    static constexpr int MaximumPrefetchedRecords = 2;
+    static constexpr int MaximumPrefetchedRecords = 4;
 
     void wipePrefetchedLocked()
     {
@@ -399,7 +399,7 @@ private:
         // window even if the last seek was a large jump.
         if (m_seekActivityTimer.isValid() &&
             m_seekActivityTimer.elapsed() >= 2500)
-            return 2;
+            return MaximumPrefetchedRecords;
         return qBound(1, m_adaptivePrefetchDepth, MaximumPrefetchedRecords);
     }
 
