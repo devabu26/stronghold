@@ -99,9 +99,9 @@ public:
 
 
 /**
- * Seekable, bounded-memory stream for Qt Multimedia. Each cache refill
- * authenticates one SHS2 record directly from the encrypted vault. No
- * plaintext staging file or network socket is involved.
+ * Seekable, bounded-memory stream for Qt Multimedia. SHS2 records are
+ * authenticated directly from the encrypted vault, with a small background
+ * read-ahead queue. No plaintext staging file or network socket is involved.
  */
 class VaultVideoStreamDevice final : public QIODevice
 {
@@ -209,8 +209,8 @@ protected:
 
         // SHS2 authenticates 1 MiB records independently. A media demuxer
         // may request data spanning several records; satisfy that request
-        // in one readData() call while retaining only one plaintext record
-        // in memory at a time.
+        // in one readData() call. The current record plus at most two
+        // prefetched records are retained in plaintext at any time.
         constexpr qint64 RecordBytes = 1024 * 1024;
         const qint64 wanted = qMin(maximumSize, m_plaintextSize - current);
         qint64 copied = 0;
