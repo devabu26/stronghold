@@ -227,6 +227,7 @@ Item {
                     Label { text: "PTS gap avg/max: " + (root.diagnosticValues.ptsGapAverageUs || 0) + " / " + (root.diagnosticValues.ptsGapMaximumUs || 0) + " µs"; color: "white"; fontSize: "small" }
                     Label { text: "PTS discontinuities: " + (root.diagnosticValues.ptsDiscontinuities || 0); color: "white"; fontSize: "small" }
                     Label { text: "Frame size: " + (root.diagnosticValues.frameWidth || 0) + " × " + (root.diagnosticValues.frameHeight || 0); color: "white"; fontSize: "small" }
+                    Label { text: "Frame handle / pixel format: " + (root.diagnosticValues.frameHandleType === undefined ? "—" : root.diagnosticValues.frameHandleType) + " / " + (root.diagnosticValues.framePixelFormat === undefined ? "—" : root.diagnosticValues.framePixelFormat); color: "white"; fontSize: "small" }
                     Label { text: "Player state/status: " + (root.diagnosticValues.playerState || 0) + " / " + (root.diagnosticValues.mediaStatus || 0); color: "white"; fontSize: "small" }
                 }
             }
