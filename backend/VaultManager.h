@@ -16,6 +16,7 @@
 #include <QQueue>
 #include <QSet>
 #include <QHash>
+#include <QMap>
 #include <QElapsedTimer>
 #include <QThreadPool>
 #include <QString>
@@ -354,7 +355,14 @@ private:
         bool lastQueueHigh = false;
         QElapsedTimer transferTimer;
         bool headersSent = false;
-        bool readPending = false;
+        // At most two authenticated 1 MiB records may be pending or cached
+        // for this client. Cached plaintext is released (and wiped by its
+        // owner) as soon as it has been handed to the socket.
+        qint64 nextReadOffset = 0;
+        qint64 nextReadRemaining = 0;
+        QSet<qint64> pendingReadOffsets;
+        QMap<qint64, std::shared_ptr<PlaybackPlaintext>> readyRanges;
+        qint64 cachedPlaintextBytes = 0;
     };
     QMediaPlayer *m_playbackPlayer = nullptr;
     VideoOutputSource *m_playbackVideoSource = nullptr;
