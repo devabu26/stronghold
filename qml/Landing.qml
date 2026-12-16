@@ -1722,7 +1722,7 @@ MainView {
                         anchors.centerIn: parent
                         width: units.gu(2)
                         height: units.gu(2)
-                        name: "archive"
+                        name: "save"
                         color: theme.palette.normal.baseText
                     }
                 }
