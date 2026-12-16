@@ -824,7 +824,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 continue;
             }
             socket->setReadBufferSize(16384);
-            PlaybackClientState clientState;
+            ClientState clientState;
             clientState.transferTimer.start();
             m_playbackServer->clients().insert(socket, clientState);
             connect(socket, &QTcpSocket::readyRead, this,
