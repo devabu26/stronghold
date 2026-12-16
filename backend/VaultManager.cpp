@@ -1026,7 +1026,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         if (!m_playbackUsingHttpFallback) {
             m_playbackUsingHttpFallback = true;
             emit playbackTransportChanged();
-        emit playbackDiagnosticsChanged();
+            emit playbackDiagnosticsChanged();
         }
         m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
         m_playbackPlayer->play();
@@ -3696,7 +3696,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
     constexpr qint64 HighWaterBytes = 2 * 1024 * 1024;
     constexpr qint64 LowWaterBytes = 512 * 1024;
-    constexpr int MaximumPrefetchRecords = 4;
+    constexpr int MaximumPrefetchRecords = 2;
     constexpr qint64 RecordBytes = 1024 * 1024;
 
     const qint64 pumpStartedMs = it->transferTimer.elapsed();
@@ -3718,7 +3718,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
     // Adapt the bounded read-ahead window to actual socket consumption.
     // A congested socket contracts toward one record; sustained draining below
-    // the low watermark grows it gradually to at most four records (4 MiB).
+    // the low watermark grows it gradually back to two records (2 MiB).
     if (queuedAtPump >= HighWaterBytes) {
         it->adaptivePrefetchRecords =
             qMax(1, it->adaptivePrefetchRecords - 1);
