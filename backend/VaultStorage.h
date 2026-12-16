@@ -8,9 +8,12 @@
 #include "CryptoManager.h"
 
 #include <QByteArray>
+#include <QFile>
 #include <QList>
+#include <QMutex>
 #include <QString>
 #include <functional>
+#include <memory>
 
 namespace Stronghold {
 
@@ -98,6 +101,27 @@ public:
                                 qint64 plaintextSize, qint64 offset, qint64 length,
                                 QByteArray *plaintext,
                                 QString *error = nullptr) const;
+
+    /** A session-scoped read-only handle to one authenticated encrypted media payload. */
+    class PlaybackFile final
+    {
+    public:
+        bool readRange(const SecureKey &masterKey, qint64 offset, qint64 length,
+                       QByteArray *plaintext, QString *error = nullptr);
+        qint64 plaintextSize() const { return m_plaintextSize; }
+
+    private:
+        friend class VaultStorage;
+        PlaybackFile(const QString &path, const QString &fileId, qint64 plaintextSize);
+        QFile m_file;
+        QString m_fileId;
+        qint64 m_plaintextSize = 0;
+        QMutex m_mutex;
+    };
+
+    std::unique_ptr<PlaybackFile> openPlaybackFile(
+        const SecureKey &masterKey, const QString &fileId, qint64 plaintextSize,
+        QString *error = nullptr) const;
 
     /** Store a small JPEG thumbnail as an independently authenticated encrypted sidecar. */
     bool writeFileThumbnail(const SecureKey &masterKey, const QString &fileId,
