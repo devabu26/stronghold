@@ -1428,7 +1428,7 @@ bool VaultStorage::renameFolder(const SecureKey &masterKey,
     }
     const QString cleanName = newName.trimmed();
     if (!masterKey.isValid() || !validFileId(folderId) ||
-        cleanName.isEmpty() || cleanName.size() > MaximumFileNameChars ||
+        cleanName.isEmpty() || cleanName.size() > MaximumFolderNameChars ||
         cleanName.contains(QLatin1Char('/')) ||
         cleanName.contains(QLatin1Char('\\')) ||
         cleanName.contains(QChar::Null)) {
