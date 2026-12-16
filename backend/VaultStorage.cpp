@@ -73,6 +73,8 @@ QJsonObject folderToJson(const VaultFolderEntry &folder)
     object.insert(QStringLiteral("name"), folder.name);
     object.insert(QStringLiteral("parent_id"), folder.parentId);
     object.insert(QStringLiteral("category"), folder.category);
+    if (!folder.color.isEmpty())
+        object.insert(QStringLiteral("color"), folder.color);
     object.insert(QStringLiteral("created_utc"), folder.createdUtc);
     return object;
 }
@@ -86,12 +88,16 @@ bool folderFromJson(const QJsonValue &value, VaultFolderEntry *folder)
     const QString name = object.value(QStringLiteral("name")).toString();
     const QString parentId = object.value(QStringLiteral("parent_id")).toString();
     const QString category = object.value(QStringLiteral("category")).toString();
+    const QString color = object.value(QStringLiteral("color")).toString();
     const QString createdUtc = object.value(QStringLiteral("created_utc")).toString();
     if (!object.value(QStringLiteral("id")).isString() ||
         !object.value(QStringLiteral("name")).isString() ||
         !object.value(QStringLiteral("parent_id")).isString() ||
         (object.contains(QStringLiteral("category")) &&
          !object.value(QStringLiteral("category")).isString()) ||
+        (object.contains(QStringLiteral("color")) &&
+         (!object.value(QStringLiteral("color")).isString() ||
+          (color.size() != 0 && color.size() != 7))) ||
         !object.value(QStringLiteral("created_utc")).isString() ||
         QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id ||
         name.trimmed().isEmpty() || name.size() > MaximumFolderNameChars ||
@@ -102,7 +108,19 @@ bool folderFromJson(const QJsonValue &value, VaultFolderEntry *folder)
     folder->id = id;
     folder->name = name;
     folder->parentId = parentId;
+    if (!color.isEmpty()) {
+        if (color.at(0) != QLatin1Char('#'))
+            return false;
+        for (int i = 1; i < color.size(); ++i) {
+            const QChar ch = color.at(i);
+            if (!((ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) ||
+                  (ch >= QLatin1Char('a') && ch <= QLatin1Char('f')) ||
+                  (ch >= QLatin1Char('A') && ch <= QLatin1Char('F'))))
+                return false;
+        }
+    }
     folder->category = category;
+    folder->color = color;
     folder->createdUtc = createdUtc;
     return true;
 }
@@ -1242,6 +1260,56 @@ bool VaultStorage::createFolder(const SecureKey &masterKey, const QString &name,
     }
     *folderId = folder.id;
     return true;
+}
+
+bool VaultStorage::setFolderColor(const SecureKey &masterKey,
+                                  const QString &folderId,
+                                  const QString &color,
+                                  QString *error)
+{
+    QLockFile lock(m_vaultDirectory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30000);
+    if (!lock.tryLock(LockTimeoutMs)) {
+        setError(error, QStringLiteral("The vault is busy or its storage lock is unavailable."));
+        return false;
+    }
+    if (!masterKey.isValid() || !validFileId(folderId) ||
+        (color.size() != 0 && color.size() != 7)) {
+        setError(error, QStringLiteral("The selected folder colour is invalid."));
+        return false;
+    }
+    if (!color.isEmpty()) {
+        if (color.at(0) != QLatin1Char('#')) {
+            setError(error, QStringLiteral("The selected folder colour is invalid."));
+            return false;
+        }
+        for (int i = 1; i < color.size(); ++i) {
+            const QChar ch = color.at(i);
+            if (!((ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) ||
+                  (ch >= QLatin1Char('a') && ch <= QLatin1Char('f')) ||
+                  (ch >= QLatin1Char('A') && ch <= QLatin1Char('F'))) {
+                setError(error, QStringLiteral("The selected folder colour is invalid."));
+                return false;
+            }
+        }
+    }
+
+    QList<VaultFileEntry> entries;
+    if (!loadIndex(masterKey, &entries, error))
+        return false;
+    for (VaultFolderEntry &folder : m_folders) {
+        if (folder.id != folderId)
+            continue;
+        const QString previousColor = folder.color;
+        folder.color = color.toUpper();
+        if (!saveIndex(masterKey, entries, error)) {
+            folder.color = previousColor;
+            return false;
+        }
+        return true;
+    }
+    setError(error, QStringLiteral("The selected folder no longer exists."));
+    return false;
 }
 
 /**
