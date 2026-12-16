@@ -82,11 +82,11 @@ void VideoPlaybackReader::setMaxThreadCount(int count)
 void VideoPlaybackReader::readRange(
     const QString &vaultPath, const QString &fileId, qint64 fileSize,
     qint64 offset, qint64 length, quint64 generation, QTcpSocket *socket,
-    SecureKey key, Completion completion)
+    SecureKey key, Completion completion, int priority)
 {
     m_workers.start(new PlaybackRangeTask(
         vaultPath, fileId, fileSize, offset, length, generation, socket,
-        std::move(key), std::move(completion)));
+        std::move(key), std::move(completion)), priority);
 }
 
 void VideoPlaybackReader::waitForDone()
