@@ -265,6 +265,7 @@ private:
                             bool persistThumbnail = true);
     void cancelVideoPreviews();
     void clearVideoPlayback();
+    void startPlaybackHttpFallback();
     void handlePlaybackClient(QTcpSocket *socket);
     void pumpPlaybackClient(QTcpSocket *socket);
     void finishPlaybackRange(QTcpSocket *socket, quint64 generation,
