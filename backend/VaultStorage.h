@@ -131,6 +131,9 @@ public:
     /** Rename a file by updating its authenticated encrypted-index metadata. */
     bool renameFile(const SecureKey &masterKey, const QString &fileId,
                     const QString &newName, QString *error = nullptr);
+    /** Rename a folder by updating its authenticated encrypted-index metadata. */
+    bool renameFolder(const SecureKey &masterKey, const QString &folderId,
+                      const QString &newName, QString *error = nullptr);
     /** Move a folder and its entire subtree without changing file payloads. */
     bool moveFolderToFolder(const SecureKey &masterKey, const QString &folderId,
                             const QString &parentId, QString *error = nullptr);
