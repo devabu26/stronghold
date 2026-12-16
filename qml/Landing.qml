@@ -115,6 +115,10 @@ MainView {
     property string pendingDeleteFileName: ""
     property string pendingRenameFileId: ""
     property string pendingRenameFileName: ""
+    property string pendingRenameFolderId: ""
+    property string pendingRenameFolderName: ""
+    property string folderRenameMessage: ""
+    property var folderRenameDialogObject: null
     property var renameFileDialogObject: null
     property var fileDeletionDialogObject: null
     property var folderCreationDialogObject: null
@@ -1024,7 +1028,7 @@ MainView {
         root.renameFileDialogObject = PopupUtils.open(fileRenameDialogComponent)
     }
 
-    function requestSelectedFolderColour() {
+    function requestSelectedFolderRename() {\n        if (root.selectedObjects.length !== 1 ||\n                root.selectedObjects[0].type !== "folder")\n            return\n        root.pendingRenameFolderId = root.selectedObjects[0].id\n        root.pendingRenameFolderName = root.selectedObjects[0].name\n        root.folderRenameMessage = ""\n        root.folderRenameDialogObject = PopupUtils.open(folderRenameDialogComponent)\n    }\n\n    function requestSelectedFolderColour() {
         if (root.selectedObjects.length !== 1 ||
                 root.selectedObjects[0].type !== "folder")
             return
@@ -1571,6 +1575,24 @@ MainView {
                     Accessible.name: i18n.tr("Rename")
                     onClicked: root.requestSelectedFileRename()
 
+                    Icon {
+                        anchors.centerIn: parent
+                        width: units.gu(2)
+                        height: units.gu(2)
+                        name: "edit"
+                        color: theme.palette.normal.baseText
+                    }
+                }
+                Button {
+                    Layout.minimumWidth: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(5)
+                    Layout.maximumWidth: units.gu(7)
+                    Layout.preferredHeight: units.gu(5)
+                    Layout.maximumHeight: units.gu(7)
+                    visible: root.selectedObjects.length === 1 &&
+                             root.selectedObjects[0].type === "folder"
+                    Accessible.name: i18n.tr("Rename folder")
+                    onClicked: root.requestSelectedFolderRename()
                     Icon {
                         anchors.centerIn: parent
                         width: units.gu(2)
@@ -2791,6 +2813,70 @@ MainView {
             Component.onDestruction: {
                 root.pendingDeleteObjects = []
                 root.fileDeletionDialogObject = null
+            }
+        }
+    }
+
+    // Folder names are encrypted index metadata; changing one preserves
+    // its stable ID, colour, hierarchy, descendants and contained files.
+    Component {
+        id: folderRenameDialogComponent
+
+        Dialog {
+            id: folderRenameDialog
+            title: i18n.tr("Rename folder")
+            text: i18n.tr("Choose a new name for this folder.")
+
+            TextField {
+                id: renameFolderNameField
+                width: parent.width
+                text: root.pendingRenameFolderName
+                placeholderText: i18n.tr("Folder name")
+                maximumLength: 120
+            }
+            Label {
+                width: parent.width
+                visible: root.folderRenameMessage.length > 0
+                wrapMode: Text.WordWrap
+                text: root.folderRenameMessage
+                color: theme.palette.normal.negative
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Save")
+                enabled: renameFolderNameField.text.trim().length > 0 &&
+                         renameFolderNameField.text.trim() !== root.pendingRenameFolderName
+                onClicked: {
+                    if (VaultManager.renameFolder(root.pendingRenameFolderId,
+                                                  renameFolderNameField.text.trim())) {
+                        root.showImportMessage(i18n.tr("Folder renamed."))
+                        root.clearSelection()
+                        root.pendingRenameFolderId = ""
+                        root.pendingRenameFolderName = ""
+                        root.folderRenameMessage = ""
+                        root.folderRenameDialogObject = null
+                        PopupUtils.close(folderRenameDialog)
+                    } else {
+                        root.folderRenameMessage = VaultManager.lastError
+                    }
+                }
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingRenameFolderId = ""
+                    root.pendingRenameFolderName = ""
+                    root.folderRenameMessage = ""
+                    root.folderRenameDialogObject = null
+                    PopupUtils.close(folderRenameDialog)
+                }
+            }
+            Component.onDestruction: {
+                root.pendingRenameFolderId = ""
+                root.pendingRenameFolderName = ""
+                root.folderRenameMessage = ""
+                root.folderRenameDialogObject = null
             }
         }
     }
