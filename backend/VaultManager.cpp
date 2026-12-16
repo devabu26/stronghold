@@ -812,130 +812,108 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // MediaHub needs a normal URL source. This server is bound exclusively to
     // IPv4 loopback and serves authenticated plaintext ranges on demand.
     m_playbackServer = new VideoPlaybackServer(this);
-    m_playbackServer->server()->setMaxPendingConnections(4);
-    connect(m_playbackServer->server(), &QTcpServer::newConnection, this, [this]() {
-        while (m_playbackServer->server()->hasPendingConnections()) {
-            QTcpSocket *socket = m_playbackServer->server()->nextPendingConnection();
-            if (!socket)
-                continue;
-            if (m_playbackServer->clients().size() >= 4) {
-                socket->abort();
-                socket->deleteLater();
-                continue;
+    connect(m_playbackServer, &VideoPlaybackServer::clientReadyRead,
+            this, [this](QTcpSocket *socket) {
+        handlePlaybackClient(socket);
+    });
+    connect(m_playbackServer, &VideoPlaybackServer::clientBytesWritten,
+            this, [this](QTcpSocket *socket, qint64 bytes) {
+        auto client = m_playbackServer->clients().find(socket);
+        if (client != m_playbackServer->clients().end()) {
+            client->bytesWritten += bytes;
+            ++client->bytesWrittenSignalCount;
+            client->bytesWrittenSignalBytes += bytes;
+            client->bytesWrittenSignalMaxBytes =
+                qMax(client->bytesWrittenSignalMaxBytes, bytes);
+            const qint64 elapsed = client->transferTimer.elapsed();
+            if (client->lastBytesWrittenSignalMs >= 0) {
+                const qint64 gap = elapsed - client->lastBytesWrittenSignalMs;
+                client->bytesWrittenSignalGapTotalMs += gap;
+                client->bytesWrittenSignalGapMaxMs =
+                    qMax(client->bytesWrittenSignalGapMaxMs, gap);
+                ++client->bytesWrittenSignalGapCount;
             }
-            socket->setReadBufferSize(16384);
-            ClientState clientState;
-            clientState.transferTimer.start();
-            m_playbackServer->clients().insert(socket, clientState);
-            connect(socket, &QTcpSocket::readyRead, this,
-                    [this, socket]() { handlePlaybackClient(socket); });
-            connect(socket, &QTcpSocket::bytesWritten, this,
-                    [this, socket](qint64 bytes) {
-                auto client = m_playbackServer->clients().find(socket);
-                if (client != m_playbackServer->clients().end()) {
-                    client->bytesWritten += bytes;
-                    ++client->bytesWrittenSignalCount;
-                    client->bytesWrittenSignalBytes += bytes;
-                    client->bytesWrittenSignalMaxBytes =
-                        qMax(client->bytesWrittenSignalMaxBytes, bytes);
-                    const qint64 elapsed = client->transferTimer.elapsed();
-                    if (client->lastBytesWrittenSignalMs >= 0) {
-                        const qint64 gap = elapsed - client->lastBytesWrittenSignalMs;
-                        client->bytesWrittenSignalGapTotalMs += gap;
-                        client->bytesWrittenSignalGapMaxMs =
-                            qMax(client->bytesWrittenSignalGapMaxMs, gap);
-                        ++client->bytesWrittenSignalGapCount;
-                    }
-                    client->lastBytesWrittenSignalMs = elapsed;
-                    const qint64 queued = socket->bytesToWrite();
-                    client->bytesToWriteMin = client->bytesToWriteMin < 0
-                        ? queued : qMin(client->bytesToWriteMin, queued);
-                    client->bytesToWriteMax = qMax(client->bytesToWriteMax, queued);
-                    if (elapsed - client->lastReportMs >= 1000) {
-                        const qint64 interval = elapsed - client->lastReportMs;
-                        const qint64 intervalBytes =
-                            client->bytesWritten - client->lastReportedBytes;
-                        qInfo() << "Stronghold video: stream throughput"
-                                << (intervalBytes * 1000 / qMax<qint64>(1, interval))
-                                << "bytes/s; queued" << socket->bytesToWrite()
-                                << "remaining" << client->remaining
-                                << "; decrypt avg/max ms"
-                                << (client->decryptCalls
-                                    ? client->decryptTimeMs / client->decryptCalls : 0)
-                                << client->decryptMaxMs
-                                << "calls" << client->decryptCalls
-                                << "; socket write total/max ms"
-                                << client->writeTimeMs << client->writeMaxMs
-                                << "; pump total/max ms"
-                                << client->pumpTimeMs << client->pumpMaxMs
-                                << "; queue >=6MiB ms" << client->queueHighWaterMs
-                                << "; bytesWritten events" << client->bytesWrittenSignalCount
-                                << "bytes avg/max"
-                                << (client->bytesWrittenSignalCount
-                                    ? client->bytesWrittenSignalBytes /
-                                        client->bytesWrittenSignalCount : 0)
-                                << client->bytesWrittenSignalMaxBytes
-                                << "; event gap avg/max ms"
-                                << (client->bytesWrittenSignalGapCount
-                                    ? client->bytesWrittenSignalGapTotalMs /
-                                        client->bytesWrittenSignalGapCount : 0)
-                                << client->bytesWrittenSignalGapMaxMs
-                                << "samples" << client->bytesWrittenSignalGapCount
-                                << "; bytesToWrite min/max"
-                                << client->bytesToWriteMin << client->bytesToWriteMax
-                                << "; pump callbacks" << client->pumpCallbackCount
-                                << "; socket state/error"
-                                << socket->state() << socket->errorString()
-                                << "; local write gap avg/max ms"
-                                << (client->dataWriteGapCount
-                                    ? client->dataWriteGapTotalMs / client->dataWriteGapCount : 0)
-                                << client->dataWriteGapMaxMs
-                                << "samples" << client->dataWriteGapCount;
-                        client->lastReportedBytes = client->bytesWritten;
-                        client->lastReportMs = elapsed;
-                        client->bytesWrittenSignalCount = 0;
-                        client->bytesWrittenSignalBytes = 0;
-                        client->bytesWrittenSignalMaxBytes = 0;
-                        client->bytesWrittenSignalGapTotalMs = 0;
-                        client->bytesWrittenSignalGapMaxMs = 0;
-                        client->bytesWrittenSignalGapCount = 0;
-                        client->bytesToWriteMin = -1;
-                        client->bytesToWriteMax = 0;
-                        client->pumpCallbackCount = 0;
-                        client->decryptTimeMs = 0;
-                        client->decryptMaxMs = 0;
-                        client->decryptCalls = 0;
-                        client->writeTimeMs = 0;
-                        client->writeMaxMs = 0;
-                        client->pumpTimeMs = 0;
-                        client->pumpMaxMs = 0;
-                        client->queueHighWaterMs = 0;
-                        client->dataWriteGapTotalMs = 0;
-                        client->dataWriteGapMaxMs = 0;
-                        client->dataWriteGapCount = 0;
-                    }
-                }
-                pumpPlaybackClient(socket);
-            });
-            connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
-                const auto client = m_playbackServer->clients().constFind(socket);
-                if (client != m_playbackServer->clients().constEnd()) {
-                    qInfo() << "Stronghold video: HTTP disconnect"
-                            << "offset" << client->offset
-                            << "remaining" << client->remaining
-                            << "Qt bytesWritten" << client->bytesWritten
-                            << "socket state/error" << socket->state()
-                            << socket->errorString();
-                }
-                m_playbackServer->clients().remove(socket);
-                socket->deleteLater();
-            });
-            // Do not let an incomplete local request hold a client slot forever.
-            QTimer::singleShot(5000, socket, [this, socket]() {
-                const auto client = m_playbackServer->clients().constFind(socket);
-                if (client != m_playbackServer->clients().constEnd() && !client->headersSent)
-                    socket->abort();
-            });
+            client->lastBytesWrittenSignalMs = elapsed;
+            const qint64 queued = socket->bytesToWrite();
+            client->bytesToWriteMin = client->bytesToWriteMin < 0
+                ? queued : qMin(client->bytesToWriteMin, queued);
+            client->bytesToWriteMax = qMax(client->bytesToWriteMax, queued);
+            if (elapsed - client->lastReportMs >= 1000) {
+                const qint64 interval = elapsed - client->lastReportMs;
+                const qint64 intervalBytes =
+                    client->bytesWritten - client->lastReportedBytes;
+                qInfo() << "Stronghold video: stream throughput"
+                        << (intervalBytes * 1000 / qMax<qint64>(1, interval))
+                        << "bytes/s; queued" << socket->bytesToWrite()
+                        << "remaining" << client->remaining
+                        << "; decrypt avg/max ms"
+                        << (client->decryptCalls
+                            ? client->decryptTimeMs / client->decryptCalls : 0)
+                        << client->decryptMaxMs
+                        << "calls" << client->decryptCalls
+                        << "; socket write total/max ms"
+                        << client->writeTimeMs << client->writeMaxMs
+                        << "; pump total/max ms"
+                        << client->pumpTimeMs << client->pumpMaxMs
+                        << "; queue >=6MiB ms" << client->queueHighWaterMs
+                        << "; bytesWritten events" << client->bytesWrittenSignalCount
+                        << "bytes avg/max"
+                        << (client->bytesWrittenSignalCount
+                            ? client->bytesWrittenSignalBytes /
+                                client->bytesWrittenSignalCount : 0)
+                        << client->bytesWrittenSignalMaxBytes
+                        << "; event gap avg/max ms"
+                        << (client->bytesWrittenSignalGapCount
+                            ? client->bytesWrittenSignalGapTotalMs /
+                                client->bytesWrittenSignalGapCount : 0)
+                        << client->bytesWrittenSignalGapMaxMs
+                        << "samples" << client->bytesWrittenSignalGapCount
+                        << "; bytesToWrite min/max"
+                        << client->bytesToWriteMin << client->bytesToWriteMax
+                        << "; pump callbacks" << client->pumpCallbackCount
+                        << "; socket state/error"
+                        << socket->state() << socket->errorString()
+                        << "; local write gap avg/max ms"
+                        << (client->dataWriteGapCount
+                            ? client->dataWriteGapTotalMs / client->dataWriteGapCount : 0)
+                        << client->dataWriteGapMaxMs
+                        << "samples" << client->dataWriteGapCount;
+                client->lastReportedBytes = client->bytesWritten;
+                client->lastReportMs = elapsed;
+                client->bytesWrittenSignalCount = 0;
+                client->bytesWrittenSignalBytes = 0;
+                client->bytesWrittenSignalMaxBytes = 0;
+                client->bytesWrittenSignalGapTotalMs = 0;
+                client->bytesWrittenSignalGapMaxMs = 0;
+                client->bytesWrittenSignalGapCount = 0;
+                client->bytesToWriteMin = -1;
+                client->bytesToWriteMax = 0;
+                client->pumpCallbackCount = 0;
+                client->decryptTimeMs = 0;
+                client->decryptMaxMs = 0;
+                client->decryptCalls = 0;
+                client->writeTimeMs = 0;
+                client->writeMaxMs = 0;
+                client->pumpTimeMs = 0;
+                client->pumpMaxMs = 0;
+                client->queueHighWaterMs = 0;
+                client->dataWriteGapTotalMs = 0;
+                client->dataWriteGapMaxMs = 0;
+                client->dataWriteGapCount = 0;
+            }
+        }
+        pumpPlaybackClient(socket);
+    });
+    connect(m_playbackServer, &VideoPlaybackServer::clientDisconnected,
+            this, [this](QTcpSocket *socket) {
+        const auto client = m_playbackServer->clients().constFind(socket);
+        if (client != m_playbackServer->clients().constEnd()) {
+            qInfo() << "Stronghold video: HTTP disconnect"
+                    << "offset" << client->offset
+                    << "remaining" << client->remaining
+                    << "Qt bytesWritten" << client->bytesWritten
+                    << "socket state/error" << socket->state()
+                    << socket->errorString();
         }
     });
     m_playbackPlayer->setVolume(100);
