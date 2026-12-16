@@ -449,8 +449,7 @@ private:
         m_prefetchQueued.insert(offset, generation);
 
         auto *task = QRunnable::create(
-            [this, generation, offset, length, fileId,
-             fileSize, key]() {
+            [this, generation, offset, length, key]() {
                 QByteArray plaintext;
                 QString error;
                 QElapsedTimer timer;
