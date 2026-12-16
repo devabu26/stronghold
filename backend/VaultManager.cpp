@@ -759,6 +759,20 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     // Keep authenticated video range reads in their dedicated component.
     // Two workers allow bounded read-ahead while limiting concurrent vault I/O.
     m_playbackReader.setMaxThreadCount(2);
+
+    // Qt selects a media service using the requested feature flags. This
+    // short-lived probe asks the Ubuntu Touch backend for a service that
+    // supports both QIODevice streams and the video surface used by VideoOutput.
+    // It does not change the active player or the existing HTTP playback path.
+    {
+        QMediaPlayer streamPlaybackProbe(
+            nullptr, QMediaPlayer::StreamPlayback | QMediaPlayer::VideoSurface);
+        qInfo() << "Stronghold media capability:"
+                << "StreamPlayback + VideoSurface availability"
+                << static_cast<int>(streamPlaybackProbe.availability())
+                << "error" << static_cast<int>(streamPlaybackProbe.error())
+                << streamPlaybackProbe.errorString();
+    }
     // Two workers improve preview throughput while bounding concurrent memory use.
     m_filePreviewPool.setMaxThreadCount(2);
     // Only one integrity scan runs at a time; imports are already serialised.
