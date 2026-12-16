@@ -297,9 +297,9 @@ private:
     {
         for (auto it = m_prefetchedRecords.begin();
              it != m_prefetchedRecords.end(); ++it) {
-            if (!it.value().isEmpty())
-                sodium_memzero(it.value().data(),
-                               static_cast<size_t>(it.value().size()));
+            if (it.value() && !it.value()->isEmpty())
+                sodium_memzero(it.value()->data(),
+                               static_cast<size_t>(it.value()->size()));
         }
         m_prefetchedRecords.clear();
         m_prefetchErrors.clear();
@@ -325,7 +325,8 @@ private:
         QMutexLocker locker(&m_prefetchMutex);
         const quint64 generation = m_prefetchGeneration;
         if (m_prefetchedRecords.contains(offset) ||
-            m_prefetchQueued.value(offset, 0) == generation)
+            (m_prefetchQueued.contains(offset) &&
+             m_prefetchQueued.value(offset) == generation))
             return;
         if (m_prefetchedRecords.size() + m_prefetchQueued.size()
             >= MaximumPrefetchedRecords)
@@ -363,7 +364,8 @@ private:
                 const qint64 elapsed = timer.elapsed();
 
                 QMutexLocker resultLocker(&m_prefetchMutex);
-                if (m_prefetchQueued.value(offset, 0) == generation)
+                if (m_prefetchQueued.contains(offset) &&
+                    m_prefetchQueued.value(offset) == generation)
                     m_prefetchQueued.remove(offset);
 
                 if (generation == m_prefetchGeneration) {
@@ -372,11 +374,12 @@ private:
                         // bounded queue while this task was running.
                         if (m_prefetchedRecords.size()
                             < MaximumPrefetchedRecords) {
-                            m_prefetchedRecords.insert(offset,
-                                                       std::move(plaintext));
+                            m_prefetchedRecords.insert(
+                                offset, std::make_shared<QByteArray>(
+                                    std::move(plaintext)));
                             qInfo() << "Stronghold video: asynchronous record ready"
                                     << "offset" << offset
-                                    << "bytes" << m_prefetchedRecords.value(offset).size()
+                                    << "bytes" << m_prefetchedRecords.value(offset)->size()
                                     << "queued" << m_prefetchQueued.size()
                                     << "decrypt ms" << elapsed;
                         } else if (!plaintext.isEmpty()) {
@@ -407,10 +410,12 @@ private:
     {
         QMutexLocker locker(&m_prefetchMutex);
         const quint64 generation = m_prefetchGeneration;
-        if (m_prefetchQueued.value(offset, 0) == generation) {
+        if (m_prefetchQueued.contains(offset) &&
+            m_prefetchQueued.value(offset) == generation) {
             QElapsedTimer waitTimer;
             waitTimer.start();
-            while (m_prefetchQueued.value(offset, 0) == generation)
+            while (m_prefetchQueued.contains(offset) &&
+                   m_prefetchQueued.value(offset) == generation)
                 m_prefetchCondition.wait(&m_prefetchMutex);
             if (waitTimer.elapsed() > 1)
                 qInfo() << "Stronghold video: waited for read-ahead"
@@ -419,7 +424,7 @@ private:
 
         auto ready = m_prefetchedRecords.find(offset);
         if (ready != m_prefetchedRecords.end()) {
-            *record = std::move(ready.value());
+            *record = std::move(*ready.value());
             m_prefetchedRecords.erase(ready);
             return true;
         }
@@ -450,7 +455,7 @@ private:
     QThreadPool m_prefetchPool;
     QMutex m_prefetchMutex;
     QWaitCondition m_prefetchCondition;
-    QHash<qint64, QByteArray> m_prefetchedRecords;
+    QHash<qint64, std::shared_ptr<QByteArray>> m_prefetchedRecords;
     QHash<qint64, quint64> m_prefetchQueued;
     QHash<qint64, QString> m_prefetchErrors;
     quint64 m_prefetchGeneration = 0;
