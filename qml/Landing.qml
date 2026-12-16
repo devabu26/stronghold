@@ -62,6 +62,9 @@ MainView {
     property string pendingFolderColourId: ""
     property string folderColourMessage: ""
     property var folderColourDialogObject: null
+    property string pendingArchiveFolderId: ""
+    property string pendingArchiveFolderName: ""
+    property var folderArchiveDialogObject: null
     // Fixed, safe palette: only these opaque colours can be saved as metadata.
     property var vaultHeaderPalette: ["#00BCD4", "#2196F3", "#3F51B5",
         "#673AB7", "#E91E63", "#F44336", "#FF9800", "#4CAF50", "#607D8B"]
@@ -1047,6 +1050,33 @@ MainView {
         root.folderColourDialogObject = PopupUtils.open(folderColourDialogComponent)
     }
 
+    function requestSelectedFolderArchive() {
+        if (root.selectedObjects.length !== 1 ||
+                root.selectedObjects[0].type !== "folder")
+            return
+        root.pendingArchiveFolderId = root.selectedObjects[0].id
+        root.pendingArchiveFolderName = root.selectedObjects[0].name
+        root.folderArchiveDialogObject = PopupUtils.open(folderArchiveDialogComponent)
+    }
+
+    function downloadSelectedFolderArchive(format) {
+        var prepared = VaultManager.prepareFolderArchiveForContentHub(
+                    root.pendingArchiveFolderId, format)
+        if (!prepared || prepared.length !== 1) {
+            root.showImportMessage(VaultManager.lastError)
+            return
+        }
+        root.pendingExportItems = prepared
+        root.folderArchiveImport = false
+        root.importFolderId = ""
+        root.folderArchiveDialogObject = null
+        PopupUtils.close(folderArchiveDialogObject)
+        root.pendingArchiveFolderId = ""
+        root.pendingArchiveFolderName = ""
+        root.openContentPicker(ContentType.All, true)
+        root.clearSelection()
+    }
+
     function requestSelectedObjectsMove() {
         root.importMessage = ""
         root.pendingMoveObjects = root.selectedObjects.slice(0)
@@ -1676,6 +1706,24 @@ MainView {
                             color: theme.palette.normal.background
                             z: 1
                         }
+                    }
+                }
+                Button {
+                    Layout.minimumWidth: units.gu(3.5)
+                    Layout.preferredWidth: units.gu(5)
+                    Layout.maximumWidth: units.gu(7)
+                    Layout.preferredHeight: units.gu(5)
+                    Layout.maximumHeight: units.gu(7)
+                    visible: root.selectedObjects.length === 1 &&
+                             root.selectedObjects[0].type === "folder"
+                    Accessible.name: i18n.tr("Download folder as ZIP or TAR")
+                    onClicked: root.requestSelectedFolderArchive()
+                    Icon {
+                        anchors.centerIn: parent
+                        width: units.gu(2)
+                        height: units.gu(2)
+                        name: "archive"
+                        color: theme.palette.normal.baseText
                     }
                 }
                 Button {
@@ -2610,6 +2658,43 @@ MainView {
             }
             Component.onCompleted: folderNameField.forceActiveFocus()
             Component.onDestruction: root.folderCreationDialogObject = null
+        }
+    }
+
+    Component {
+        id: folderArchiveDialogComponent
+
+        Dialog {
+            id: folderArchiveDialog
+            title: i18n.tr("Download folder")
+            text: i18n.tr("Choose an archive format for %1 and all its contents.")
+                    .arg(root.pendingArchiveFolderName)
+
+            Button {
+                width: parent.width
+                text: i18n.tr("Download as ZIP")
+                onClicked: root.downloadSelectedFolderArchive("zip")
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Download as TAR")
+                onClicked: root.downloadSelectedFolderArchive("tar")
+            }
+            Button {
+                width: parent.width
+                text: i18n.tr("Cancel")
+                onClicked: {
+                    root.pendingArchiveFolderId = ""
+                    root.pendingArchiveFolderName = ""
+                    root.folderArchiveDialogObject = null
+                    PopupUtils.close(folderArchiveDialog)
+                }
+            }
+            Component.onDestruction: {
+                root.pendingArchiveFolderId = ""
+                root.pendingArchiveFolderName = ""
+                root.folderArchiveDialogObject = null
+            }
         }
     }
 
