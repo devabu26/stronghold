@@ -163,7 +163,7 @@ public:
     Q_INVOKABLE bool moveFileToFolder(const QString &fileId, const QString &folderId);
     /** Rename one file in the currently unlocked vault. */
     Q_INVOKABLE bool renameFile(const QString &fileId, const QString &newName);
-    Q_INVOKABLE bool moveFolderToFolder(const QString &folderId, const QString &parentId);
+    Q_INVOKABLE bool renameFolder(const QString &folderId, const QString &newName);\n    Q_INVOKABLE bool moveFolderToFolder(const QString &folderId, const QString &parentId);
     Q_INVOKABLE bool removeFolder(const QString &folderId);
 
     /** Return a small, transient JPEG data URL for a stored photo; never writes plaintext to disk. */
