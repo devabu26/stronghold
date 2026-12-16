@@ -268,6 +268,7 @@ private:
     void startPlaybackHttpFallback();
     void handlePlaybackClient(QTcpSocket *socket);
     void pumpPlaybackClient(QTcpSocket *socket);
+    void drainPlaybackClient(QTcpSocket *socket);
     void finishPlaybackRange(QTcpSocket *socket, quint64 generation,
                              qint64 requestedOffset,
                              const std::shared_ptr<PlaybackPlaintext> &plaintext,
