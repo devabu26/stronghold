@@ -88,6 +88,8 @@ class VaultManager final : public QObject
     Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(bool playbackUsingHttpFallback READ playbackUsingHttpFallback NOTIFY playbackTransportChanged)
+    Q_PROPERTY(QVariantMap playbackDiagnostics READ playbackDiagnostics NOTIFY playbackDiagnosticsChanged)
+    Q_PROPERTY(bool playbackDiagnosticsEnabled READ playbackDiagnosticsEnabled NOTIFY playbackDiagnosticsChanged)
     Q_PROPERTY(QMediaPlayer* playbackPlayer READ playbackPlayer CONSTANT)
     Q_PROPERTY(QObject* playbackVideoSource READ playbackVideoSource CONSTANT)
     Q_PROPERTY(QMediaPlayer* previewPlayer READ previewPlayer CONSTANT)
@@ -116,6 +118,8 @@ public:
     QVariantList folders() const;
     QString lastError() const;
     bool playbackUsingHttpFallback() const;
+    QVariantMap playbackDiagnostics() const;
+    bool playbackDiagnosticsEnabled() const;
     QMediaPlayer *playbackPlayer() const;
     QObject *playbackVideoSource() const;
     QMediaPlayer *previewPlayer() const;
@@ -195,6 +199,8 @@ public:
     Q_INVOKABLE void stopVideoPlayback();
     Q_INVOKABLE void toggleVideoPlayback();
     Q_INVOKABLE void seekVideoPlayback(qint64 positionMs);
+    /** Enable decoded-frame instrumentation only while the diagnostic panel is open. */
+    Q_INVOKABLE void setPlaybackDiagnosticsEnabled(bool enabled);
 
     /** Import a local source file into encrypted storage; the original is never deleted. */
     Q_INVOKABLE bool importFile(const QString &sourcePath,
@@ -246,6 +252,7 @@ signals:
     void foldersChanged();
     void lastErrorChanged();
     void playbackTransportChanged();
+    void playbackDiagnosticsChanged();
     void vaultCreated();
     void videoPreviewReady(const QString &fileId, const QString &dataUrl);
     void filePreviewReady(const QString &fileId, const QString &kind, const QString &dataUrl);
@@ -354,6 +361,16 @@ private:
     qint64 m_playbackPtsGapMaxUs = 0;
     qint64 m_playbackPtsGapCount = 0;
     qint64 m_playbackPtsDiscontinuities = 0;
+    bool m_playbackDiagnosticsEnabled = false;
+    int m_playbackBufferPercent = 0;
+    int m_playbackDiagnosticFrameRate = 0;
+    qint64 m_playbackDiagnosticArrivalGapAverageMs = 0;
+    qint64 m_playbackDiagnosticArrivalGapMaximumMs = 0;
+    qint64 m_playbackDiagnosticPtsGapAverageUs = 0;
+    qint64 m_playbackDiagnosticPtsGapMaximumUs = 0;
+    qint64 m_playbackDiagnosticPtsDiscontinuities = 0;
+    int m_playbackDiagnosticFrameWidth = 0;
+    int m_playbackDiagnosticFrameHeight = 0;
     VideoPlaybackServer *m_playbackServer = nullptr;
     // Dedicated workers authenticate and decrypt bounded video ranges.
     VideoPlaybackReader m_playbackReader;
