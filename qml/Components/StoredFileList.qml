@@ -322,7 +322,8 @@ ColumnLayout {
                     Layout.preferredWidth: units.gu(3.5)
                     Layout.preferredHeight: units.gu(3.5)
                     name: "folder"
-                    color: theme.palette.normal.baseText
+                    color: modelData.color && modelData.color.length > 0
+                           ? modelData.color : theme.palette.normal.baseText
                 }
 
                 Label {
