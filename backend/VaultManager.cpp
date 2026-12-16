@@ -811,14 +811,14 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     m_playbackVideoSource = new VideoOutputSource(m_playbackPlayer, this);
     // MediaHub needs a normal URL source. This server is bound exclusively to
     // IPv4 loopback and serves authenticated plaintext ranges on demand.
-    m_playbackServer = new QTcpServer(this);
-    m_playbackServer->setMaxPendingConnections(4);
-    connect(m_playbackServer, &QTcpServer::newConnection, this, [this]() {
-        while (m_playbackServer->hasPendingConnections()) {
-            QTcpSocket *socket = m_playbackServer->nextPendingConnection();
+    m_playbackServer = new VideoPlaybackServer(this);
+    m_playbackServer->server()->setMaxPendingConnections(4);
+    connect(m_playbackServer->server(), &QTcpServer::newConnection, this, [this]() {
+        while (m_playbackServer->server()->hasPendingConnections()) {
+            QTcpSocket *socket = m_playbackServer->server()->nextPendingConnection();
             if (!socket)
                 continue;
-            if (m_playbackClients.size() >= 4) {
+            if (m_playbackServer->clients().size() >= 4) {
                 socket->abort();
                 socket->deleteLater();
                 continue;
@@ -826,13 +826,13 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             socket->setReadBufferSize(16384);
             PlaybackClientState clientState;
             clientState.transferTimer.start();
-            m_playbackClients.insert(socket, clientState);
+            m_playbackServer->clients().insert(socket, clientState);
             connect(socket, &QTcpSocket::readyRead, this,
                     [this, socket]() { handlePlaybackClient(socket); });
             connect(socket, &QTcpSocket::bytesWritten, this,
                     [this, socket](qint64 bytes) {
-                auto client = m_playbackClients.find(socket);
-                if (client != m_playbackClients.end()) {
+                auto client = m_playbackServer->clients().find(socket);
+                if (client != m_playbackServer->clients().end()) {
                     client->bytesWritten += bytes;
                     ++client->bytesWrittenSignalCount;
                     client->bytesWrittenSignalBytes += bytes;
@@ -918,8 +918,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                 pumpPlaybackClient(socket);
             });
             connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
-                const auto client = m_playbackClients.constFind(socket);
-                if (client != m_playbackClients.constEnd()) {
+                const auto client = m_playbackServer->clients().constFind(socket);
+                if (client != m_playbackServer->clients().constEnd()) {
                     qInfo() << "Stronghold video: HTTP disconnect"
                             << "offset" << client->offset
                             << "remaining" << client->remaining
@@ -927,13 +927,13 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                             << "socket state/error" << socket->state()
                             << socket->errorString();
                 }
-                m_playbackClients.remove(socket);
+                m_playbackServer->clients().remove(socket);
                 socket->deleteLater();
             });
             // Do not let an incomplete local request hold a client slot forever.
             QTimer::singleShot(5000, socket, [this, socket]() {
-                const auto client = m_playbackClients.constFind(socket);
-                if (client != m_playbackClients.constEnd() && !client->headersSent)
+                const auto client = m_playbackServer->clients().constFind(socket);
+                if (client != m_playbackServer->clients().constEnd() && !client->headersSent)
                     socket->abort();
             });
         }
@@ -3139,18 +3139,9 @@ void VaultManager::clearVideoPlayback()
         m_playbackPlayer->setMedia(QMediaContent());
     }
 
+    // Stop the private endpoint and wipe all per-client cached plaintext.
     if (m_playbackServer)
-        m_playbackServer->close();
-    const QList<QTcpSocket *> clients = m_playbackClients.keys();
-    // Dropping each client's readyRanges releases PlaybackPlaintext owners;
-    // their destructors sodium_memzero the cached plaintext immediately.
-    m_playbackClients.clear();
-    for (QTcpSocket *socket : clients) {
-        if (socket) {
-            socket->abort();
-            socket->deleteLater();
-        }
-    }
+        m_playbackServer->stop();
 
     if (!m_playbackToken.isEmpty())
         sodium_memzero(m_playbackToken.data(),
@@ -3163,8 +3154,8 @@ void VaultManager::clearVideoPlayback()
 
 void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 {
-    auto it = m_playbackClients.find(socket);
-    if (it == m_playbackClients.end() || it->headersSent)
+    auto it = m_playbackServer->clients().find(socket);
+    if (it == m_playbackServer->clients().end() || it->headersSent)
         return;
 
     it->request.append(socket->readAll());
@@ -3317,8 +3308,8 @@ void VaultManager::handlePlaybackClient(QTcpSocket *socket)
 
 void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 {
-    auto it = m_playbackClients.find(socket);
-    if (it == m_playbackClients.end() || !it->headersSent ||
+    auto it = m_playbackServer->clients().find(socket);
+    if (it == m_playbackServer->clients().end() || !it->headersSent ||
         socket->state() != QAbstractSocket::ConnectedState)
         return;
 
@@ -3406,8 +3397,8 @@ void VaultManager::finishPlaybackRange(
 {
     if (generation != m_playbackGeneration)
         return;
-    auto it = m_playbackClients.find(socket);
-    if (it == m_playbackClients.end())
+    auto it = m_playbackServer->clients().find(socket);
+    if (it == m_playbackServer->clients().end())
         return;
     it->pendingReadOffsets.remove(requestedOffset);
 
@@ -3771,16 +3762,9 @@ void VaultManager::finishVideoPreview(const QString &dataUrl, bool persistThumbn
     m_videoPlayer->setMedia(QMediaContent());
     // Stop accepting requests before wiping the preview's bearer token and
     // decrypted bytes. Preview and full playback never share the endpoint.
+    // Stop the private endpoint and wipe all per-client cached plaintext.
     if (m_playbackServer)
-        m_playbackServer->close();
-    const QList<QTcpSocket *> previewClients = m_playbackClients.keys();
-    m_playbackClients.clear();
-    for (QTcpSocket *socket : previewClients) {
-        if (socket) {
-            socket->abort();
-            socket->deleteLater();
-        }
-    }
+        m_playbackServer->stop();
     if (!m_playbackToken.isEmpty())
         sodium_memzero(m_playbackToken.data(),
                        static_cast<size_t>(m_playbackToken.size()));
@@ -3805,16 +3789,9 @@ void VaultManager::cancelVideoPreviews()
     m_videoPlayer->setMedia(QMediaContent());
     // Stop accepting requests before wiping the preview's bearer token and
     // decrypted bytes. Preview and full playback never share the endpoint.
+    // Stop the private endpoint and wipe all per-client cached plaintext.
     if (m_playbackServer)
-        m_playbackServer->close();
-    const QList<QTcpSocket *> previewClients = m_playbackClients.keys();
-    m_playbackClients.clear();
-    for (QTcpSocket *socket : previewClients) {
-        if (socket) {
-            socket->abort();
-            socket->deleteLater();
-        }
-    }
+        m_playbackServer->stop();
     if (!m_playbackToken.isEmpty())
         sodium_memzero(m_playbackToken.data(),
                        static_cast<size_t>(m_playbackToken.size()));
