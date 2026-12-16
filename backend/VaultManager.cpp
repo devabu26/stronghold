@@ -987,12 +987,19 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     connect(m_playbackPlayer,
             QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error),
             this, [this](QMediaPlayer::Error error) {
+        qWarning() << "Stronghold video: media backend error"
+                   << "error" << static_cast<int>(error)
+                   << "error string" << m_playbackPlayer->errorString()
+                   << "media status" << m_playbackPlayer->mediaStatus()
+                   << "state" << m_playbackPlayer->state()
+                   << "position" << m_playbackPlayer->position()
+                   << "duration" << m_playbackPlayer->duration()
+                   << "HTTP fallback active" << m_playbackHttpFallbackActive
+                   << "stream device active" << (m_playbackStreamDevice != nullptr);
         if (!m_playbackStreamDevice || m_playbackHttpFallbackActive ||
             m_playbackHttpUrl.isEmpty() || m_activePlaybackFileId.isEmpty())
             return;
-        qWarning() << "Stronghold video: QIODevice stream failed; falling back to HTTP"
-                   << "error" << static_cast<int>(error)
-                   << m_playbackPlayer->errorString();
+        qWarning() << "Stronghold video: QIODevice stream failed; falling back to HTTP";
         m_playbackPlayer->stop();
         m_playbackPlayer->setMedia(QMediaContent());
         delete m_playbackStreamDevice;
