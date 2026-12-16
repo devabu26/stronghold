@@ -183,7 +183,11 @@ Item {
                 }
             }
             Label { text: "Source: " + (root.diagnosticValues.transport || "—"); color: "white"; fontSize: "small" }
-            Label { text: "Buffer: " + (root.diagnosticValues.bufferPercent || 0) + "%"; color: "white"; fontSize: "small" }
+            Label { text: "Backend buffer: " + (root.diagnosticValues.backendBufferPercent >= 0 ? root.diagnosticValues.backendBufferPercent + "%" : "not reported"); color: "white"; fontSize: "small" }
+            Label { text: "Stronghold read-ahead: " + Math.round((root.diagnosticValues.readAheadBytes || 0) / 1024) + " KiB ready"; color: "white"; fontSize: "small" }
+            Label { text: "Decrypting / ready records: " + (root.diagnosticValues.readAheadPendingRecords || 0) + " / " + (root.diagnosticValues.readAheadReadyRecords || 0); color: "white"; fontSize: "small" }
+            Label { text: "Adaptive target: " + Math.round((root.diagnosticValues.readAheadTargetBytes || 0) / 1024) + " KiB"; color: "white"; fontSize: "small" }
+            Label { text: "HTTP socket queue: " + Math.round((root.diagnosticValues.httpSocketQueuedBytes || 0) / 1024) + " KiB"; color: "white"; fontSize: "small" }
             Label { text: "Decoded frames: " + (root.diagnosticValues.frameRate || 0) + " FPS"; color: "white"; fontSize: "small" }
             Label { text: "Frame arrival gap avg/max: " + (root.diagnosticValues.arrivalGapAverageMs || 0) + " / " + (root.diagnosticValues.arrivalGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
             Label { text: "PTS gap avg/max: " + (root.diagnosticValues.ptsGapAverageUs || 0) + " / " + (root.diagnosticValues.ptsGapMaximumUs || 0) + " µs"; color: "white"; fontSize: "small" }
