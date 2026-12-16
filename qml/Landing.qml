@@ -1670,8 +1670,7 @@ MainView {
                             return selectedColor.length > 0
                                     ? selectedColor : theme.palette.normal.baseText
                         }
-                        border.width: 1
-                        border.color: theme.palette.normal.background
+
                     }
                 }
                 Button {
