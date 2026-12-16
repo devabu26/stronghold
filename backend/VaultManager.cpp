@@ -393,7 +393,6 @@ private:
             return;
         }
 
-        const QString vaultPath = m_vaultPath;
         const QString fileId = m_fileId;
         const qint64 fileSize = m_plaintextSize;
         const qint64 length = qMin(RecordBytes, fileSize - offset);
@@ -404,7 +403,7 @@ private:
         m_prefetchQueued.insert(offset, generation);
 
         auto *task = QRunnable::create(
-            [this, generation, offset, length, vaultPath, fileId,
+            [this, generation, offset, length, fileId,
              fileSize, key]() {
                 QByteArray plaintext;
                 QString error;
