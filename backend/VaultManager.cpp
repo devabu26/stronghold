@@ -145,11 +145,32 @@ public:
         }
         const bool result = QIODevice::seek(position);
         if (result) {
-            QMutexLocker locker(&m_prefetchMutex);
-            ++m_prefetchGeneration;
-            wipePrefetchedLocked();
-            m_prefetchPending = false;
-            m_prefetchCondition.wakeAll();
+            {
+                QMutexLocker locker(&m_prefetchMutex);
+                ++m_prefetchGeneration;
+                wipePrefetchedLocked();
+                m_prefetchQueued.clear();
+                m_prefetchCondition.wakeAll();
+            }
+            // Drop obsolete queued tasks so the new seek target is not left
+            // behind speculative reads from the previous playback position.
+            m_prefetchPool.clear();
+
+            constexpr qint64 RecordBytes = 1024 * 1024;
+            if (position < m_plaintextSize) {
+                const qint64 targetRecord =
+                    (position / RecordBytes) * RecordBytes;
+                const bool targetIsCached =
+                    m_cacheOffset >= 0 &&
+                    targetRecord == m_cacheOffset;
+                const qint64 firstNeeded = targetIsCached
+                    ? m_cacheOffset + RecordBytes : targetRecord;
+                schedulePrefetchAhead(firstNeeded);
+                qInfo() << "Stronghold video: prioritised seek read-ahead"
+                        << "position" << position
+                        << "target record" << targetRecord
+                        << "cached" << targetIsCached;
+            }
         }
         qInfo() << "Stronghold video: QIODevice seek"
                 << "from" << previous << "to" << position
@@ -234,7 +255,7 @@ protected:
                         << "offset" << m_cacheOffset
                         << "bytes" << m_cache.size()
                         << "decrypt ms" << timer.elapsed();
-                schedulePrefetch(m_cacheOffset + RecordBytes);
+                schedulePrefetchAhead(m_cacheOffset + RecordBytes);
             }
 
             const qint64 withinRecord = absoluteOffset - m_cacheOffset;
@@ -270,14 +291,29 @@ protected:
     }
 
 private:
+    static constexpr int MaximumPrefetchedRecords = 2;
+
     void wipePrefetchedLocked()
     {
-        if (!m_prefetched.isEmpty())
-            sodium_memzero(m_prefetched.data(),
-                           static_cast<size_t>(m_prefetched.size()));
-        m_prefetched.clear();
-        m_prefetchedOffset = -1;
-        m_prefetchError.clear();
+        for (auto it = m_prefetchedRecords.begin();
+             it != m_prefetchedRecords.end(); ++it) {
+            if (!it.value().isEmpty())
+                sodium_memzero(it.value().data(),
+                               static_cast<size_t>(it.value().size()));
+        }
+        m_prefetchedRecords.clear();
+        m_prefetchErrors.clear();
+    }
+
+    void schedulePrefetchAhead(qint64 firstOffset)
+    {
+        constexpr qint64 RecordBytes = 1024 * 1024;
+        for (int i = 0; i < MaximumPrefetchedRecords; ++i) {
+            const qint64 offset = firstOffset + (i * RecordBytes);
+            if (offset >= m_plaintextSize)
+                break;
+            schedulePrefetch(offset);
+        }
     }
 
     void schedulePrefetch(qint64 offset)
@@ -287,7 +323,12 @@ private:
             return;
 
         QMutexLocker locker(&m_prefetchMutex);
-        if (m_prefetchPending || m_prefetchedOffset == offset)
+        const quint64 generation = m_prefetchGeneration;
+        if (m_prefetchedRecords.contains(offset) ||
+            m_prefetchQueued.value(offset, 0) == generation)
+            return;
+        if (m_prefetchedRecords.size() + m_prefetchQueued.size()
+            >= MaximumPrefetchedRecords)
             return;
 
         SecureKey workerKey;
@@ -298,7 +339,6 @@ private:
             return;
         }
 
-        const quint64 generation = m_prefetchGeneration;
         const QString vaultPath = m_vaultPath;
         const QString fileId = m_fileId;
         const qint64 fileSize = m_plaintextSize;
@@ -307,8 +347,7 @@ private:
         // requires a copyable target. Keep the move-only guarded key in a
         // shared owner captured by the task.
         const auto key = std::make_shared<SecureKey>(std::move(workerKey));
-        m_prefetchPending = true;
-        m_prefetchRequestedOffset = offset;
+        m_prefetchQueued.insert(offset, generation);
 
         auto *task = QRunnable::create(
             [this, generation, offset, length, vaultPath, fileId,
@@ -324,33 +363,41 @@ private:
                 const qint64 elapsed = timer.elapsed();
 
                 QMutexLocker resultLocker(&m_prefetchMutex);
-                if (generation == m_prefetchGeneration &&
-                    m_prefetchPending &&
-                    m_prefetchRequestedOffset == offset) {
+                if (m_prefetchQueued.value(offset, 0) == generation)
+                    m_prefetchQueued.remove(offset);
+
+                if (generation == m_prefetchGeneration) {
                     if (ok) {
-                        wipePrefetchedLocked();
-                        m_prefetched = std::move(plaintext);
-                        m_prefetchedOffset = offset;
-                        qInfo() << "Stronghold video: asynchronous record ready"
-                                << "offset" << offset
-                                << "bytes" << m_prefetched.size()
-                                << "decrypt ms" << elapsed;
+                        // A seek or a newer request may have filled the
+                        // bounded queue while this task was running.
+                        if (m_prefetchedRecords.size()
+                            < MaximumPrefetchedRecords) {
+                            m_prefetchedRecords.insert(offset,
+                                                       std::move(plaintext));
+                            qInfo() << "Stronghold video: asynchronous record ready"
+                                    << "offset" << offset
+                                    << "bytes" << m_prefetchedRecords.value(offset).size()
+                                    << "queued" << m_prefetchQueued.size()
+                                    << "decrypt ms" << elapsed;
+                        } else if (!plaintext.isEmpty()) {
+                            sodium_memzero(plaintext.data(),
+                                          static_cast<size_t>(plaintext.size()));
+                        }
                     } else {
                         if (!plaintext.isEmpty())
                             sodium_memzero(plaintext.data(),
                                           static_cast<size_t>(plaintext.size()));
-                        m_prefetchError = error.isEmpty()
+                        m_prefetchErrors.insert(offset, error.isEmpty()
                             ? QStringLiteral("Asynchronous authenticated video read was incomplete.")
-                            : error;
+                            : error);
                         qWarning() << "Stronghold video: asynchronous record read failed"
-                                   << "offset" << offset << m_prefetchError;
+                                   << "offset" << offset << error;
                     }
-                    m_prefetchPending = false;
-                    m_prefetchCondition.wakeAll();
                 } else if (!plaintext.isEmpty()) {
                     sodium_memzero(plaintext.data(),
                                   static_cast<size_t>(plaintext.size()));
                 }
+                m_prefetchCondition.wakeAll();
             });
         task->setAutoDelete(true);
         m_prefetchPool.start(task);
@@ -359,26 +406,29 @@ private:
     bool takePrefetchedRecord(qint64 offset, QByteArray *record, QString *error)
     {
         QMutexLocker locker(&m_prefetchMutex);
-        if (m_prefetchRequestedOffset == offset && m_prefetchPending) {
+        const quint64 generation = m_prefetchGeneration;
+        if (m_prefetchQueued.value(offset, 0) == generation) {
             QElapsedTimer waitTimer;
             waitTimer.start();
-            while (m_prefetchPending &&
-                   m_prefetchRequestedOffset == offset)
+            while (m_prefetchQueued.value(offset, 0) == generation)
                 m_prefetchCondition.wait(&m_prefetchMutex);
             if (waitTimer.elapsed() > 1)
                 qInfo() << "Stronghold video: waited for read-ahead"
                         << "offset" << offset << "wait ms" << waitTimer.elapsed();
         }
-        if (m_prefetchedOffset == offset) {
-            *record = std::move(m_prefetched);
-            m_prefetchedOffset = -1;
+
+        auto ready = m_prefetchedRecords.find(offset);
+        if (ready != m_prefetchedRecords.end()) {
+            *record = std::move(ready.value());
+            m_prefetchedRecords.erase(ready);
             return true;
         }
-        if (m_prefetchRequestedOffset == offset && !m_prefetchError.isEmpty()) {
+
+        auto failed = m_prefetchErrors.find(offset);
+        if (failed != m_prefetchErrors.end()) {
             if (error)
-                *error = m_prefetchError;
-            m_prefetchError.clear();
-            return false;
+                *error = failed.value();
+            m_prefetchErrors.erase(failed);
         }
         return false;
     }
@@ -400,12 +450,10 @@ private:
     QThreadPool m_prefetchPool;
     QMutex m_prefetchMutex;
     QWaitCondition m_prefetchCondition;
-    QByteArray m_prefetched;
-    qint64 m_prefetchedOffset = -1;
-    qint64 m_prefetchRequestedOffset = -1;
-    QString m_prefetchError;
+    QHash<qint64, QByteArray> m_prefetchedRecords;
+    QHash<qint64, quint64> m_prefetchQueued;
+    QHash<qint64, QString> m_prefetchErrors;
     quint64 m_prefetchGeneration = 0;
-    bool m_prefetchPending = false;
     qint64 m_cacheOffset = -1;
     quint64 m_readCallCount = 0;
 };
