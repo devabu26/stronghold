@@ -4628,6 +4628,277 @@ QVariantList VaultManager::prepareFilesForContentHub(const QStringList &fileIds)
     return preparedItems;
 }
 
+QVariantList VaultManager::prepareFolderArchiveForContentHub(
+    const QString &folderId, const QString &format)
+{
+    clearError();
+    if (!ensureActiveStorageAvailable())
+        return {};
+    if (!isUnlocked() || !m_activeStorage) {
+        setError(QStringLiteral("Unlock a vault before downloading folders."));
+        return {};
+    }
+    const QString archiveFormat = format.trimmed().toLower();
+    if (archiveFormat != QStringLiteral("zip") &&
+        archiveFormat != QStringLiteral("tar")) {
+        setError(QStringLiteral("Choose ZIP or TAR format."));
+        return {};
+    }
+
+    QVariantMap rootFolder;
+    QHash<QString, QVariantMap> folderById;
+    for (const QVariant &value : m_folders) {
+        const QVariantMap folder = value.toMap();
+        const QString id = folder.value(QStringLiteral("id")).toString();
+        if (!id.isEmpty())
+            folderById.insert(id, folder);
+        if (id == folderId)
+            rootFolder = folder;
+    }
+    if (rootFolder.isEmpty()) {
+        setError(QStringLiteral("The selected folder is no longer available."));
+        return {};
+    }
+
+    auto safeComponent = [](const QString &name) {
+        return !name.isEmpty() && name != QStringLiteral(".") &&
+            name != QStringLiteral("..") &&
+            !name.contains(QLatin1Char('/')) &&
+            !name.contains(QLatin1Char('\\')) &&
+            !name.contains(QChar::Null);
+    };
+    const QString rootName = rootFolder.value(QStringLiteral("name")).toString();
+    if (!safeComponent(rootName)) {
+        setError(QStringLiteral("The folder contains an invalid name."));
+        return {};
+    }
+
+    // Resolve the complete descendant tree using authenticated in-memory
+    // metadata. Stable folder IDs, not names, determine ancestry.
+    QSet<QString> subtree;
+    subtree.insert(folderId);
+    bool added = true;
+    while (added) {
+        added = false;
+        for (auto it = folderById.cbegin(); it != folderById.cend(); ++it) {
+            if (!subtree.contains(it.key()) &&
+                subtree.contains(it.value().value(QStringLiteral("parentId")).toString())) {
+                subtree.insert(it.key());
+                added = true;
+            }
+        }
+    }
+
+    auto relativeFolderPath = [&](const QString &id, QString *path) {
+        QStringList components;
+        QString current = id;
+        QSet<QString> visited;
+        while (!current.isEmpty()) {
+            if (visited.contains(current) || !folderById.contains(current))
+                return false;
+            visited.insert(current);
+            const QVariantMap folder = folderById.value(current);
+            const QString name = folder.value(QStringLiteral("name")).toString();
+            if (!safeComponent(name))
+                return false;
+            components.prepend(name);
+            if (current == folderId)
+                break;
+            current = folder.value(QStringLiteral("parentId")).toString();
+        }
+        if (components.isEmpty() || components.first() != rootName)
+            return false;
+        *path = components.join(QLatin1Char('/'));
+        return true;
+    };
+
+    // Only one Content Hub export can be active at a time.
+    cleanupContentHubExports();
+    const QString cachePath =
+        QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (cachePath.isEmpty()) {
+        setError(QStringLiteral("The application cache directory is unavailable."));
+        return {};
+    }
+    QDir cacheDirectory(cachePath);
+    if (!cacheDirectory.exists() && !cacheDirectory.mkpath(QStringLiteral("."))) {
+        setError(QStringLiteral("Could not prepare private export storage."));
+        return {};
+    }
+    const QString stagingName =
+        QStringLiteral("content-export-%1").arg(
+            QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const QString stagingPath = cacheDirectory.filePath(stagingName);
+    if (!cacheDirectory.mkpath(stagingName)) {
+        setError(QStringLiteral("Could not create private export storage."));
+        return {};
+    }
+    m_contentHubExportDirectory = stagingPath;
+    auto fail = [&](const QString &message) -> QVariantList {
+        cleanupContentHubExports();
+        setError(message);
+        return {};
+    };
+
+    const QString payloadDirectory = QDir(stagingPath).filePath(QStringLiteral("payloads"));
+    if (!QDir().mkpath(payloadDirectory))
+        return fail(QStringLiteral("Could not prepare temporary archive contents."));
+
+    const QString archiveName = rootName + QLatin1Char('.') + archiveFormat;
+    const QString archivePath = QDir(stagingPath).filePath(archiveName);
+    struct archive *writer = archive_write_new();
+    if (!writer)
+        return fail(QStringLiteral("Could not create the archive writer."));
+    const int formatStatus = archiveFormat == QStringLiteral("zip")
+        ? archive_write_set_format_zip(writer)
+        : archive_write_set_format_pax_restricted(writer);
+    if (formatStatus != ARCHIVE_OK ||
+        archive_write_open_filename(writer, QFile::encodeName(archivePath).constData()) != ARCHIVE_OK) {
+        const QString message = QString::fromLocal8Bit(archive_error_string(writer)
+            ? archive_error_string(writer) : "Could not open the archive destination.");
+        archive_write_free(writer);
+        return fail(message);
+    }
+
+    bool ok = true;
+    QString archiveError;
+    auto addEntry = [&](const QString &archivePathName, const QString &sourcePath,
+                        bool directory, qint64 size) {
+        struct archive_entry *entry = archive_entry_new();
+        if (!entry) {
+            archiveError = QStringLiteral("Could not allocate an archive entry.");
+            return false;
+        }
+        const QByteArray encodedName = archivePathName.toUtf8();
+        archive_entry_set_pathname_utf8(entry, encodedName.constData());
+        archive_entry_set_filetype(entry, directory ? AE_IFDIR : AE_IFREG);
+        archive_entry_set_perm(entry, directory ? 0755 : 0644);
+        archive_entry_set_size(entry, directory ? 0 : size);
+        if (archive_write_header(writer, entry) != ARCHIVE_OK) {
+            archiveError = QString::fromLocal8Bit(archive_error_string(writer)
+                ? archive_error_string(writer) : "Could not write an archive entry.");
+            archive_entry_free(entry);
+            return false;
+        }
+        if (!directory) {
+            QFile input(sourcePath);
+            if (!input.open(QIODevice::ReadOnly)) {
+                archiveError = QStringLiteral("Could not read a decrypted archive member.");
+                archive_entry_free(entry);
+                return false;
+            }
+            QByteArray buffer(64 * 1024, Qt::Uninitialized);
+            while (!input.atEnd()) {
+                const qint64 count = input.read(buffer.data(), buffer.size());
+                if (count < 0) {
+                    archiveError = QStringLiteral("Could not read a decrypted archive member completely.");
+                    archive_entry_free(entry);
+                    return false;
+                }
+                if (count == 0)
+                    break;
+                qint64 written = 0;
+                while (written < count) {
+                    const la_ssize_t result = archive_write_data(
+                        writer, buffer.constData() + written,
+                        static_cast<size_t>(count - written));
+                    if (result <= 0) {
+                        archiveError = QString::fromLocal8Bit(archive_error_string(writer)
+                            ? archive_error_string(writer) : "Could not write archive data.");
+                        archive_entry_free(entry);
+                        return false;
+                    }
+                    written += result;
+                }
+            }
+        }
+        archive_entry_free(entry);
+        return true;
+    };
+
+    // Add directories first so empty folders survive extraction.
+    QStringList folderIds = subtree.values();
+    std::sort(folderIds.begin(), folderIds.end(), [&](const QString &a, const QString &b) {
+        QString pa, pb;
+        relativeFolderPath(a, &pa);
+        relativeFolderPath(b, &pb);
+        return pa.count(QLatin1Char('/')) < pb.count(QLatin1Char('/'));
+    });
+    for (const QString &id : folderIds) {
+        QString path;
+        if (!relativeFolderPath(id, &path) ||
+            !addEntry(path + QLatin1Char('/'), QString(), true, 0)) {
+            ok = false;
+            break;
+        }
+    }
+
+    QSet<QString> usedArchivePaths;
+    if (ok) {
+        for (const QVariant &value : m_files) {
+            const QVariantMap file = value.toMap();
+            const QString parentId = file.value(QStringLiteral("folderId")).toString();
+            if (!subtree.contains(parentId))
+                continue;
+            const QString fileId = file.value(QStringLiteral("id")).toString();
+            const QString fileName = file.value(QStringLiteral("name")).toString();
+            if (fileId.isEmpty() || !safeComponent(fileName)) {
+                archiveError = QStringLiteral("The folder contains an invalid file name.");
+                ok = false;
+                break;
+            }
+            QString parentPath;
+            if (!relativeFolderPath(parentId, &parentPath)) {
+                archiveError = QStringLiteral("The folder hierarchy is invalid.");
+                ok = false;
+                break;
+            }
+            const QString memberPath = parentPath + QLatin1Char('/') + fileName;
+            if (usedArchivePaths.contains(memberPath)) {
+                archiveError = QStringLiteral("The folder contains duplicate archive paths.");
+                ok = false;
+                break;
+            }
+            usedArchivePaths.insert(memberPath);
+
+            const QString stagedFile = QDir(payloadDirectory).filePath(fileId);
+            QString exportError;
+            if (!m_activeStorage->exportFile(m_masterKey, fileId, stagedFile, &exportError)) {
+                archiveError = exportError;
+                ok = false;
+                break;
+            }
+            QFile::setPermissions(stagedFile,
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+            const qint64 size = QFileInfo(stagedFile).size();
+            if (!addEntry(memberPath, stagedFile, false, size)) {
+                ok = false;
+                break;
+            }
+        }
+    }
+
+    if (archive_write_close(writer) != ARCHIVE_OK && ok) {
+        archiveError = QString::fromLocal8Bit(archive_error_string(writer)
+            ? archive_error_string(writer) : "Could not finish the archive.");
+        ok = false;
+    }
+    archive_write_free(writer);
+    if (!ok)
+        return fail(archiveError.isEmpty()
+            ? QStringLiteral("Could not create the folder archive.") : archiveError);
+
+    if (!QFile::setPermissions(archivePath,
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+            QFileDevice::ReadGroup | QFileDevice::ReadOther))
+        return fail(QStringLiteral("Could not secure the folder archive."));
+
+    QVariantMap contentItem;
+    contentItem.insert(QStringLiteral("name"), archiveName);
+    contentItem.insert(QStringLiteral("url"), QUrl::fromLocalFile(archivePath));
+    return { contentItem };
+}
+
 /** Wipe the temporary export directory after Content Hub has finished with it. */
 void VaultManager::cleanupContentHubExports()
 {
