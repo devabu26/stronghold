@@ -330,16 +330,37 @@ ColumnLayout {
                     property color folderBackground: Qt.lighter(folderTint, 1.18)
                     property color folderEdge: Qt.darker(folderTint, 1.3)
 
-                    // Rear tab / folder background.
-                    Rectangle {
-                        x: units.gu(0.25)
-                        y: units.gu(0.55)
-                        width: units.gu(1.55)
-                        height: units.gu(0.75)
-                        radius: units.gu(0.18)
-                        color: folderGlyph.folderBackground
-                        border.width: units.dp(1)
-                        border.color: folderGlyph.folderEdge
+                    // Full-width rear tab. Its upper edge sweeps down from
+                    // left to right in a gentle curve, roughly following 45°.
+                    Canvas {
+                        id: folderRearTab
+                        x: units.gu(0.15)
+                        y: units.gu(0.38)
+                        width: units.gu(3.15)
+                        height: units.gu(1.15)
+                        antialiasing: true
+
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.clearRect(0, 0, width, height)
+                            ctx.beginPath()
+                            ctx.moveTo(0, units.gu(0.12))
+                            ctx.quadraticCurveTo(width * 0.48, units.gu(0.18),
+                                                 width, units.gu(0.62))
+                            ctx.lineTo(width, height)
+                            ctx.lineTo(0, height)
+                            ctx.closePath()
+                            ctx.fillStyle = folderGlyph.folderBackground
+                            ctx.fill()
+                            ctx.lineWidth = units.dp(1)
+                            ctx.strokeStyle = folderGlyph.folderEdge
+                            ctx.stroke()
+                        }
+
+                        Connections {
+                            target: folderGlyph
+                            onFolderTintChanged: folderRearTab.requestPaint()
+                        }
                     }
 
                     // Foreground panel uses the selected folder colour.
