@@ -767,11 +767,19 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     {
         QMediaPlayer streamPlaybackProbe(
             nullptr, QMediaPlayer::StreamPlayback | QMediaPlayer::VideoSurface);
+        const QMediaPlayer::Flags streamVideoFlags =
+            QMediaPlayer::StreamPlayback | QMediaPlayer::VideoSurface;
         qInfo() << "Stronghold media capability:"
                 << "StreamPlayback + VideoSurface availability"
                 << static_cast<int>(streamPlaybackProbe.availability())
                 << "error" << static_cast<int>(streamPlaybackProbe.error())
-                << streamPlaybackProbe.errorString();
+                << streamPlaybackProbe.errorString()
+                << "MP4 support"
+                << static_cast<int>(QMediaPlayer::hasSupport(
+                       QStringLiteral("video/mp4"), QStringList(), streamVideoFlags))
+                << "WebM support"
+                << static_cast<int>(QMediaPlayer::hasSupport(
+                       QStringLiteral("video/webm"), QStringList(), streamVideoFlags));
     }
     // Two workers improve preview throughput while bounding concurrent memory use.
     m_filePreviewPool.setMaxThreadCount(2);
