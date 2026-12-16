@@ -1028,7 +1028,8 @@ MainView {
         root.renameFileDialogObject = PopupUtils.open(fileRenameDialogComponent)
     }
 
-    function requestSelectedFolderRename() {\n        if (root.selectedObjects.length !== 1 ||\n                root.selectedObjects[0].type !== "folder")\n            return\n        root.pendingRenameFolderId = root.selectedObjects[0].id\n        root.pendingRenameFolderName = root.selectedObjects[0].name\n        root.folderRenameMessage = ""\n        root.folderRenameDialogObject = PopupUtils.open(folderRenameDialogComponent)\n    }\n\n    function requestSelectedFolderColour() {
+    function requestSelectedFolderRename() {
+        if (root.selectedObjects.length !== 1 ||\n                root.selectedObjects[0].type !== "folder")\n            return\n        root.pendingRenameFolderId = root.selectedObjects[0].id\n        root.pendingRenameFolderName = root.selectedObjects[0].name\n        root.folderRenameMessage = ""\n        root.folderRenameDialogObject = PopupUtils.open(folderRenameDialogComponent)\n    }\n\n    function requestSelectedFolderColour() {
         if (root.selectedObjects.length !== 1 ||
                 root.selectedObjects[0].type !== "folder")
             return
