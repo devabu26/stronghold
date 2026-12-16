@@ -18,6 +18,8 @@ Item {
     // Playback position is sampled for the controls at 4 Hz instead of
     // rebuilding text and progress geometry for every decoded video frame.
     property int displayedPosition: 0
+    property bool diagnosticsVisible: false
+    property var diagnosticValues: VaultManager.playbackDiagnostics
 
     signal closeRequested()
 
@@ -45,6 +47,9 @@ Item {
         if (opened) {
             controlsVisible = true
             displayedPosition = VaultManager.playbackPlayer.position
+        } else {
+            diagnosticsVisible = false
+            VaultManager.setPlaybackDiagnosticsEnabled(false)
         }
         console.log("Stronghold video UI: viewer opened =", opened,
                     "output visible =", videoOutput.visible,
@@ -135,6 +140,59 @@ Item {
         }
     }
 
+    // Compact diagnostic overlay; frame probing is enabled only while this
+    // panel is open, so normal playback remains on the uninstrumented path.
+    Rectangle {
+        id: diagnosticsPanel
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.topMargin: units.gu(16)
+        anchors.leftMargin: units.gu(2)
+        z: 3
+        visible: root.opened && root.diagnosticsVisible
+        width: Math.min(parent.width - units.gu(4), units.gu(42))
+        height: units.gu(25)
+        radius: units.gu(1)
+        color: "#E6101820"
+        border.color: "#668AABB8"
+
+        Column {
+            anchors.fill: parent
+            anchors.margins: units.gu(2)
+            spacing: units.gu(0.7)
+
+            Row {
+                width: parent.width
+                Label {
+                    width: parent.width - units.gu(4)
+                    text: "Playback diagnostics"
+                    color: "white"
+                    font.bold: true
+                }
+                Label {
+                    text: "×"
+                    color: "white"
+                    fontSize: "large"
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            root.diagnosticsVisible = false
+                            VaultManager.setPlaybackDiagnosticsEnabled(false)
+                        }
+                    }
+                }
+            }
+            Label { text: "Source: " + (root.diagnosticValues.transport || "—"); color: "white"; fontSize: "small" }
+            Label { text: "Buffer: " + (root.diagnosticValues.bufferPercent || 0) + "%"; color: "white"; fontSize: "small" }
+            Label { text: "Decoded frames: " + (root.diagnosticValues.frameRate || 0) + " FPS"; color: "white"; fontSize: "small" }
+            Label { text: "Frame arrival gap avg/max: " + (root.diagnosticValues.arrivalGapAverageMs || 0) + " / " + (root.diagnosticValues.arrivalGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
+            Label { text: "PTS gap avg/max: " + (root.diagnosticValues.ptsGapAverageUs || 0) + " / " + (root.diagnosticValues.ptsGapMaximumUs || 0) + " µs"; color: "white"; fontSize: "small" }
+            Label { text: "PTS discontinuities: " + (root.diagnosticValues.ptsDiscontinuities || 0); color: "white"; fontSize: "small" }
+            Label { text: "Frame size: " + (root.diagnosticValues.frameWidth || 0) + " × " + (root.diagnosticValues.frameHeight || 0); color: "white"; fontSize: "small" }
+            Label { text: "Player state/status: " + (root.diagnosticValues.playerState || 0) + " / " + (root.diagnosticValues.mediaStatus || 0); color: "white"; fontSize: "small" }
+        }
+    }
+
     // Create the controls only while they are actually needed. In particular,
     // the seek bar and time label bind to the frequently changing playback
     // position; unloading this layer while hidden prevents those bindings from
@@ -170,6 +228,33 @@ Item {
                     text: root.fileName
                     color: "white"
                     elide: Text.ElideMiddle
+                }
+            }
+
+            Rectangle {
+                id: diagnosticsButton
+                anchors.top: parent.top
+                anchors.right: closeButton.left
+                anchors.topMargin: units.gu(2)
+                anchors.rightMargin: units.gu(1)
+                width: units.gu(6)
+                height: units.gu(6)
+                radius: width / 2
+                color: root.diagnosticsVisible ? "#2878A8" : "#263744"
+                z: 3
+                Label {
+                    anchors.centerIn: parent
+                    text: "i"
+                    color: "white"
+                    font.bold: true
+                    fontSize: "large"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        root.diagnosticsVisible = !root.diagnosticsVisible
+                        VaultManager.setPlaybackDiagnosticsEnabled(root.diagnosticsVisible)
+                    }
                 }
             }
 
