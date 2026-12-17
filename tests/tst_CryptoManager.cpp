@@ -423,6 +423,14 @@ void CryptoManagerTests::streamRoundTrip()
             rangeLength, &range, &error), qPrintable(error));
         QCOMPARE(range, original.mid(static_cast<int>(rangeOffset),
                                      static_cast<int>(rangeLength)));
+        if (original.size() >= 1024 * 1024) {
+            QByteArray legacyFullRecord;
+            QVERIFY2(CryptoManager::decryptStreamRange(
+                key, QByteArray("STRHFILE", 8), QByteArray("file-1"),
+                &encrypted, original.size(), 0, 1024 * 1024,
+                &legacyFullRecord, &error), qPrintable(error));
+            QCOMPARE(legacyFullRecord, original.left(1024 * 1024));
+        }
 
         // The playback-session path validates framing once, then reuses the
         // guarded derived key while preserving per-chunk authentication.
