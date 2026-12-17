@@ -177,11 +177,16 @@ public:
                       m_statsDecryptTotalMs > 0
                           ? (m_statsDecryptBytes * 1000 / m_statsDecryptTotalMs) : 0);
         values.insert(QStringLiteral("prefetchWaitCount"), m_statsWaitCount);
-        const int effectivePrefetchDepth =
-            m_seekActivityTimer.isValid() &&
-            m_seekActivityTimer.elapsed() >= 2500
-                ? MaximumPrefetchedRecords : qBound(1, m_adaptivePrefetchDepth,
-                             MaximumPrefetchedRecords);
+        const int recoveryRemainingMs = m_seekActivityTimer.isValid()
+            ? qMax(0, m_seekRecoveryDurationMs -
+                     static_cast<int>(m_seekActivityTimer.elapsed())) : 0;
+        const int effectivePrefetchDepth = recoveryRemainingMs == 0
+            ? MaximumPrefetchedRecords : qBound(1, m_adaptivePrefetchDepth,
+                                                 MaximumPrefetchedRecords);
+        values.insert(QStringLiteral("seekRecoveryRemainingMs"), recoveryRemainingMs);
+        values.insert(QStringLiteral("seekDirection"),
+                      m_lastSeekDirection < 0 ? QStringLiteral("backward")
+                                               : QStringLiteral("forward"));
         values.insert(QStringLiteral("adaptivePrefetchDepth"), effectivePrefetchDepth);
         values.insert(QStringLiteral("lastSeekDistanceBytes"), m_lastSeekDistanceBytes);
         values.insert(QStringLiteral("lastSeekIntervalMs"), m_lastSeekIntervalMs);
@@ -219,44 +224,67 @@ public:
             m_requiredReadPool.clear();
 
             constexpr qint64 RecordBytes = 1024 * 1024;
-            qint64 seekDistance = 0;
+            qint64 seekDistance = qAbs(position - previous);
             qint64 seekIntervalMs = -1;
+            const int seekDirection = position < previous ? -1 : 1;
+            int recoveryDurationMs = 500;
             {
                 QMutexLocker statsLocker(&m_statsMutex);
-                if (m_lastSeekPosition >= 0)
-                    seekDistance = qAbs(position - m_lastSeekPosition);
                 if (m_seekActivityTimer.isValid())
                     seekIntervalMs = m_seekActivityTimer.elapsed();
 
-                // Rapid or long-distance seeks are usually exploratory.
-                // Keep only the demanded record warm until seeking settles.
-                if ((seekIntervalMs >= 0 && seekIntervalMs < 1800) ||
-                    seekDistance >= (8 * RecordBytes)) {
-                    m_adaptivePrefetchDepth = 1;
-                } else {
-                    m_adaptivePrefetchDepth = 2;
-                }
+                // Recovery is proportional to seek magnitude and direction.
+                // A burst of scrub requests gets the longest window, but the
+                // seek itself is never delayed waiting for this timer.
+                if (seekDistance >= (8 * RecordBytes))
+                    recoveryDurationMs = seekDirection < 0 ? 2000 : 1500;
+                else if (seekDistance >= RecordBytes)
+                    recoveryDurationMs = seekDirection < 0 ? 1000 : 750;
+                if (seekIntervalMs >= 0 && seekIntervalMs < 700)
+                    recoveryDurationMs = 3000;
+                else if (seekIntervalMs >= 700 && seekIntervalMs < 1400)
+                    recoveryDurationMs = qMin(3000, recoveryDurationMs + 500);
+
+                m_adaptivePrefetchDepth = 1;
                 m_lastSeekPosition = position;
+                m_lastSeekPositionDirection = seekDirection;
+                m_lastSeekDirection = seekDirection;
                 m_lastSeekDistanceBytes = seekDistance;
                 m_lastSeekIntervalMs = seekIntervalMs;
+                m_seekRecoveryDurationMs = recoveryDurationMs;
                 m_seekActivityTimer.restart();
             }
+
+            // Coalesce rapid seeks: do not launch speculative reads for every
+            // intermediate scrub position. readData() schedules the demanded
+            // record urgently, then fills the window in playback order.
+            // Keep only nearby authenticated records for a possible quick
+            // reversal; wipe distant plaintext immediately.
             if (position < m_plaintextSize) {
                 const qint64 targetRecord =
                     (position / RecordBytes) * RecordBytes;
-                const bool targetIsCached =
-                    m_cacheOffset >= 0 &&
-                    targetRecord == m_cacheOffset;
-                const qint64 firstNeeded = targetIsCached
-                    ? m_cacheOffset + RecordBytes : targetRecord;
-                schedulePrefetchAhead(firstNeeded);
-                qInfo() << "Stronghold video: adaptive seek read-ahead"
+                {
+                    QMutexLocker cacheLocker(&m_prefetchMutex);
+                    for (auto it = m_recentRecords.begin();
+                         it != m_recentRecords.end();) {
+                        if (qAbs(it.key() - targetRecord) <= 2 * RecordBytes) {
+                            ++it;
+                            continue;
+                        }
+                        if (!it.value().isEmpty())
+                            sodium_memzero(it.value().data(),
+                                           static_cast<size_t>(it.value().size()));
+                        m_recentRecordOrder.removeAll(it.key());
+                        it = m_recentRecords.erase(it);
+                    }
+                }
+                qInfo() << "Stronghold video: coalesced seek recovery"
                         << "position" << position
                         << "target record" << targetRecord
                         << "distance" << seekDistance
+                        << "direction" << (seekDirection < 0 ? "backward" : "forward")
                         << "interval ms" << seekIntervalMs
-                        << "depth" << adaptivePrefetchDepth()
-                        << "cached" << targetIsCached;
+                        << "recovery ms" << recoveryDurationMs;
             }
         }
         qInfo() << "Stronghold video: QIODevice seek"
@@ -498,11 +526,25 @@ private:
                 memoryLimit = 4;
         }
 
-        // A recent seek overrides bitrate prediction: keep the queue small
-        // until navigation settles, then let the measured rate drive it again.
-        if (m_seekActivityTimer.isValid() &&
-            m_seekActivityTimer.elapsed() < 2500)
+        // During seek recovery, keep speculative work deliberately narrow.
+        // Any blocking read extends recovery slightly; stable, non-blocking
+        // consumption lets the adaptive window return to its normal depth.
+        int recoveryRemainingMs = 0;
+        if (m_seekActivityTimer.isValid()) {
+            recoveryRemainingMs = qMax(0, m_seekRecoveryDurationMs -
+                static_cast<int>(m_seekActivityTimer.elapsed()));
+            if (recoveryRemainingMs > 0 && m_recentWaits > 0) {
+                m_seekRecoveryDurationMs = qMin(3000,
+                    m_seekRecoveryDurationMs + qMin(500,
+                        static_cast<int>(m_recentWaits) * 150));
+                recoveryRemainingMs = qMax(0, m_seekRecoveryDurationMs -
+                    static_cast<int>(m_seekActivityTimer.elapsed()));
+            }
+        }
+        if (recoveryRemainingMs > 0)
             target = qMin(target, 1);
+        else
+            target = qMax(target, 2);
         m_adaptivePrefetchDepth = qBound(1, target,
                                          qMin(MaximumPrefetchedRecords, memoryLimit));
         return m_adaptivePrefetchDepth;
@@ -512,14 +554,14 @@ private:
     {
         constexpr qint64 RecordBytes = 1024 * 1024;
         const int depth = adaptivePrefetchDepth();
+        // The media stream plays forward after a seek, including after a
+        // backward seek. Anchor read-ahead at the first record after the
+        // demanded record and never continue the obsolete pre-seek window.
+        const qint64 playbackDirection = RecordBytes;
         for (int i = 0; i < depth; ++i) {
-            const qint64 offset = firstOffset + (i * RecordBytes);
+            const qint64 offset = firstOffset + (i * playbackDirection);
             if (offset >= m_plaintextSize)
                 break;
-            // QThreadPool runs higher-priority queued work first. Give the
-            // records nearest the current playback position the highest
-            // speculative priority, while keeping every speculative priority
-            // below 10 so demanded reads retain the reserved worker.
             const int distancePriority = depth - i;
             schedulePrefetch(offset, distancePriority);
         }
@@ -850,8 +892,11 @@ private:
     qint64 m_statsDecryptMaximumMs = 0;
     int m_adaptivePrefetchDepth = MaximumPrefetchedRecords;
     qint64 m_lastSeekPosition = -1;
+    int m_lastSeekPositionDirection = 1;
+    int m_lastSeekDirection = 1;
     qint64 m_lastSeekDistanceBytes = 0;
     qint64 m_lastSeekIntervalMs = -1;
+    int m_seekRecoveryDurationMs = 500;
     QElapsedTimer m_seekActivityTimer;
     QElapsedTimer m_streamTimer;
     QElapsedTimer m_rateSampleTimer;
