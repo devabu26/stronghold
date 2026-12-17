@@ -52,6 +52,9 @@ void VideoPlaybackServer::acceptPendingConnections()
             emit clientBytesWritten(socket, bytes);
         });
         connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
+            auto client = m_clients.find(socket);
+            if (client != m_clients.end() && client->cancellation)
+                client->cancellation->store(true, std::memory_order_release);
             emit clientDisconnected(socket);
             m_clients.remove(socket);
             socket->deleteLater();
