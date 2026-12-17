@@ -455,7 +455,7 @@ protected:
                         << "offset" << m_cacheOffset
                         << "bytes" << m_cache.size()
                         << "decrypt ms" << timer.elapsed();
-                schedulePrefetchAhead(m_cacheOffset + RecordBytes);
+                schedulePrefetchAhead(m_cacheOffset + RecordBytes, readGeneration);
             }
 
             else if (copied == 0) {
@@ -648,7 +648,7 @@ private:
         return m_adaptivePrefetchDepth;
     }
 
-    void schedulePrefetchAhead(qint64 firstOffset)
+    void schedulePrefetchAhead(qint64 firstOffset, quint64 expectedGeneration)
     {
         constexpr qint64 RecordBytes = 1024 * 1024;
         const int depth = adaptivePrefetchDepth();
@@ -661,7 +661,7 @@ private:
             if (offset >= m_plaintextSize)
                 break;
             const int distancePriority = depth - i;
-            schedulePrefetch(offset, distancePriority);
+            schedulePrefetch(offset, distancePriority, expectedGeneration);
         }
     }
 
