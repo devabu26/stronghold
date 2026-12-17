@@ -4426,17 +4426,38 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         return;
     }
 
-    // Predict the next playback window from the consumer's observed byte rate
-    // and the time authenticated decryption has taken so far. The per-client
-    // plaintext budget remains capped at four 1 MiB records.
-    if (pumpStartedMs - it->lastPrefetchAdjustmentMs >= 500) {
-        const double consumptionBps = pumpStartedMs > 0
-            ? (static_cast<double>(it->bytesWritten) * 1000.0 / pumpStartedMs)
+    // Use matching rolling windows for consumption and authenticated decrypt
+    // throughput. Session averages hide recent bitrate changes, while the
+    // report-window decrypt timer is periodically reset for logging.
+    double consumptionBps = 0.0;
+    double decryptBps = 0.0;
+    const qint64 sampleElapsedMs = pumpStartedMs - it->lastRateSampleMs;
+    if (it->lastRateSampleMs == 0) {
+        it->lastRateSampleMs = pumpStartedMs;
+        it->lastRateSampleBytesWritten = it->bytesWritten;
+        it->lastRateSampleDecryptBytes = it->decryptBytes;
+        it->lastRateSampleDecryptTimeMs = it->totalDecryptTimeMs;
+    } else if (sampleElapsedMs >= 250) {
+        const qint64 consumedBytes = qMax<qint64>(
+            0, it->bytesWritten - it->lastRateSampleBytesWritten);
+        const qint64 decryptedBytes = qMax<qint64>(
+            0, it->decryptBytes - it->lastRateSampleDecryptBytes);
+        const qint64 decryptElapsedMs = qMax<qint64>(
+            0, it->totalDecryptTimeMs - it->lastRateSampleDecryptTimeMs);
+        consumptionBps = static_cast<double>(consumedBytes) * 1000.0 /
+                         static_cast<double>(sampleElapsedMs);
+        decryptBps = decryptElapsedMs > 0
+            ? static_cast<double>(decryptedBytes) * 1000.0 /
+                  static_cast<double>(decryptElapsedMs)
             : 0.0;
-        const double decryptBps = it->decryptTimeMs > 0
-            ? (static_cast<double>(it->decryptBytes) * 1000.0 /
-               it->decryptTimeMs) : 0.0;
-        double horizonSeconds = 1.75;
+        it->lastRateSampleMs = pumpStartedMs;
+        it->lastRateSampleBytesWritten = it->bytesWritten;
+        it->lastRateSampleDecryptBytes = it->decryptBytes;
+        it->lastRateSampleDecryptTimeMs = it->totalDecryptTimeMs;
+    }
+
+    if (pumpStartedMs - it->lastPrefetchAdjustmentMs >= 250) {
+        double horizonSeconds = 1.5;
         if (decryptBps > 0.0 && consumptionBps > 0.0 &&
             decryptBps < consumptionBps * 1.5)
             horizonSeconds = 2.5;
@@ -4444,11 +4465,41 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
             ? static_cast<int>(std::ceil(consumptionBps * horizonSeconds /
                                          static_cast<double>(RecordBytes))) + 1
             : 2;
+
+        // Measure contiguous authenticated data at the consumer's next byte,
+        // not just the total number of ready ranges (which may be out of order).
+        qint64 contiguousReadyBytes = 0;
+        qint64 cursor = it->offset - it->readyRangeBytesSent;
+        while (true) {
+            const auto ready = it->readyRanges.constFind(cursor);
+            if (ready == it->readyRanges.constEnd() || !ready.value())
+                break;
+            const qint64 rangeSize = ready.value()->bytes.size();
+            const qint64 alreadySent = cursor == it->offset - it->readyRangeBytesSent
+                ? it->readyRangeBytesSent : 0;
+            if (rangeSize <= alreadySent)
+                break;
+            contiguousReadyBytes += rangeSize - alreadySent;
+            cursor += rangeSize;
+        }
+
+        const qint64 inFlightRecords = it->pendingReadOffsets.size() +
+                                       it->readyRanges.size();
+        const double contiguousSeconds = consumptionBps > 0.0
+            ? static_cast<double>(contiguousReadyBytes) / consumptionBps : 0.0;
+        const bool approachingStarvation = it->remaining > 0 &&
+            queuedAtPump < LowWaterBytes && contiguousSeconds < 0.75 &&
+            inFlightRecords < MaximumPrefetchRecords;
+        const int starvationTarget = approachingStarvation
+            ? static_cast<int>(qMin<qint64>(MaximumPrefetchRecords,
+                                            inFlightRecords + 2))
+            : predictedRecords;
         const int memoryLimit = it->cachedPlaintextBytes >= 6 * RecordBytes
             ? 1 : (it->cachedPlaintextBytes >= 5 * RecordBytes ? 2 : 6);
+        const int desiredRecords = qMax(predictedRecords, starvationTarget);
         it->adaptivePrefetchRecords = qBound(1,
-            queuedAtPump >= HighWaterBytes ? predictedRecords - 1
-                                           : predictedRecords,
+            queuedAtPump >= HighWaterBytes ? desiredRecords - 1
+                                           : desiredRecords,
             qMin(MaximumPrefetchRecords, memoryLimit));
         it->lastPrefetchAdjustmentMs = pumpStartedMs;
         it->bytesWrittenAtLastPrefetchAdjustment = it->bytesWritten;
@@ -4659,7 +4710,9 @@ void VaultManager::finishPlaybackRange(
         return;
     }
 
-    it->decryptTimeMs += qMax<qint64>(1, plaintext->elapsedMs);
+    const qint64 decryptElapsedMs = qMax<qint64>(1, plaintext->elapsedMs);
+    it->decryptTimeMs += decryptElapsedMs;
+    it->totalDecryptTimeMs += decryptElapsedMs;
     it->decryptBytes += plaintext->bytes.size();
     it->decryptMaxMs = qMax(it->decryptMaxMs, plaintext->elapsedMs);
     ++it->decryptCalls;
