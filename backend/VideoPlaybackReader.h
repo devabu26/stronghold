@@ -45,6 +45,7 @@ public:
 
 private:
     QThreadPool m_workers;
+    QThreadPool m_urgentWorkers;
 };
 
 } // namespace Stronghold
