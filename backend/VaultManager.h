@@ -31,6 +31,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <memory>
+#include <atomic>
 
 namespace Poppler { class Document; }
 
@@ -204,6 +205,13 @@ public:
     Q_INVOKABLE void seekVideoPlayback(qint64 positionMs);
     /** Enable decoded-frame instrumentation only while the diagnostic panel is open. */
     Q_INVOKABLE void setPlaybackDiagnosticsEnabled(bool enabled);
+    /** Defer playback until the visible VideoOutput has completed a scene frame. */
+    Q_INVOKABLE void startVideoPlaybackWhenSurfaceReady(const QString &fileId);
+    /** Record VideoOutput visibility, source, window and geometry transitions. */
+    Q_INVOKABLE void recordVideoSurfaceEvent(const QString &surface,
+                                             const QString &event,
+                                             bool visible, int width, int height,
+                                             bool hasWindow);
 
     /** Import a local source file into encrypted storage; the original is never deleted. */
     Q_INVOKABLE bool importFile(const QString &sourcePath,
@@ -259,6 +267,7 @@ signals:
     void lastErrorChanged();
     void playbackTransportChanged();
     void playbackDiagnosticsChanged();
+    void videoPlaybackStartFailed(const QString &fileId, const QString &message);
     void vaultCreated();
     void videoPreviewReady(const QString &fileId, const QString &dataUrl);
     void filePreviewReady(const QString &fileId, const QString &kind, const QString &dataUrl);
@@ -281,6 +290,8 @@ private:
                             bool persistThumbnail = true);
     void cancelVideoPreviews();
     void clearVideoPlayback();
+    void attachPlaybackPresentationDiagnostics();
+    void detachPlaybackPresentationDiagnostics();
     void startPlaybackHttpFallback();
     void handlePlaybackClient(QTcpSocket *socket);
     void pumpPlaybackClient(QTcpSocket *socket);
@@ -357,17 +368,31 @@ private:
     QVideoProbe *m_playbackProbe = nullptr;
     // Opt-in decoded-frame telemetry; all counters are reset each reporting window.
     QElapsedTimer m_playbackFrameWindow;
-    // QQuickWindow frameSwapped cadence is a scene-presentation proxy, not a
-    // guarantee that each individual decoded video frame was displayed.
+    // frameSwapped is sampled directly on the render thread. Atomic counters
+    // avoid queuing one GUI event per display refresh and preserve callback timing.
     QMetaObject::Connection m_playbackFrameSwapConnection;
     QElapsedTimer m_playbackPresentationWindow;
-    qint64 m_playbackPresentationLastSwapMs = -1;
-    qint64 m_playbackPresentationGapTotalMs = 0;
-    qint64 m_playbackPresentationGapMaximumMs = 0;
-    qint64 m_playbackPresentationGapCount = 0;
-    int m_playbackPresentationRate = 0;
-    qint64 m_playbackPresentationGapAverageMs = 0;
-    qint64 m_playbackPresentationGapMaxMs = 0;
+    std::atomic<qint64> m_playbackPresentationSwapCount{0};
+    std::atomic<qint64> m_playbackPresentationLastSwapNs{0};
+    std::atomic<qint64> m_playbackPresentationGapTotalNs{0};
+    std::atomic<qint64> m_playbackPresentationGapMaximumNs{0};
+    std::atomic<qint64> m_playbackPresentationGapCount{0};
+    // Correlates the latest QVideoProbe PTS observed at each scene swap. This
+    // is a renderer-cadence proxy, not proof of physical display scanout.
+    std::atomic<qint64> m_playbackLatestDecodedPtsUs{-1};
+    std::atomic<qint64> m_playbackPresentationLastPtsUs{-1};
+    std::atomic<qint64> m_playbackPresentationPtsAdvanceCount{0};
+    std::atomic<qint64> m_playbackPresentationPtsRepeatCount{0};
+    std::atomic<qint64> m_playbackPresentationPtsReverseCount{0};
+    QMetaObject::Connection m_playbackSurfaceReadyConnection;
+    quint64 m_playbackSurfaceReadyGeneration = 0;
+    QString m_pendingPlaybackSurfaceFileId;
+    QElapsedTimer m_videoSurfaceEventClock;
+    qint64 m_videoSurfaceTransitionCount = 0;
+    qint64 m_videoSurfaceLastTransitionMs = -1;
+    QString m_videoSurfaceLastTransition;
+    int m_videoSurfaceLastWidth = 0;
+    int m_videoSurfaceLastHeight = 0;
     qint64 m_playbackFrameCount = 0;
     qint64 m_playbackLastArrivalMs = -1;
     qint64 m_playbackArrivalGapTotalMs = 0;
