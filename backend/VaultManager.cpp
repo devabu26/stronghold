@@ -558,10 +558,13 @@ private:
             // Let it satisfy the demand instead of decrypting the same record twice.
             return;
         }
+        // Keep one slot free for the next synchronous demand read. This
+        // prevents a full speculative window from leaving the required
+        // record with nowhere to land when its authenticated read completes.
         if (priority < 10 &&
             m_prefetchedRecords.size() + m_prefetchQueued.size() +
                 m_recentRecords.size() + (m_hasActiveCache.load() ? 1 : 0)
-                >= MaximumPrefetchedRecords)
+                >= MaximumPrefetchedRecords - 1)
             return;
 
         const qint64 length = qMin(RecordBytes, m_plaintextSize - offset);
