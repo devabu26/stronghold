@@ -9,7 +9,7 @@
 #include "VideoPlaybackReader.h"
 #include "VideoPlaybackServer.h"
 
-#include <QObject>
+#include <QObject>\n#include <QMetaObject>
 #include <QBuffer>
 #include <QMediaPlayer>
 #include <QMediaObject>
@@ -356,6 +356,17 @@ private:
     QVideoProbe *m_playbackProbe = nullptr;
     // Opt-in decoded-frame telemetry; all counters are reset each reporting window.
     QElapsedTimer m_playbackFrameWindow;
+    // QQuickWindow frameSwapped cadence is a scene-presentation proxy, not a
+    // guarantee that each individual decoded video frame was displayed.
+    QMetaObject::Connection m_playbackFrameSwapConnection;
+    QElapsedTimer m_playbackPresentationWindow;
+    qint64 m_playbackPresentationLastSwapMs = -1;
+    qint64 m_playbackPresentationGapTotalMs = 0;
+    qint64 m_playbackPresentationGapMaximumMs = 0;
+    qint64 m_playbackPresentationGapCount = 0;
+    int m_playbackPresentationRate = 0;
+    qint64 m_playbackPresentationGapAverageMs = 0;
+    qint64 m_playbackPresentationGapMaxMs = 0;
     qint64 m_playbackFrameCount = 0;
     qint64 m_playbackLastArrivalMs = -1;
     qint64 m_playbackArrivalGapTotalMs = 0;
