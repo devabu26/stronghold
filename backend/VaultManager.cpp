@@ -4179,7 +4179,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
     constexpr qint64 HighWaterBytes = 2 * 1024 * 1024;
     constexpr qint64 LowWaterBytes = 512 * 1024;
-    constexpr int MaximumPrefetchRecords = 2;
+    constexpr int MaximumPrefetchRecords = 4;
     constexpr qint64 RecordBytes = 1024 * 1024;
 
     const qint64 pumpStartedMs = it->transferTimer.elapsed();
