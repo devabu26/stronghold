@@ -80,6 +80,10 @@ void VideoPlaybackReader::setMaxThreadCount(int count)
     // Keep workers warm across short pauses between HTTP range bursts, but
     // release them after inactivity because this pool outlives a playback session.
     m_workers.setExpiryTimeout(120000);
+    // Reserve one worker for the HTTP range currently blocking playback.
+    // Speculative ranges cannot consume this worker.
+    m_urgentWorkers.setMaxThreadCount(1);
+    m_urgentWorkers.setExpiryTimeout(120000);
 }
 
 void VideoPlaybackReader::readRange(
@@ -87,13 +91,18 @@ void VideoPlaybackReader::readRange(
     qint64 offset, qint64 length, quint64 generation, QTcpSocket *socket,
     SecureKey key, Completion completion, int priority)
 {
-    m_workers.start(new PlaybackRangeTask(
+    auto *task = new PlaybackRangeTask(
         vaultPath, fileId, fileSize, offset, length, generation, socket,
-        std::move(key), std::move(completion)), priority);
+        std::move(key), std::move(completion));
+    if (priority >= 10)
+        m_urgentWorkers.start(task, priority);
+    else
+        m_workers.start(task, priority);
 }
 
 void VideoPlaybackReader::waitForDone()
 {
+    m_urgentWorkers.waitForDone();
     m_workers.waitForDone();
 }
 
