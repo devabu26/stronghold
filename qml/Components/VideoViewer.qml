@@ -31,11 +31,11 @@ Item {
         onTriggered: root.displayedPosition = VaultManager.playbackPlayer.position
     }
 
-    // Hide playback controls after four seconds without interaction.
+    // Hide playback controls after two seconds without interaction.
     // This timer never pauses playback; it only removes the overlay.
     Timer {
         id: controlsAutoHideTimer
-        interval: 4000
+        interval: 2000
         repeat: false
         running: root.opened && root.controlsVisible
         onTriggered: root.controlsVisible = false
@@ -127,7 +127,7 @@ Item {
             enabled: root.opened
             // With controls hidden, a tap reveals them without changing
             // playback. With controls visible, a tap toggles pause/resume.
-            // The controls then auto-hide after four seconds.
+            // The controls then auto-hide after two seconds.
             onClicked: {
                 if (!root.controlsVisible) {
                     root.controlsVisible = true
