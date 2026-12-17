@@ -4473,13 +4473,13 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         it->lastRateSampleDecryptBytes = it->decryptBytes;
         it->lastRateSampleDecryptTimeMs = it->totalDecryptTimeMs;
     } else if (sampleElapsedMs >= 250) {
-        const qint64 consumedBytes = qMax<qint64>(
+        const qint64 socketDrainedBytes = qMax<qint64>(
             0, it->socketBytesDrained - it->lastRateSampleSocketBytesDrained);
         const qint64 decryptedBytes = qMax<qint64>(
             0, it->decryptBytes - it->lastRateSampleDecryptBytes);
         const qint64 decryptElapsedMs = qMax<qint64>(
             0, it->totalDecryptTimeMs - it->lastRateSampleDecryptTimeMs);
-        socketDrainBps = static_cast<double>(consumedBytes) * 1000.0 /
+        socketDrainBps = static_cast<double>(socketDrainedBytes) * 1000.0 /
                          static_cast<double>(sampleElapsedMs);
         decryptBps = decryptElapsedMs > 0
             ? static_cast<double>(decryptedBytes) * 1000.0 /
