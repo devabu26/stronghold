@@ -1261,7 +1261,11 @@ bool CryptoManager::decryptStreamRange(const SecureKey &masterKey,
         return false;
     }
     const qint64 footerOffset = StreamHeaderBytes + plaintextSize + static_cast<qint64>(count) * StreamTagBytes;
-    if (!input->seek(footerOffset)) { wipe(&result); if (error) *error = QStringLiteral("Could not seek to SHS2 footer."); return false; }
+    if (!input->seek(footerOffset)) {
+        wipe(plaintext); plaintext->clear();
+        if (error) *error = QStringLiteral("Could not seek to SHS2 footer.");
+        return false;
+    }
     unsigned char footer[StreamTagBytes];
     const bool gotFooter = readExact(input, reinterpret_cast<char *>(footer), sizeof footer);
     const QByteArray footerAuth = streamAad("footer", header, context, associatedData, count, 0);
