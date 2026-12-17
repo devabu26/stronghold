@@ -243,6 +243,8 @@ Item {
                     Label { text: "Adaptive read-ahead depth: " + (root.diagnosticValues.adaptivePrefetchDepth || 0) + " records"; color: "white"; fontSize: "small" }
                     Label { text: "Last seek distance / interval: " + ((root.diagnosticValues.lastSeekDistanceBytes || 0) / 1048576).toFixed(1) + " MiB / " + (root.diagnosticValues.lastSeekIntervalMs < 0 ? "first" : root.diagnosticValues.lastSeekIntervalMs + " ms"); color: "white"; fontSize: "small" }
                     Label { text: "Decoded frames: " + (root.diagnosticValues.frameRate || 0) + " FPS"; color: "white"; fontSize: "small" }
+                    Label { text: "Scene frame swaps: " + (root.diagnosticValues.presentationRate || 0) + " FPS"; color: "white"; fontSize: "small" }
+                    Label { text: "Presentation callback gap avg/max: " + (root.diagnosticValues.presentationGapAverageMs || 0) + " / " + (root.diagnosticValues.presentationGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
                     Label { text: "Frame arrival gap avg/max: " + (root.diagnosticValues.arrivalGapAverageMs || 0) + " / " + (root.diagnosticValues.arrivalGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
                     Label { text: "PTS gap avg/max: " + (root.diagnosticValues.ptsGapAverageUs || 0) + " / " + (root.diagnosticValues.ptsGapMaximumUs || 0) + " µs"; color: "white"; fontSize: "small" }
                     Label { text: "PTS discontinuities: " + (root.diagnosticValues.ptsDiscontinuities || 0); color: "white"; fontSize: "small" }
