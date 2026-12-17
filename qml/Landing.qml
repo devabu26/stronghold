@@ -15,6 +15,16 @@ import "Components" as Components
 
 MainView {
     id: root
+
+    // VideoOutput in QtMultimedia 5.0 has no window-change signal; observe
+    // the containing Item instead and report the preview surface transition.
+    onWindowChanged: {
+        if (previewVideoOutput)
+            VaultManager.recordVideoSurfaceEvent(
+                "preview", "window", previewVideoOutput.visible,
+                previewVideoOutput.width, previewVideoOutput.height,
+                window !== null)
+    }
     objectName: "mainView"
     applicationName: "stronghold.madabu"
 
@@ -2498,8 +2508,6 @@ MainView {
             "preview", "width", visible, width, height, window !== null)
         onHeightChanged: VaultManager.recordVideoSurfaceEvent(
             "preview", "height", visible, width, height, window !== null)
-        onWindowChanged: VaultManager.recordVideoSurfaceEvent(
-            "preview", "window", visible, width, height, window !== null)
     }
 
     Components.PdfViewer {
