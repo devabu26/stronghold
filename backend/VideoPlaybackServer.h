@@ -44,6 +44,7 @@ struct ClientState {
     // Per-report-window timings help separate storage/decryption cost from
     // socket back-pressure without logging every media chunk.
     qint64 decryptTimeMs = 0;
+    qint64 decryptBytes = 0;
     qint64 decryptMaxMs = 0;
     qint64 decryptCalls = 0;
     qint64 writeTimeMs = 0;
@@ -55,7 +56,7 @@ struct ClientState {
     bool lastQueueHigh = false;
     QElapsedTimer transferTimer;
     bool headersSent = false;
-    // At most two authenticated 1 MiB records may be pending or cached
+    // At most four authenticated 1 MiB records may be pending or cached
     // for this client. Cached plaintext is released (and wiped by its
     // owner) as soon as it has been handed to the socket.
     qint64 nextReadOffset = 0;
@@ -67,8 +68,8 @@ struct ClientState {
     // lets the server drain in bounded writes without dropping a plaintext tail.
     qint64 readyRangeBytesSent = 0;
     bool socketBackpressured = false;
-    // Adaptive window: start conservatively, expand when the consumer drains
-    // promptly, and contract when the socket approaches its high watermark.
+    // Adaptive window: estimate consumption bitrate and decrypt throughput,
+    // with socket pressure and cached plaintext imposing hard bounds.
     int adaptivePrefetchRecords = 2;
     qint64 lastPrefetchAdjustmentMs = 0;
     qint64 bytesWrittenAtLastPrefetchAdjustment = 0;
