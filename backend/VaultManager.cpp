@@ -339,12 +339,17 @@ protected:
             return -1;
         }
 
-        const qint64 current = pos();
         quint64 readGeneration = 0;
         {
             QMutexLocker prefetchLocker(&m_prefetchMutex);
             readGeneration = m_prefetchGeneration;
         }
+        // Snapshot the generation before the position. If a seek lands
+        // between these operations, the generation check below cancels this
+        // read instead of pairing an old position with a new generation.
+        const qint64 current = pos();
+        if (!isCurrentPrefetchGeneration(readGeneration))
+            return 0;
         quint64 readCall = 0;
         {
             QMutexLocker statsLocker(&m_statsMutex);
@@ -419,7 +424,9 @@ protected:
                     : takePrefetchedRecord(m_cacheOffset, &m_cache, &error, readGeneration);
                 if (result == PrefetchResult::Cancelled) {
                     // A concurrent seek superseded this read. Do not turn a
-                    // normal seek cancellation into a media-source error.
+                    // normal seek cancellation into a media-source error or
+                    // leave an obsolete decrypted cache active.
+                    wipeCache();
                     if (copied > 0)
                         break;
                     return 0;
