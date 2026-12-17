@@ -11,6 +11,7 @@
 #include <QThreadPool>
 #include <QTcpSocket>
 #include <QString>
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -39,7 +40,8 @@ public:
     void setMaxThreadCount(int count);
     void readRange(const QString &vaultPath, const QString &fileId,
                    qint64 fileSize, qint64 offset, qint64 length,
-                   quint64 generation, QTcpSocket *socket, SecureKey key,
+                   quint64 generation, QTcpSocket *socket,
+                   std::shared_ptr<std::atomic_bool> cancellation, SecureKey key,
                    Completion completion, int priority = 0);
     void waitForDone();
 
