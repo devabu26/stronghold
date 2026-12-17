@@ -223,6 +223,12 @@ void VideoPlaybackServer::stop()
 {
     m_server.close();
     const QList<QTcpSocket *> sockets = m_clients.keys();
+    // Stop queued/running range workers before dropping the client state.
+    // Workers retain the shared token, so this remains safe after removal.
+    for (auto it = m_clients.begin(); it != m_clients.end(); ++it) {
+        if (it->cancellation)
+            it->cancellation->store(true, std::memory_order_release);
+    }
     // Clearing client state releases all shared plaintext owners. Their
     // destructors wipe cached decrypted ranges before sockets are discarded.
     m_clients.clear();
