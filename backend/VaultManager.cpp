@@ -2085,10 +2085,11 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     m_playbackProbe = new QVideoProbe(this);
     connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
             this, [this](const QVideoFrame &frame) {
-        if (m_activePlaybackFileId.isEmpty() ||
-            !m_playbackFrameWindow.isValid())
+        if (m_activePlaybackFileId.isEmpty())
             return;
 
+        // Start the sampling window on the first decoded frame, not when the
+        // user opens diagnostics; startup buffering must not depress FPS.
         if (!m_playbackFrameWindow.isValid())
             m_playbackFrameWindow.start();
         const qint64 nowMs = m_playbackFrameWindow.elapsed();
@@ -4188,7 +4189,6 @@ void VaultManager::recordVideoSurfaceEvent(const QString &surface,
     qInfo() << "Stronghold video: surface transition"
             << surface << event << "visible" << visible
             << "window" << hasWindow << "size" << width << "x" << height;
-    emit playbackDiagnosticsChanged();
 }
 
 void VaultManager::startVideoPlaybackWhenSurfaceReady(const QString &fileId)
@@ -4211,7 +4211,7 @@ void VaultManager::startVideoPlaybackWhenSurfaceReady(const QString &fileId)
     QQuickWindow *targetWindow = nullptr;
     for (QWindow *window : QGuiApplication::allWindows()) {
         auto *quickWindow = qobject_cast<QQuickWindow *>(window);
-        if (quickWindow && quickWindow->isVisible() && quickWindow->isExposed()) {
+        if (quickWindow && quickWindow->isVisible()) {
             targetWindow = quickWindow;
             break;
         }
