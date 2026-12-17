@@ -401,6 +401,7 @@ private:
     qint64 m_playbackSeekTargetMs = 0;
     bool m_playbackSeekFallbackActive = false;
     bool m_playbackSeekRestorePaused = false;
+    bool m_playbackSeekRestoreMuted = false;
     Poppler::Document *m_pdfDocument = nullptr;
     QString m_activePdfFileId;
     QTextDocument *m_textDocument = nullptr;
