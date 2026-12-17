@@ -435,6 +435,17 @@ void CryptoManagerTests::streamRoundTrip()
             *session, &encrypted, rangeOffset, rangeLength,
             &sessionRange, &error), qPrintable(error));
         QCOMPARE(sessionRange, range);
+
+        // Exercise the aligned full-record path, which now decrypts directly
+        // into the final output allocation instead of copying a temporary
+        // 1 MiB plaintext chunk into a second buffer.
+        if (original.size() >= 1024 * 1024) {
+            QByteArray fullRecord;
+            QVERIFY2(CryptoManager::decryptStreamRange(
+                *session, &encrypted, 0, 1024 * 1024,
+                &fullRecord, &error), qPrintable(error));
+            QCOMPARE(fullRecord, original.left(1024 * 1024));
+        }
     }
 }
 
