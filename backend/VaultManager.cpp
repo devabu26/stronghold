@@ -4100,9 +4100,21 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
 
 void VaultManager::toggleVideoPlayback()
 {
-    if (!ensureActiveStorageAvailable() || !isUnlocked() || m_activePlaybackFileId.isEmpty())
+    if (!ensureActiveStorageAvailable() || !isUnlocked() ||
+        m_activePlaybackFileId.isEmpty() || !m_playbackPlayer)
         return;
-    if (m_playbackPlayer->state() == QMediaPlayer::PlayingState)
+
+    const bool currentlyPlaying =
+        m_playbackPlayer->state() == QMediaPlayer::PlayingState;
+    if (m_playbackSeekFallbackActive) {
+        // A user pause/resume during sequential seek recovery overrides the
+        // state captured when recovery began.
+        m_playbackSeekRestorePaused = currentlyPlaying;
+        if (!currentlyPlaying)
+            m_playbackPlayer->setMuted(m_playbackSeekRestoreMuted);
+    }
+
+    if (currentlyPlaying)
         m_playbackPlayer->pause();
     else
         m_playbackPlayer->play();
@@ -4157,14 +4169,26 @@ void VaultManager::seekVideoPlayback(qint64 positionMs)
                                           m_playbackPlayer->duration());
 
     // A new user seek supersedes any pending native-seek check or fallback.
+    // If it interrupts sequential recovery, preserve the user's original
+    // pause/mute intent rather than mistaking the temporary decoder playback
+    // state for the user's choice.
+    const bool wasSequentialFallback = m_playbackSeekFallbackActive;
+    const bool restorePaused = wasSequentialFallback
+        ? m_playbackSeekRestorePaused
+        : m_playbackPlayer->state() == QMediaPlayer::PausedState;
+    const bool restoreMuted = wasSequentialFallback
+        ? m_playbackSeekRestoreMuted : m_playbackPlayer->isMuted();
+    if (wasSequentialFallback && restorePaused)
+        m_playbackPlayer->pause();
+    m_playbackPlayer->setMuted(restoreMuted);
+
     ++m_playbackSeekGeneration;
     if (m_playbackSeekTimer)
         m_playbackSeekTimer->stop();
     m_playbackSeekFallbackActive = false;
     m_playbackSeekTargetMs = bounded;
-    m_playbackSeekRestorePaused =
-        m_playbackPlayer->state() == QMediaPlayer::PausedState;
-    m_playbackSeekRestoreMuted = m_playbackPlayer->isMuted();
+    m_playbackSeekRestorePaused = restorePaused;
+    m_playbackSeekRestoreMuted = restoreMuted;
 
     // Keep native timestamp seeking for formats whose backend handles it.
     m_playbackPlayer->setPosition(bounded);
