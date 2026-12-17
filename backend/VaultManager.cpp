@@ -4518,7 +4518,7 @@ void VaultManager::attachPlaybackPresentationDiagnostics()
     QQuickWindow *targetWindow = nullptr;
     for (QWindow *window : QGuiApplication::allWindows()) {
         auto *quickWindow = qobject_cast<QQuickWindow *>(window);
-        if (quickWindow && quickWindow->isVisible() && quickWindow->isExposed()) {
+        if (quickWindow && quickWindow->isVisible()) {
             targetWindow = quickWindow;
             break;
         }
