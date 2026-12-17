@@ -143,6 +143,9 @@ public:
                        << errorString();
             return;
         }
+        // The session now owns a guarded copy of the derived SHS2 file key.
+        // The playback device no longer needs to retain its master-key copy.
+        m_key.clear();
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
         if (VideoDiagnosticsEnabled)
             qInfo() << "Stronghold video: encrypted playback file opened for session"
@@ -757,11 +760,9 @@ private:
                 QString error;
                 QElapsedTimer timer;
                 timer.start();
-                // The session key is immutable during playback. All workers
-                // may safely read it concurrently; the stream device waits for
-                // this pool to finish before destroying the key. Avoiding a
-                // fresh guarded allocation and key copy for every 1 MiB record
-                // removes per-record setup from the playback path.
+                // The playback session's derived file key is immutable.
+                // Workers share its authenticated context; the stream device
+                // waits for this pool before destroying that guarded key.
                 const bool ok = m_playbackFile &&
                     m_playbackFile->readRange(offset, length,
                                               &plaintext, &error) &&
