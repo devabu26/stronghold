@@ -75,6 +75,7 @@
 #include <sodium.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <utility>
 
@@ -317,14 +318,19 @@ protected:
                 QString error;
                 QElapsedTimer timer;
                 timer.start();
-                const auto reused = m_recentRecords.find(m_cacheOffset);
-                if (reused != m_recentRecords.end()) {
-                    m_cache = std::move(reused.value());
-                    m_recentRecords.erase(reused);
-                    m_recentRecordOrder.removeAll(m_cacheOffset);
-                } else {
-                    scheduleRequiredRecord(m_cacheOffset);
+                bool reusedRecentRecord = false;
+                {
+                    QMutexLocker cacheLocker(&m_prefetchMutex);
+                    const auto reused = m_recentRecords.find(m_cacheOffset);
+                    if (reused != m_recentRecords.end()) {
+                        m_cache = std::move(reused.value());
+                        m_recentRecords.erase(reused);
+                        m_recentRecordOrder.removeAll(m_cacheOffset);
+                        reusedRecentRecord = true;
+                    }
                 }
+                if (!reusedRecentRecord)
+                    scheduleRequiredRecord(m_cacheOffset);
                 const PrefetchResult result = m_cache.size() == length
                     ? PrefetchResult::Ready
                     : takePrefetchedRecord(m_cacheOffset, &m_cache, &error);
@@ -345,6 +351,7 @@ protected:
                                << "after copying" << copied << error;
                     return -1;
                 }
+                m_hasActiveCache.store(true);
                 qInfo() << "Stronghold video: authenticated stream record"
                         << "offset" << m_cacheOffset
                         << "bytes" << m_cache.size()
@@ -553,7 +560,7 @@ private:
         }
         if (priority < 10 &&
             m_prefetchedRecords.size() + m_prefetchQueued.size() +
-                m_recentRecords.size() + (m_cacheOffset >= 0 ? 1 : 0)
+                m_recentRecords.size() + (m_hasActiveCache.load() ? 1 : 0)
                 >= MaximumPrefetchedRecords)
             return;
 
@@ -619,7 +626,7 @@ private:
                                 m_prefetchedRecords.size() +
                                 m_prefetchQueued.size() +
                                 m_recentRecords.size() +
-                                (m_cacheOffset >= 0 ? 1 : 0);
+                                (m_hasActiveCache.load() ? 1 : 0);
                             // A demanded record must displace speculative
                             // plaintext rather than being dropped when the
                             // bounded window is full. Prefer evicting the
@@ -770,6 +777,7 @@ private:
 
     void rememberCurrentCache()
     {
+        QMutexLocker cacheLocker(&m_prefetchMutex);
         if (m_cacheOffset < 0 || m_cache.isEmpty())
             return;
         auto existing = m_recentRecords.find(m_cacheOffset);
@@ -800,6 +808,7 @@ private:
             sodium_memzero(m_cache.data(), static_cast<size_t>(m_cache.size()));
         m_cache.clear();
         m_cacheOffset = -1;
+        m_hasActiveCache.store(false);
     }
 
     VaultStorage m_storage;
@@ -821,6 +830,7 @@ private:
     QHash<qint64, QString> m_prefetchErrors;
     quint64 m_prefetchGeneration = 0;
     qint64 m_cacheOffset = -1;
+    std::atomic_bool m_hasActiveCache{false};
     quint64 m_readCallCount = 0;
     mutable QMutex m_statsMutex;
     quint64 m_statsReadCalls = 0;
