@@ -9,7 +9,8 @@
 #include "VideoPlaybackReader.h"
 #include "VideoPlaybackServer.h"
 
-#include <QObject>\n#include <QMetaObject>
+#include <QObject>
+#include <QMetaObject>
 #include <QBuffer>
 #include <QMediaPlayer>
 #include <QMediaObject>
