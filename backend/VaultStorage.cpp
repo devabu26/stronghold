@@ -80,12 +80,13 @@ protected:
         if (offset < 0 || offset >= m_fileSize)
             return 0;
         const qint64 bounded = qMin(maximumSize, m_fileSize - offset);
-        const ssize_t count = ::pread(m_fileDescriptor, data,
-            static_cast<size_t>(qMin<qint64>(bounded,
-                static_cast<qint64>(std::numeric_limits<ssize_t>::max()))),
-            static_cast<off_t>(offset));
-        if (count < 0 && errno == EINTR)
-            return readData(data, maximumSize);
+        const size_t request = static_cast<size_t>(qMin<qint64>(bounded,
+            static_cast<qint64>(std::numeric_limits<ssize_t>::max())));
+        ssize_t count;
+        do {
+            count = ::pread(m_fileDescriptor, data, request,
+                            static_cast<off_t>(offset));
+        } while (count < 0 && errno == EINTR);
         return count < 0 ? -1 : static_cast<qint64>(count);
     }
 
