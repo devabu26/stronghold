@@ -31,6 +31,16 @@ Item {
         onTriggered: root.displayedPosition = VaultManager.playbackPlayer.position
     }
 
+    // Hide playback controls after eight seconds without interaction.
+    // This timer never pauses playback; it only removes the overlay.
+    Timer {
+        id: controlsAutoHideTimer
+        interval: 8000
+        repeat: false
+        running: root.opened && root.controlsVisible
+        onTriggered: root.controlsVisible = false
+    }
+
     Timer {
         id: diagnosticsRefreshTimer
         interval: 500
@@ -115,9 +125,18 @@ Item {
             // Disable this full-viewport hit area when the viewer is closed so
             // it cannot intercept touches intended for the rest of the app.
             enabled: root.opened
-            // A single tap toggles playback controls; a double tap exits
-            // the viewer and returns to the vault content list.
-            onClicked: root.controlsVisible = !root.controlsVisible
+            // With controls hidden, a tap reveals them without changing
+            // playback. With controls visible, a tap toggles pause/resume.
+            // The controls then auto-hide after eight seconds.
+            onClicked: {
+                if (!root.controlsVisible) {
+                    root.controlsVisible = true
+                    controlsAutoHideTimer.restart()
+                } else {
+                    VaultManager.toggleVideoPlayback()
+                    controlsAutoHideTimer.restart()
+                }
+            }
             onDoubleClicked: root.closeRequested()
         }
 
@@ -295,6 +314,7 @@ Item {
                     onClicked: {
                         root.diagnosticsVisible = !root.diagnosticsVisible
                         VaultManager.setPlaybackDiagnosticsEnabled(root.diagnosticsVisible)
+                        controlsAutoHideTimer.restart()
                     }
                 }
             }
@@ -369,6 +389,7 @@ Item {
                                                 "duration =", duration,
                                                 "target =", Math.round(target))
                                     VaultManager.seekVideoPlayback(Math.round(target))
+                                    controlsAutoHideTimer.restart()
                                 } else {
                                     console.log("Stronghold video UI: seek ignored; duration is",
                                                 duration)
@@ -410,6 +431,7 @@ Item {
                                                 VaultManager.playbackPlayer.duration > 0)
                                             VaultManager.seekVideoPlayback(0)
                                         VaultManager.toggleVideoPlayback()
+                                        controlsAutoHideTimer.restart()
                                     }
                                 }
                             }
