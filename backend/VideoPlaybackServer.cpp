@@ -51,6 +51,12 @@ void VideoPlaybackServer::acceptPendingConnections()
             const auto client = m_clients.constFind(socket);
             if (client == m_clients.constEnd() || !client->headersSent)
                 return;
+            // A paused media backend may legitimately stop requesting
+            // bytes while the socket queue is empty. Only treat inactivity as
+            // a stall when work is outstanding or queued data cannot drain.
+            if (client->pendingReadOffsets.isEmpty() &&
+                client->readyRanges.isEmpty() && socket->bytesToWrite() <= 0)
+                return;
             if (client->remaining <= 0 && socket->bytesToWrite() <= 0)
                 return;
             qWarning() << "Stronghold video: aborting stalled HTTP response"
