@@ -22,6 +22,23 @@ Item {
     property var diagnosticValues: VaultManager.playbackDiagnostics
 
     signal closeRequested()
+    signal playbackSurfaceVisible()
+    property bool playbackSurfaceReadyNotified: false
+
+    function notifyPlaybackSurfaceVisible() {
+        if (!root.opened || root.playbackSurfaceReadyNotified ||
+                !videoOutput.visible || videoOutput.width <= 0 ||
+                videoOutput.height <= 0 || videoOutput.window === null)
+            return
+        root.playbackSurfaceReadyNotified = true
+        root.playbackSurfaceVisible()
+    }
+
+    function recordPlaybackSurfaceEvent(event) {
+        VaultManager.recordVideoSurfaceEvent("playback", event,
+            videoOutput.visible, videoOutput.width, videoOutput.height,
+            videoOutput.window !== null)
+    }
 
     Timer {
         id: controlsPositionTimer
@@ -65,7 +82,10 @@ Item {
         if (opened) {
             controlsVisible = true
             displayedPosition = VaultManager.playbackPlayer.position
+            playbackSurfaceReadyNotified = false
+            Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
         } else {
+            playbackSurfaceReadyNotified = false
             diagnosticsVisible = false
             VaultManager.setPlaybackDiagnosticsEnabled(false)
         }
@@ -112,8 +132,25 @@ Item {
                 "visible =", visible, "size =", width, "x", height)
             onSourceChanged: console.log(
                 "Stronghold video UI: VideoOutput source changed; source =", source)
-            onVisibleChanged: console.log(
-                "Stronghold video UI: VideoOutput visible =", visible)
+            onVisibleChanged: {
+                root.recordPlaybackSurfaceEvent("visible")
+                if (visible)
+                    Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
+                console.log("Stronghold video UI: VideoOutput visible =", visible)
+            }
+            onSourceChanged: root.recordPlaybackSurfaceEvent("source")
+            onWidthChanged: {
+                root.recordPlaybackSurfaceEvent("width")
+                Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
+            }
+            onHeightChanged: {
+                root.recordPlaybackSurfaceEvent("height")
+                Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
+            }
+            onWindowChanged: {
+                root.recordPlaybackSurfaceEvent("window")
+                Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
+            }
         }
 
         // This hit area sits above the video but below the control layer.
@@ -243,8 +280,12 @@ Item {
                     Label { text: "Adaptive read-ahead depth: " + (root.diagnosticValues.adaptivePrefetchDepth || 0) + " records"; color: "white"; fontSize: "small" }
                     Label { text: "Last seek distance / interval: " + ((root.diagnosticValues.lastSeekDistanceBytes || 0) / 1048576).toFixed(1) + " MiB / " + (root.diagnosticValues.lastSeekIntervalMs < 0 ? "first" : root.diagnosticValues.lastSeekIntervalMs + " ms"); color: "white"; fontSize: "small" }
                     Label { text: "Decoded frames: " + (root.diagnosticValues.frameRate || 0) + " FPS"; color: "white"; fontSize: "small" }
-                    Label { text: "Scene frame swaps: " + (root.diagnosticValues.presentationRate || 0) + " FPS"; color: "white"; fontSize: "small" }
-                    Label { text: "Presentation callback gap avg/max: " + (root.diagnosticValues.presentationGapAverageMs || 0) + " / " + (root.diagnosticValues.presentationGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
+                    Label { text: "Scene swaps (render-thread): " + (root.diagnosticValues.presentationRate || 0) + " FPS"; color: "white"; fontSize: "small" }
+                    Label { text: "Scene-swap gap avg/max: " + (root.diagnosticValues.presentationGapAverageMs || 0) + " / " + (root.diagnosticValues.presentationGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
+                    Label { text: "Decoded PTS advances / repeats at swap: " + (root.diagnosticValues.presentationPtsAdvanceCount || 0) + " / " + (root.diagnosticValues.presentationPtsRepeatCount || 0); color: "white"; fontSize: "small" }
+                    Label { text: "Latest decoded PTS at swap: " + (root.diagnosticValues.presentationLastPtsAtSwapUs === undefined ? "—" : root.diagnosticValues.presentationLastPtsAtSwapUs + " µs"); color: "white"; fontSize: "small" }
+                    Label { text: "Surface transitions: " + (root.diagnosticValues.surfaceTransitionCount || 0) + "; last " + (root.diagnosticValues.surfaceLastTransition || "—"); color: "white"; fontSize: "small"; wrapMode: Text.Wrap }
+                    Label { text: "Last surface event age / size: " + (root.diagnosticValues.surfaceLastTransitionAgeMs < 0 ? "—" : root.diagnosticValues.surfaceLastTransitionAgeMs + " ms") + " / " + (root.diagnosticValues.surfaceLastSize || "—"); color: "white"; fontSize: "small" }
                     Label { text: "Frame arrival gap avg/max: " + (root.diagnosticValues.arrivalGapAverageMs || 0) + " / " + (root.diagnosticValues.arrivalGapMaximumMs || 0) + " ms"; color: "white"; fontSize: "small" }
                     Label { text: "PTS gap avg/max: " + (root.diagnosticValues.ptsGapAverageUs || 0) + " / " + (root.diagnosticValues.ptsGapMaximumUs || 0) + " µs"; color: "white"; fontSize: "small" }
                     Label { text: "PTS discontinuities: " + (root.diagnosticValues.ptsDiscontinuities || 0); color: "white"; fontSize: "small" }
