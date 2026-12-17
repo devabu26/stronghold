@@ -899,7 +899,7 @@ private:
     QByteArray m_cache;
     QThreadPool m_prefetchPool;
     QThreadPool m_requiredReadPool;
-    QMutex m_prefetchMutex;
+    mutable QMutex m_prefetchMutex;
     QWaitCondition m_prefetchCondition;
     QHash<qint64, std::shared_ptr<QByteArray>> m_prefetchedRecords;
     QHash<qint64, quint64> m_prefetchQueued;
