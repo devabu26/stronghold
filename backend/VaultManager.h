@@ -400,6 +400,7 @@ private:
     quint64 m_playbackSeekGeneration = 0;
     qint64 m_playbackSeekTargetMs = 0;
     bool m_playbackSeekFallbackActive = false;
+    bool m_playbackSeekPending = false;
     bool m_playbackSeekRestorePaused = false;
     bool m_playbackSeekRestoreMuted = false;
     Poppler::Document *m_pdfDocument = nullptr;
