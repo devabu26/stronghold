@@ -21,6 +21,7 @@
 #include <limits>
 
 #include <fcntl.h>
+#include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -51,6 +52,49 @@ void setError(QString *error, const QString &message)
     if (error)
         *error = message;
 }
+
+/**
+ * Seekable QIODevice adapter backed by positional reads. Each instance has
+ * its own logical cursor while pread() leaves the retained file descriptor's
+ * shared kernel offset untouched, allowing playback workers to read in
+ * parallel without serialising on a QFile seek/read mutex.
+ */
+class PositionalReadDevice final : public QIODevice
+{
+public:
+    PositionalReadDevice(int fileDescriptor, qint64 fileSize)
+        : m_fileDescriptor(fileDescriptor), m_fileSize(fileSize)
+    {
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+
+    bool isSequential() const override { return false; }
+    qint64 size() const override { return m_fileSize; }
+
+protected:
+    qint64 readData(char *data, qint64 maximumSize) override
+    {
+        if (!data || maximumSize <= 0 || m_fileDescriptor < 0)
+            return 0;
+        const qint64 offset = pos();
+        if (offset < 0 || offset >= m_fileSize)
+            return 0;
+        const qint64 bounded = qMin(maximumSize, m_fileSize - offset);
+        const ssize_t count = ::pread(m_fileDescriptor, data,
+            static_cast<size_t>(qMin<qint64>(bounded,
+                static_cast<qint64>(std::numeric_limits<ssize_t>::max()))),
+            static_cast<off_t>(offset));
+        if (count < 0 && errno == EINTR)
+            return readData(data, maximumSize);
+        return count < 0 ? -1 : static_cast<qint64>(count);
+    }
+
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    int m_fileDescriptor = -1;
+    qint64 m_fileSize = 0;
+};
 
 bool restrictDirectoryPermissions(const QString &path, QString *error)
 {
@@ -929,11 +973,19 @@ bool VaultStorage::readFileRangeKnownSize(const SecureKey &masterKey,
         fileId.toUtf8(), &encryptedFile, plaintextSize, offset, length, plaintext, error);
 }
 
-VaultStorage::PlaybackFile::PlaybackFile(const QString &path,
+VaultStorage::PlaybackFile::PlaybackFile(int fileDescriptor,
+                                                   qint64 encryptedSize,
                                                    const QString &fileId,
                                                    qint64 plaintextSize)
-    : m_file(path), m_fileId(fileId), m_plaintextSize(plaintextSize)
+    : m_fileDescriptor(fileDescriptor), m_encryptedSize(encryptedSize),
+      m_fileId(fileId), m_plaintextSize(plaintextSize)
 {
+}
+
+VaultStorage::PlaybackFile::~PlaybackFile()
+{
+    if (m_fileDescriptor >= 0)
+        ::close(m_fileDescriptor);
 }
 
 bool VaultStorage::PlaybackFile::readRange(const SecureKey &masterKey,
@@ -952,15 +1004,17 @@ bool VaultStorage::PlaybackFile::readRange(const SecureKey &masterKey,
         return false;
     }
 
-    // QFile maintains a shared seek position. The mutex also makes the session
-    // safe if a future playback transport requests ranges concurrently.
-    QMutexLocker locker(&m_mutex);
-    if (!m_file.isOpen()) {
+    if (m_fileDescriptor < 0) {
         setError(error, QStringLiteral("The encrypted playback file is no longer open."));
         return false;
     }
-    return CryptoManager::decryptStreamRange(masterKey, QByteArray(FileContext, 8),
-        m_fileId.toUtf8(), &m_file, m_plaintextSize, offset, length, plaintext, error);
+    // Every range gets an independent logical cursor. pread() reads from the
+    // retained descriptor without changing a shared file offset, so workers
+    // can authenticate/decrypt separate records concurrently.
+    PositionalReadDevice input(m_fileDescriptor, m_encryptedSize);
+    return input.isOpen() &&
+        CryptoManager::decryptStreamRange(masterKey, QByteArray(FileContext, 8),
+            m_fileId.toUtf8(), &input, m_plaintextSize, offset, length, plaintext, error);
 }
 
 std::unique_ptr<VaultStorage::PlaybackFile> VaultStorage::openPlaybackFile(
@@ -989,13 +1043,26 @@ std::unique_ptr<VaultStorage::PlaybackFile> VaultStorage::openPlaybackFile(
         return {};
     }
 
-    auto playbackFile = std::unique_ptr<PlaybackFile>(
-        new PlaybackFile(path, fileId, plaintextSize));
-    if (!playbackFile->m_file.open(QIODevice::ReadOnly)) {
+    // O_NOFOLLOW closes the validation/open race: the descriptor cannot
+    // be redirected to a symlink between QFileInfo validation and open().
+    const QByteArray encodedPath = QFile::encodeName(path);
+    const int fileDescriptor = ::open(encodedPath.constData(),
+        O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fileDescriptor < 0) {
         setError(error, QStringLiteral("The encrypted file is missing or unreadable."));
         return {};
     }
-    return playbackFile;
+    struct stat fileStatus {};
+    if (::fstat(fileDescriptor, &fileStatus) != 0 ||
+        !S_ISREG(fileStatus.st_mode) || fileStatus.st_size < 0) {
+        ::close(fileDescriptor);
+        setError(error, QStringLiteral("The encrypted playback file is not a regular file."));
+        return {};
+    }
+
+    return std::unique_ptr<PlaybackFile>(new PlaybackFile(
+        fileDescriptor, static_cast<qint64>(fileStatus.st_size),
+        fileId, plaintextSize));
 }
 
 bool VaultStorage::readFileToMemory(const SecureKey &masterKey,
