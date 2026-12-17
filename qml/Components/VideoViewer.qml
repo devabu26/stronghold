@@ -130,15 +130,16 @@ Item {
             Component.onCompleted: console.log(
                 "Stronghold video UI: VideoOutput created; source =", source,
                 "visible =", visible, "size =", width, "x", height)
-            onSourceChanged: console.log(
-                "Stronghold video UI: VideoOutput source changed; source =", source)
             onVisibleChanged: {
                 root.recordPlaybackSurfaceEvent("visible")
                 if (visible)
                     Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
                 console.log("Stronghold video UI: VideoOutput visible =", visible)
             }
-            onSourceChanged: root.recordPlaybackSurfaceEvent("source")
+            onSourceChanged: {
+                root.recordPlaybackSurfaceEvent("source")
+                console.log("Stronghold video UI: VideoOutput source changed; source =", source)
+            }
             onWidthChanged: {
                 root.recordPlaybackSurfaceEvent("width")
                 Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
