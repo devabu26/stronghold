@@ -105,6 +105,7 @@ public:
     class PlaybackFile final
     {
     public:
+        ~PlaybackFile();
         bool readRange(const SecureKey &masterKey, qint64 offset, qint64 length,
                        QByteArray *plaintext, QString *error = nullptr);
         qint64 plaintextSize() const { return m_plaintextSize; }
