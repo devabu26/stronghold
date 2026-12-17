@@ -68,8 +68,9 @@ struct ClientState {
     // lets the server drain in bounded writes without dropping a plaintext tail.
     qint64 readyRangeBytesSent = 0;
     bool socketBackpressured = false;
-    // Adaptive window: estimate consumption bitrate and decrypt throughput,
-    // with socket pressure and cached plaintext imposing hard bounds.
+    // Adaptive window: estimate socket-drain and decrypt throughput. This is a
+    // transport-rate proxy, not application-level media consumption; socket
+    // pressure and cached plaintext impose the hard bounds.
     int adaptivePrefetchRecords = 2;
     qint64 lastPrefetchAdjustmentMs = 0;
     // Cumulative decrypt time and matching rolling-rate sample baselines.
