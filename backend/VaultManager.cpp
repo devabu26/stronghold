@@ -171,11 +171,30 @@ public:
         values.insert(QStringLiteral("deviceDecryptTotalMs"), m_statsDecryptTotalMs);
         values.insert(QStringLiteral("deviceDecryptMaximumMs"), m_statsDecryptMaximumMs);
         values.insert(QStringLiteral("estimatedConsumptionBytesPerSecond"),
-                      m_streamTimer.elapsed() > 0
-                          ? (m_statsBytesServed * 1000 / m_streamTimer.elapsed()) : 0);
+                      static_cast<qint64>(m_estimatedConsumptionBps));
+        values.insert(QStringLiteral("targetReadAheadMs"), m_targetReadAheadMs);
         values.insert(QStringLiteral("estimatedDecryptBytesPerSecond"),
                       m_statsDecryptTotalMs > 0
                           ? (m_statsDecryptBytes * 1000 / m_statsDecryptTotalMs) : 0);
+        locker.unlock();
+        {
+            QMutexLocker prefetchLocker(&m_prefetchMutex);
+            qint64 readyBytes = 0;
+            for (auto it = m_prefetchedRecords.constBegin();
+                 it != m_prefetchedRecords.constEnd(); ++it) {
+                if (it.value())
+                    readyBytes += it.value()->size();
+            }
+            values.insert(QStringLiteral("readyPrefetchBytes"), readyBytes);
+            values.insert(QStringLiteral("readyPrefetchDurationMs"),
+                m_estimatedConsumptionBps > 0.0
+                    ? static_cast<qint64>(readyBytes * 1000.0 /
+                                          m_estimatedConsumptionBps) : 0);
+            values.insert(QStringLiteral("pendingPrefetchRecords"),
+                          m_prefetchQueued.size());
+            values.insert(QStringLiteral("readyPrefetchRecords"),
+                          m_prefetchedRecords.size());
+        }
         values.insert(QStringLiteral("prefetchWaitCount"), m_statsWaitCount);
         const int recoveryRemainingMs = m_seekActivityTimer.isValid()
             ? qMax(0, m_seekRecoveryDurationMs -
@@ -468,12 +487,11 @@ private:
         constexpr qint64 RecordBytes = 1024 * 1024;
         QMutexLocker statsLocker(&m_statsMutex);
 
-        // Estimate the consumer's byte rate from data actually handed to Qt,
-        // then size the queue to keep roughly 1.25 seconds of media available.
-        // If authenticated decryption is comparatively slow, hold a larger
-        // safety margin. This is recalculated whenever the queue is scheduled.
+        // Estimate the byte rate delivered to Qt using a smoothed rolling
+        // sample. The scheduler expresses its target as buffered media time,
+        // then converts that runway into authenticated-record slots.
         const qint64 elapsedMs = m_streamTimer.elapsed();
-        if (m_rateSampleTimer.elapsed() >= 500) {
+        if (m_rateSampleTimer.elapsed() >= 750) {
             const qint64 sampleMs = m_rateSampleTimer.elapsed();
             const qint64 sampleBytes = qMax<qint64>(
                 0, m_statsBytesServed - m_bytesAtLastRateSample);
@@ -482,11 +500,12 @@ private:
                 : 0.0;
             m_estimatedConsumptionBps = m_estimatedConsumptionBps <= 0.0
                 ? sampleBps
-                : (m_estimatedConsumptionBps * 0.65 + sampleBps * 0.35);
+                : (m_estimatedConsumptionBps * 0.70 + sampleBps * 0.30);
             m_bytesAtLastRateSample = m_statsBytesServed;
             m_rateSampleTimer.restart();
         }
-        const double socketDrainBps = m_estimatedConsumptionBps > 0.0
+
+        const double consumptionBps = m_estimatedConsumptionBps > 0.0
             ? m_estimatedConsumptionBps
             : (elapsedMs > 0
                 ? (static_cast<double>(m_statsBytesServed) * 1000.0 / elapsedMs)
@@ -494,24 +513,33 @@ private:
         const double decryptBps = m_statsDecryptTotalMs > 0
             ? (static_cast<double>(m_statsDecryptBytes) * 1000.0 /
                m_statsDecryptTotalMs) : 0.0;
-        // With urgent reads isolated in their own pool, speculative work can
-        // maintain a longer runway without delaying a demanded record.
-        double horizonSeconds = 1.75;
-        if (decryptBps > 0.0 && socketDrainBps > 0.0 &&
-            decryptBps < socketDrainBps * 1.5)
-            horizonSeconds = 2.5;
 
-        int target = socketDrainBps > 0.0
-            ? static_cast<int>(std::ceil(socketDrainBps * horizonSeconds /
-                                         static_cast<double>(RecordBytes))) + 1
-            : 2;
-        // Snapshot waits before adapting the seek-recovery window below.
-        // They indicate genuine consumer starvation, not merely elapsed time.
+        // Keep a normal ~1.75 s runway. If decryption has little headroom
+        // over the observed delivery rate, increase it to 2.5 s. Actual
+        // starvation waits add a short-lived margin rather than blindly
+        // adding records regardless of media bitrate.
+        qint64 targetBufferMs = 1750;
+        if (decryptBps > 0.0 && consumptionBps > 0.0 &&
+            decryptBps < consumptionBps * 1.5)
+            targetBufferMs = 2500;
+
         const quint64 recentWaits = m_recentWaits;
         if (recentWaits > 0) {
-            target += qMin(2, static_cast<int>(recentWaits));
+            targetBufferMs = qMin<qint64>(3000,
+                targetBufferMs + qMin<quint64>(750, recentWaits * 250));
             m_recentWaits = 0;
         }
+        m_targetReadAheadMs = targetBufferMs;
+
+        const double targetBytes = consumptionBps > 0.0
+            ? consumptionBps * static_cast<double>(targetBufferMs) / 1000.0
+            : 0.0;
+        // One additional record covers the record currently being consumed
+        // and normal demuxer request granularity; the total remains bounded.
+        int target = consumptionBps > 0.0
+            ? static_cast<int>(std::ceil(targetBytes /
+                                         static_cast<double>(RecordBytes))) + 1
+            : 2;
 
         int memoryLimit = MaximumPrefetchedRecords;
         struct sysinfo memoryInfo {};
@@ -526,9 +554,8 @@ private:
                 memoryLimit = 4;
         }
 
-        // During seek recovery, keep speculative work deliberately narrow.
-        // Any blocking read extends recovery slightly; stable, non-blocking
-        // consumption lets the adaptive window return to its normal depth.
+        // Keep seek recovery conservative. A real blocking wait extends the
+        // recovery period; otherwise the normal duration target is restored.
         int recoveryRemainingMs = 0;
         if (m_seekActivityTimer.isValid()) {
             recoveryRemainingMs = qMax(0, m_seekRecoveryDurationMs -
@@ -545,6 +572,7 @@ private:
             target = qMin(target, 1);
         else
             target = qMax(target, 2);
+
         m_adaptivePrefetchDepth = qBound(1, target,
                                          qMin(MaximumPrefetchedRecords, memoryLimit));
         return m_adaptivePrefetchDepth;
@@ -833,8 +861,13 @@ private:
             m_recentRecords.erase(existing);
             m_recentRecordOrder.removeAll(m_cacheOffset);
         }
-        m_recentRecords.insert(m_cacheOffset, m_cache);
-        m_recentRecordOrder.append(m_cacheOffset);
+        const qint64 previousOffset = m_cacheOffset;
+        QByteArray previousRecord;
+        previousRecord.swap(m_cache);
+        m_recentRecords.insert(previousOffset, previousRecord);
+        m_cacheOffset = -1;
+        m_hasActiveCache.store(false);
+        m_recentRecordOrder.append(previousOffset);
         while (m_recentRecordOrder.size() > 2) {
             const qint64 expiredOffset = m_recentRecordOrder.takeFirst();
             auto expired = m_recentRecords.find(expiredOffset);
@@ -901,6 +934,7 @@ private:
     QElapsedTimer m_rateSampleTimer;
     qint64 m_bytesAtLastRateSample = 0;
     double m_estimatedConsumptionBps = 0.0;
+    qint64 m_targetReadAheadMs = 1750;
 };
 
 
