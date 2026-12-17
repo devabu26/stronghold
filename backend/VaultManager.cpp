@@ -2085,7 +2085,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     m_playbackProbe = new QVideoProbe(this);
     connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
             this, [this](const QVideoFrame &frame) {
-        if (m_activePlaybackFileId.isEmpty())
+        if (m_activePlaybackFileId.isEmpty() || !m_playbackDiagnosticsEnabled)
             return;
 
         // Start the sampling window on the first decoded frame, not when the
@@ -2106,8 +2106,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         // QVideoFrame timestamps are expressed in microseconds. They describe
         // decoded media timing, not the exact moment a frame reaches the panel.
         const qint64 ptsUs = frame.startTime();
-        if (ptsUs >= 0)
-            m_playbackLatestDecodedPtsUs.store(ptsUs, std::memory_order_relaxed);
+        m_playbackLatestDecodedPtsUs.store(ptsUs, std::memory_order_relaxed);
         if (ptsUs >= 0) {
             ++m_playbackPtsValidCount;
             if (m_playbackLastPtsUs >= 0) {
