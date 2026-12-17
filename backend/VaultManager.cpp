@@ -444,33 +444,22 @@ private:
                 >= MaximumPrefetchedRecords)
             return;
 
-        SecureKey workerKey;
-        QString keyError;
-        if (!CryptoManager::cloneKey(m_key, &workerKey, &keyError)) {
-            qWarning() << "Stronghold video: could not clone key for read-ahead"
-                       << keyError;
-            return;
-        }
-
-        const QString fileId = m_fileId;
-        const qint64 fileSize = m_plaintextSize;
-        const qint64 length = qMin(RecordBytes, fileSize - offset);
-        // QRunnable::create stores its callable in std::function, which
-        // requires a copyable target. Keep the move-only guarded key in a
-        // shared owner captured by the task.
-        const auto key = std::make_shared<SecureKey>(std::move(workerKey));
+        const qint64 length = qMin(RecordBytes, m_plaintextSize - offset);
         m_prefetchQueued.insert(offset, generation);
 
         auto *task = QRunnable::create(
-            [this, generation, offset, length, key]() {
+            [this, generation, offset, length]() {
                 QByteArray plaintext;
                 QString error;
                 QElapsedTimer timer;
                 timer.start();
-                // Reuse the session-scoped encrypted file handle. Only the
-                // requested authenticated plaintext record is materialised.
+                // The session key is immutable during playback. All workers
+                // may safely read it concurrently; the stream device waits for
+                // this pool to finish before destroying the key. Avoiding a
+                // fresh guarded allocation and key copy for every 1 MiB record
+                // removes per-record setup from the playback path.
                 const bool ok = m_playbackFile &&
-                    m_playbackFile->readRange(*key, offset, length,
+                    m_playbackFile->readRange(m_key, offset, length,
                                               &plaintext, &error) &&
                     plaintext.size() == length;
                 const qint64 elapsed = timer.elapsed();
