@@ -117,6 +117,7 @@ public:
         m_prefetchPool.setMaxThreadCount(4);
         m_prefetchPool.setExpiryTimeout(30000);
         m_streamTimer.start();
+        m_rateSampleTimer.start();
         QString openError;
         m_playbackFile = m_storage.openPlaybackFile(
             m_key, m_fileId, m_plaintextSize, &openError);
@@ -407,7 +408,7 @@ private:
         schedulePrefetch(offset, 10);
     }
 
-    int adaptivePrefetchDepth() const
+    int adaptivePrefetchDepth()
     {
         constexpr qint64 RecordBytes = 1024 * 1024;
         QMutexLocker statsLocker(&m_statsMutex);
@@ -417,9 +418,24 @@ private:
         // If authenticated decryption is comparatively slow, hold a larger
         // safety margin. This is recalculated whenever the queue is scheduled.
         const qint64 elapsedMs = m_streamTimer.elapsed();
-        const double consumptionBps = elapsedMs > 0
-            ? (static_cast<double>(m_statsBytesServed) * 1000.0 / elapsedMs)
-            : 0.0;
+        if (m_rateSampleTimer.elapsed() >= 500) {
+            const qint64 sampleMs = m_rateSampleTimer.elapsed();
+            const qint64 sampleBytes = qMax<qint64>(
+                0, m_statsBytesServed - m_bytesAtLastRateSample);
+            const double sampleBps = sampleMs > 0
+                ? (static_cast<double>(sampleBytes) * 1000.0 / sampleMs)
+                : 0.0;
+            m_estimatedConsumptionBps = m_estimatedConsumptionBps <= 0.0
+                ? sampleBps
+                : (m_estimatedConsumptionBps * 0.65 + sampleBps * 0.35);
+            m_bytesAtLastRateSample = m_statsBytesServed;
+            m_rateSampleTimer.restart();
+        }
+        const double consumptionBps = m_estimatedConsumptionBps > 0.0
+            ? m_estimatedConsumptionBps
+            : (elapsedMs > 0
+                ? (static_cast<double>(m_statsBytesServed) * 1000.0 / elapsedMs)
+                : 0.0);
         const double decryptBps = m_statsDecryptTotalMs > 0
             ? (static_cast<double>(m_statsDecryptBytes) * 1000.0 /
                m_statsDecryptTotalMs) : 0.0;
@@ -434,10 +450,10 @@ private:
             : 2;
         // Repeated blocking waits indicate that the current prediction is
         // under-running, so add one record of authenticated headroom.
-        if (m_statsReadCalls > 0 &&
-            static_cast<double>(m_statsWaitCount) /
-                static_cast<double>(m_statsReadCalls) > 0.10)
-            ++target;
+        if (m_recentWaits > 0) {
+            target += qMin(2, static_cast<int>(m_recentWaits));
+            m_recentWaits = 0;
+        }
 
         int memoryLimit = MaximumPrefetchedRecords;
         struct sysinfo memoryInfo {};
@@ -602,6 +618,7 @@ private:
             {
                 QMutexLocker statsLocker(&m_statsMutex);
                 ++m_statsWaitCount;
+                ++m_recentWaits;
                 m_statsWaitTotalMs += elapsed;
                 m_statsWaitMaximumMs = qMax(m_statsWaitMaximumMs, elapsed);
             }
@@ -663,6 +680,7 @@ private:
     quint64 m_statsBytesServed = 0;
     quint64 m_statsPrefetchRecords = 0;
     quint64 m_statsWaitCount = 0;
+    quint64 m_recentWaits = 0;
     qint64 m_statsDecryptBytes = 0;
     qint64 m_statsWaitTotalMs = 0;
     qint64 m_statsWaitMaximumMs = 0;
@@ -674,6 +692,9 @@ private:
     qint64 m_lastSeekIntervalMs = -1;
     QElapsedTimer m_seekActivityTimer;
     QElapsedTimer m_streamTimer;
+    QElapsedTimer m_rateSampleTimer;
+    qint64 m_bytesAtLastRateSample = 0;
+    double m_estimatedConsumptionBps = 0.0;
 };
 
 
