@@ -4481,8 +4481,13 @@ void VaultManager::finishPlaybackRange(
     // window. Its shared plaintext owner wipes the discarded bytes.
     if (requestedOffset < it->offset - it->readyRangeBytesSent ||
         requestedOffset >= it->nextReadOffset ||
-        it->readyRanges.contains(requestedOffset))
+        it->readyRanges.contains(requestedOffset)) {
+        // A completed range can become obsolete when the response window
+        // moves (for example, during a seek). Do not let that completion leave
+        // the producer idle: immediately refill the current window.
+        pumpPlaybackClient(socket);
         return;
+    }
 
     it->decryptTimeMs += qMax<qint64>(1, plaintext->elapsedMs);
     it->decryptBytes += plaintext->bytes.size();
