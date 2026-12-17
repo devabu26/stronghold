@@ -551,12 +551,6 @@ private:
         return m_prefetchGeneration == generation;
     }
 
-    quint64 currentPrefetchGeneration() const
-    {
-        QMutexLocker locker(&m_prefetchMutex);
-        return m_prefetchGeneration;
-    }
-
     void scheduleRequiredRecord(qint64 offset, quint64 expectedGeneration)
     {
         {
@@ -895,7 +889,7 @@ private:
                 // when Qt pauses between readData() calls. schedulePrefetch()
                 // deduplicates queued/running/ready records and respects the
                 // current seek generation and bounded memory window.
-                if (ok && generation == currentPrefetchGeneration())
+                if (ok && isCurrentPrefetchGeneration(generation))
                     schedulePrefetchAhead(offset + length, generation);
 
             });
