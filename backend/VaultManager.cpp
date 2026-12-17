@@ -33,6 +33,7 @@
 #include <QPointer>
 #include <QGuiApplication>
 #include <QQuickWindow>
+#include <chrono>
 #include <QImage>
 #include <QImageReader>
 #include <QFile>
@@ -2088,6 +2089,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             !m_playbackFrameWindow.isValid())
             return;
 
+        if (!m_playbackFrameWindow.isValid())
+            m_playbackFrameWindow.start();
         const qint64 nowMs = m_playbackFrameWindow.elapsed();
         ++m_playbackFrameCount;
 
@@ -2102,6 +2105,8 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
         // QVideoFrame timestamps are expressed in microseconds. They describe
         // decoded media timing, not the exact moment a frame reaches the panel.
         const qint64 ptsUs = frame.startTime();
+        if (ptsUs >= 0)
+            m_playbackLatestDecodedPtsUs.store(ptsUs, std::memory_order_relaxed);
         if (ptsUs >= 0) {
             ++m_playbackPtsValidCount;
             if (m_playbackLastPtsUs >= 0) {
@@ -2877,11 +2882,42 @@ QVariantMap VaultManager::playbackDiagnostics() const
                 values.insert(it.key(), it.value());
         }
     }
-    values.insert(QStringLiteral("presentationRate"), m_playbackPresentationRate);
+    const qint64 presentationElapsedMs =
+        m_playbackPresentationWindow.isValid()
+            ? m_playbackPresentationWindow.elapsed() : 0;
+    const qint64 presentationSwaps =
+        m_playbackPresentationSwapCount.load(std::memory_order_relaxed);
+    const qint64 presentationGapCount =
+        m_playbackPresentationGapCount.load(std::memory_order_relaxed);
+    const qint64 presentationGapTotalNs =
+        m_playbackPresentationGapTotalNs.load(std::memory_order_relaxed);
+    values.insert(QStringLiteral("presentationRate"),
+                  presentationElapsedMs > 0
+                      ? presentationSwaps * 1000 / presentationElapsedMs : 0);
     values.insert(QStringLiteral("presentationGapAverageMs"),
-                  m_playbackPresentationGapAverageMs);
+                  presentationGapCount > 0
+                      ? presentationGapTotalNs / presentationGapCount / 1000000 : 0);
     values.insert(QStringLiteral("presentationGapMaximumMs"),
-                  m_playbackPresentationGapMaxMs);
+                  m_playbackPresentationGapMaximumNs.load(std::memory_order_relaxed) /
+                      1000000);
+    values.insert(QStringLiteral("presentationPtsAdvanceCount"),
+                  m_playbackPresentationPtsAdvanceCount.load(std::memory_order_relaxed));
+    values.insert(QStringLiteral("presentationPtsRepeatCount"),
+                  m_playbackPresentationPtsRepeatCount.load(std::memory_order_relaxed));
+    values.insert(QStringLiteral("presentationPtsReverseCount"),
+                  m_playbackPresentationPtsReverseCount.load(std::memory_order_relaxed));
+    values.insert(QStringLiteral("presentationLatestDecodedPtsUs"),
+                  m_playbackLatestDecodedPtsUs.load(std::memory_order_relaxed));
+    values.insert(QStringLiteral("presentationLastPtsAtSwapUs"),
+                  m_playbackPresentationLastPtsUs.load(std::memory_order_relaxed));
+    values.insert(QStringLiteral("surfaceTransitionCount"), m_videoSurfaceTransitionCount);
+    values.insert(QStringLiteral("surfaceLastTransition"), m_videoSurfaceLastTransition);
+    values.insert(QStringLiteral("surfaceLastTransitionAgeMs"),
+                  m_videoSurfaceLastTransitionMs >= 0 && m_videoSurfaceEventClock.isValid()
+                      ? m_videoSurfaceEventClock.elapsed() - m_videoSurfaceLastTransitionMs : -1);
+    values.insert(QStringLiteral("surfaceLastSize"),
+                  QStringLiteral("%1 × %2").arg(m_videoSurfaceLastWidth)
+                      .arg(m_videoSurfaceLastHeight));
     values.insert(QStringLiteral("frameRate"), m_playbackDiagnosticFrameRate);
     values.insert(QStringLiteral("arrivalGapAverageMs"),
                   m_playbackDiagnosticArrivalGapAverageMs);
@@ -4133,6 +4169,94 @@ void VaultManager::closeTextDocumentInternal()
     }
 }
 
+void VaultManager::recordVideoSurfaceEvent(const QString &surface,
+                                                const QString &event,
+                                                bool visible, int width, int height,
+                                                bool hasWindow)
+{
+    if (!m_videoSurfaceEventClock.isValid())
+        m_videoSurfaceEventClock.start();
+    ++m_videoSurfaceTransitionCount;
+    m_videoSurfaceLastTransitionMs = m_videoSurfaceEventClock.elapsed();
+    m_videoSurfaceLastTransition =
+        QStringLiteral("%1: %2 (visible=%3, window=%4)")
+            .arg(surface, event)
+            .arg(visible ? QStringLiteral("yes") : QStringLiteral("no"),
+                 hasWindow ? QStringLiteral("yes") : QStringLiteral("no"));
+    m_videoSurfaceLastWidth = width;
+    m_videoSurfaceLastHeight = height;
+    qInfo() << "Stronghold video: surface transition"
+            << surface << event << "visible" << visible
+            << "window" << hasWindow << "size" << width << "x" << height;
+    emit playbackDiagnosticsChanged();
+}
+
+void VaultManager::startVideoPlaybackWhenSurfaceReady(const QString &fileId)
+{
+    if (fileId.isEmpty() || !isUnlocked()) {
+        emit videoPlaybackStartFailed(fileId,
+            QStringLiteral("Unlock a vault before playing videos."));
+        return;
+    }
+    if (m_pendingPlaybackSurfaceFileId == fileId)
+        return;
+
+    ++m_playbackSurfaceReadyGeneration;
+    const quint64 generation = m_playbackSurfaceReadyGeneration;
+    m_pendingPlaybackSurfaceFileId = fileId;
+    if (m_playbackSurfaceReadyConnection)
+        disconnect(m_playbackSurfaceReadyConnection);
+    m_playbackSurfaceReadyConnection = QMetaObject::Connection();
+
+    QQuickWindow *targetWindow = nullptr;
+    for (QWindow *window : QGuiApplication::allWindows()) {
+        auto *quickWindow = qobject_cast<QQuickWindow *>(window);
+        if (quickWindow && quickWindow->isVisible() && quickWindow->isExposed()) {
+            targetWindow = quickWindow;
+            break;
+        }
+    }
+    if (!targetWindow) {
+        m_pendingPlaybackSurfaceFileId.clear();
+        emit videoPlaybackStartFailed(fileId,
+            QStringLiteral("The video output surface is not ready."));
+        return;
+    }
+
+    qInfo() << "Stronghold video: waiting for visible VideoOutput scene frame"
+            << "file" << fileId << "window" << targetWindow;
+    m_playbackSurfaceReadyConnection = connect(
+        targetWindow, &QQuickWindow::frameSwapped, this,
+        [this, fileId, generation]() {
+            if (generation != m_playbackSurfaceReadyGeneration ||
+                fileId != m_pendingPlaybackSurfaceFileId)
+                return;
+            if (m_playbackSurfaceReadyConnection)
+                disconnect(m_playbackSurfaceReadyConnection);
+            m_playbackSurfaceReadyConnection = QMetaObject::Connection();
+            m_pendingPlaybackSurfaceFileId.clear();
+            qInfo() << "Stronghold video: visible VideoOutput scene frame observed;"
+                       " starting media source" << fileId;
+            if (!startVideoPlayback(fileId))
+                emit videoPlaybackStartFailed(fileId, lastError());
+        }, Qt::QueuedConnection);
+
+    // Do not start against a surface that never becomes exposed. Unlike the
+    // old fixed delay, this timeout is only a failure guard; it never starts
+    // playback without observing an actual scene-frame swap.
+    QTimer::singleShot(5000, this, [this, fileId, generation]() {
+        if (generation != m_playbackSurfaceReadyGeneration ||
+            fileId != m_pendingPlaybackSurfaceFileId)
+            return;
+        if (m_playbackSurfaceReadyConnection)
+            disconnect(m_playbackSurfaceReadyConnection);
+        m_playbackSurfaceReadyConnection = QMetaObject::Connection();
+        m_pendingPlaybackSurfaceFileId.clear();
+        emit videoPlaybackStartFailed(fileId,
+            QStringLiteral("The video output did not become ready."));
+    });
+}
+
 bool VaultManager::startVideoPlayback(const QString &fileId)
 {
     clearError();
@@ -4238,8 +4362,8 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
     m_playbackPlayer->setNotifyInterval(500);
 
     // Keep frame instrumentation detached during ordinary playback. When
-    // explicitly enabled for a diagnostic run, attach it before playback and
-    // measure decoded-frame arrival/PTS independently of HTTP delivery timing.
+    // diagnostics are enabled, attach decoded-frame and render-thread cadence
+    // probes before the media service starts producing frames.
     if (m_playbackProbe) {
         if (m_playbackDiagnosticsEnabled) {
             m_playbackFrameCount = 0;
@@ -4253,61 +4377,15 @@ bool VaultManager::startVideoPlayback(const QString &fileId)
             m_playbackPtsGapMaxUs = 0;
             m_playbackPtsGapCount = 0;
             m_playbackPtsDiscontinuities = 0;
-            if (m_playbackProbe->setSource(m_playbackPlayer)) {
-                m_playbackFrameWindow.start();
-                m_playbackPresentationWindow.start();
-                for (QWindow *window : QGuiApplication::allWindows()) {
-                    QQuickWindow *quickWindow = qobject_cast<QQuickWindow *>(window);
-                    if (!quickWindow)
-                        continue;
-                    m_playbackFrameSwapConnection = connect(
-                        quickWindow, &QQuickWindow::frameSwapped, this, [this]() {
-                            if (!m_playbackDiagnosticsEnabled ||
-                                !m_playbackPresentationWindow.isValid())
-                                return;
-                            const qint64 nowMs = m_playbackPresentationWindow.elapsed();
-                            if (m_playbackPresentationLastSwapMs >= 0) {
-                                const qint64 gap =
-                                    nowMs - m_playbackPresentationLastSwapMs;
-                                m_playbackPresentationGapTotalMs += gap;
-                                m_playbackPresentationGapMaximumMs =
-                                    qMax(m_playbackPresentationGapMaximumMs, gap);
-                                ++m_playbackPresentationGapCount;
-                            }
-                            m_playbackPresentationLastSwapMs = nowMs;
-                            if (nowMs >= 1000) {
-                                m_playbackPresentationRate = static_cast<int>(
-                                    (m_playbackPresentationGapCount + 1) * 1000 /
-                                    qMax<qint64>(1, nowMs));
-                                m_playbackPresentationGapAverageMs =
-                                    m_playbackPresentationGapCount > 0
-                                    ? m_playbackPresentationGapTotalMs /
-                                      m_playbackPresentationGapCount : 0;
-                                m_playbackPresentationGapMaxMs =
-                                    m_playbackPresentationGapMaximumMs;
-                                emit playbackDiagnosticsChanged();
-                                m_playbackPresentationWindow.restart();
-                                m_playbackPresentationLastSwapMs = -1;
-                                m_playbackPresentationGapTotalMs = 0;
-                                m_playbackPresentationGapMaximumMs = 0;
-                                m_playbackPresentationGapCount = 0;
-                            }
-                        }, Qt::QueuedConnection);
-                    break;
-                }
-                qInfo() << "Stronghold video: decoded-frame and scene-swap diagnostics enabled";
-
-            } else {
-                m_playbackFrameWindow.invalidate();
+            m_playbackFrameWindow.invalidate();
+            if (m_playbackProbe->setSource(m_playbackPlayer))
+                attachPlaybackPresentationDiagnostics();
+            else
                 qWarning() << "Stronghold video: could not attach decoded-frame probe";
-            }
         } else {
             m_playbackProbe->setSource(static_cast<QMediaObject *>(nullptr));
-            if (m_playbackFrameSwapConnection)
-                disconnect(m_playbackFrameSwapConnection);
-            m_playbackFrameSwapConnection = QMetaObject::Connection();
             m_playbackFrameWindow.invalidate();
-            m_playbackPresentationWindow.invalidate();
+            detachPlaybackPresentationDiagnostics();
         }
     }
     m_playbackPlayer->setMuted(false);
@@ -4406,72 +4484,103 @@ void VaultManager::setPlaybackDiagnosticsEnabled(bool enabled)
             m_playbackDiagnosticPtsGapAverageUs = 0;
             m_playbackDiagnosticPtsGapMaximumUs = 0;
             m_playbackDiagnosticPtsDiscontinuities = 0;
-            m_playbackPresentationLastSwapMs = -1;
-            m_playbackPresentationGapTotalMs = 0;
-            m_playbackPresentationGapMaximumMs = 0;
-            m_playbackPresentationGapCount = 0;
-            m_playbackPresentationRate = 0;
-            m_playbackPresentationGapAverageMs = 0;
-            m_playbackPresentationGapMaxMs = 0;
-            if (m_playbackProbe->setSource(m_playbackPlayer)) {
-                m_playbackFrameWindow.start();
-                m_playbackPresentationWindow.start();
-                if (m_playbackFrameSwapConnection)
-                    disconnect(m_playbackFrameSwapConnection);
-                for (QWindow *window : QGuiApplication::allWindows()) {
-                    QQuickWindow *quickWindow = qobject_cast<QQuickWindow *>(window);
-                    if (!quickWindow)
-                        continue;
-                    m_playbackFrameSwapConnection = connect(
-                        quickWindow, &QQuickWindow::frameSwapped, this, [this]() {
-                            if (!m_playbackDiagnosticsEnabled ||
-                                !m_playbackPresentationWindow.isValid())
-                                return;
-                            const qint64 nowMs = m_playbackPresentationWindow.elapsed();
-                            if (m_playbackPresentationLastSwapMs >= 0) {
-                                const qint64 gap =
-                                    nowMs - m_playbackPresentationLastSwapMs;
-                                m_playbackPresentationGapTotalMs += gap;
-                                m_playbackPresentationGapMaximumMs =
-                                    qMax(m_playbackPresentationGapMaximumMs, gap);
-                                ++m_playbackPresentationGapCount;
-                            }
-                            m_playbackPresentationLastSwapMs = nowMs;
-                            if (nowMs >= 1000) {
-                                m_playbackPresentationRate = static_cast<int>(
-                                    (m_playbackPresentationGapCount + 1) * 1000 /
-                                    qMax<qint64>(1, nowMs));
-                                m_playbackPresentationGapAverageMs =
-                                    m_playbackPresentationGapCount > 0
-                                    ? m_playbackPresentationGapTotalMs /
-                                      m_playbackPresentationGapCount : 0;
-                                m_playbackPresentationGapMaxMs =
-                                    m_playbackPresentationGapMaximumMs;
-                                emit playbackDiagnosticsChanged();
-                                m_playbackPresentationWindow.restart();
-                                m_playbackPresentationLastSwapMs = -1;
-                                m_playbackPresentationGapTotalMs = 0;
-                                m_playbackPresentationGapMaximumMs = 0;
-                                m_playbackPresentationGapCount = 0;
-                            }
-                        }, Qt::QueuedConnection);
-                    break;
-                }
-                qInfo() << "Stronghold video: decoded-frame and scene-swap diagnostics enabled";
-            } else {
-                m_playbackFrameWindow.invalidate();
+            m_playbackFrameWindow.invalidate();
+            if (m_playbackProbe->setSource(m_playbackPlayer))
+                attachPlaybackPresentationDiagnostics();
+            else
                 qWarning() << "Stronghold video: could not attach decoded-frame probe";
-            }
         } else {
             m_playbackProbe->setSource(static_cast<QMediaObject *>(nullptr));
-            if (m_playbackFrameSwapConnection)
-                disconnect(m_playbackFrameSwapConnection);
-            m_playbackFrameSwapConnection = QMetaObject::Connection();
             m_playbackFrameWindow.invalidate();
-            m_playbackPresentationWindow.invalidate();
+            detachPlaybackPresentationDiagnostics();
         }
+    } else if (!enabled) {
+        detachPlaybackPresentationDiagnostics();
     }
     emit playbackDiagnosticsChanged();
+}
+
+void VaultManager::attachPlaybackPresentationDiagnostics()
+{
+    detachPlaybackPresentationDiagnostics();
+    m_playbackPresentationSwapCount.store(0, std::memory_order_relaxed);
+    m_playbackPresentationLastSwapNs.store(0, std::memory_order_relaxed);
+    m_playbackPresentationGapTotalNs.store(0, std::memory_order_relaxed);
+    m_playbackPresentationGapMaximumNs.store(0, std::memory_order_relaxed);
+    m_playbackPresentationGapCount.store(0, std::memory_order_relaxed);
+    m_playbackPresentationPtsAdvanceCount.store(0, std::memory_order_relaxed);
+    m_playbackPresentationPtsRepeatCount.store(0, std::memory_order_relaxed);
+    m_playbackPresentationPtsReverseCount.store(0, std::memory_order_relaxed);
+    m_playbackLatestDecodedPtsUs.store(-1, std::memory_order_relaxed);
+    m_playbackPresentationLastPtsUs.store(-1, std::memory_order_relaxed);
+    m_playbackPresentationWindow.start();
+
+    QQuickWindow *targetWindow = nullptr;
+    for (QWindow *window : QGuiApplication::allWindows()) {
+        auto *quickWindow = qobject_cast<QQuickWindow *>(window);
+        if (quickWindow && quickWindow->isVisible() && quickWindow->isExposed()) {
+            targetWindow = quickWindow;
+            break;
+        }
+    }
+    if (!targetWindow) {
+        m_playbackPresentationWindow.invalidate();
+        qWarning() << "Stronghold video: no exposed Qt Quick window for presentation diagnostics";
+        return;
+    }
+
+    // frameSwapped is emitted after the scene frame has been submitted. A
+    // direct, atomic-only callback avoids GUI-queue latency contaminating gaps.
+    m_playbackFrameSwapConnection = connect(
+        targetWindow, &QQuickWindow::frameSwapped, this, [this]() {
+            using Clock = std::chrono::steady_clock;
+            const qint64 nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                Clock::now().time_since_epoch()).count();
+            const qint64 previousNs =
+                m_playbackPresentationLastSwapNs.exchange(
+                    nowNs, std::memory_order_relaxed);
+            if (previousNs > 0 && nowNs > previousNs) {
+                const qint64 gapNs = nowNs - previousNs;
+                m_playbackPresentationGapTotalNs.fetch_add(
+                    gapNs, std::memory_order_relaxed);
+                m_playbackPresentationGapCount.fetch_add(
+                    1, std::memory_order_relaxed);
+                qint64 maximum = m_playbackPresentationGapMaximumNs.load(
+                    std::memory_order_relaxed);
+                while (gapNs > maximum &&
+                       !m_playbackPresentationGapMaximumNs.compare_exchange_weak(
+                           maximum, gapNs, std::memory_order_relaxed)) {}
+            }
+
+            const qint64 ptsUs =
+                m_playbackLatestDecodedPtsUs.load(std::memory_order_relaxed);
+            if (ptsUs >= 0) {
+                const qint64 previousPtsUs =
+                    m_playbackPresentationLastPtsUs.exchange(
+                        ptsUs, std::memory_order_relaxed);
+                if (previousPtsUs >= 0) {
+                    if (ptsUs == previousPtsUs)
+                        m_playbackPresentationPtsRepeatCount.fetch_add(
+                            1, std::memory_order_relaxed);
+                    else if (ptsUs > previousPtsUs)
+                        m_playbackPresentationPtsAdvanceCount.fetch_add(
+                            1, std::memory_order_relaxed);
+                    else
+                        m_playbackPresentationPtsReverseCount.fetch_add(
+                            1, std::memory_order_relaxed);
+                }
+            }
+            m_playbackPresentationSwapCount.fetch_add(
+                1, std::memory_order_relaxed);
+        }, Qt::DirectConnection);
+}
+
+void VaultManager::detachPlaybackPresentationDiagnostics()
+{
+    if (m_playbackFrameSwapConnection)
+        disconnect(m_playbackFrameSwapConnection);
+    m_playbackFrameSwapConnection = QMetaObject::Connection();
+    m_playbackPresentationWindow.invalidate();
 }
 
 void VaultManager::seekVideoPlayback(qint64 positionMs)
@@ -4657,6 +4766,12 @@ void VaultManager::startPlaybackHttpFallback()
 
 void VaultManager::clearVideoPlayback()
 {
+    ++m_playbackSurfaceReadyGeneration;
+    m_pendingPlaybackSurfaceFileId.clear();
+    if (m_playbackSurfaceReadyConnection)
+        disconnect(m_playbackSurfaceReadyConnection);
+    m_playbackSurfaceReadyConnection = QMetaObject::Connection();
+    detachPlaybackPresentationDiagnostics();
     ++m_playbackGeneration;
     ++m_playbackSeekGeneration;
     if (m_playbackSeekFallbackActive && m_playbackPlayer)
