@@ -4180,9 +4180,9 @@ void VaultManager::recordVideoSurfaceEvent(const QString &surface,
     m_videoSurfaceLastTransitionMs = m_videoSurfaceEventClock.elapsed();
     m_videoSurfaceLastTransition =
         QStringLiteral("%1: %2 (visible=%3, window=%4)")
-            .arg(surface, event)
-            .arg(visible ? QStringLiteral("yes") : QStringLiteral("no"),
-                 hasWindow ? QStringLiteral("yes") : QStringLiteral("no"));
+            .arg(surface).arg(event)
+            .arg(visible ? QStringLiteral("yes") : QStringLiteral("no"))
+            .arg(hasWindow ? QStringLiteral("yes") : QStringLiteral("no"));
     m_videoSurfaceLastWidth = width;
     m_videoSurfaceLastHeight = height;
     qInfo() << "Stronghold video: surface transition"
