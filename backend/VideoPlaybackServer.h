@@ -72,7 +72,14 @@ struct ClientState {
     // with socket pressure and cached plaintext imposing hard bounds.
     int adaptivePrefetchRecords = 2;
     qint64 lastPrefetchAdjustmentMs = 0;
-    qint64 bytesWrittenAtLastPrefetchAdjustment = 0;
+    // Cumulative decrypt time and matching rolling-rate sample baselines.
+    // The report-window decrypt counters above may be reset for diagnostics;
+    // these totals remain monotonic for scheduler measurements.
+    qint64 totalDecryptTimeMs = 0;
+    qint64 lastRateSampleMs = 0;
+    qint64 lastRateSampleBytesWritten = 0;
+    qint64 lastRateSampleDecryptBytes = 0;
+    qint64 lastRateSampleDecryptTimeMs = 0;
 };
 
 /**
