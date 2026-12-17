@@ -292,7 +292,7 @@ protected:
 
         // SHS2 authenticates 1 MiB records independently. A media demuxer
         // may request data spanning several records; satisfy that request
-        // in one readData() call. The current record plus at most four
+        // in one readData() call. The current record plus at most six
         // prefetched records are retained in plaintext at any time.
         constexpr qint64 RecordBytes = 1024 * 1024;
         const qint64 wanted = qMin(maximumSize, m_plaintextSize - current);
@@ -383,7 +383,7 @@ protected:
     }
 
 private:
-    static constexpr int MaximumPrefetchedRecords = 4;
+    static constexpr int MaximumPrefetchedRecords = 6;
 
     void wipePrefetchedLocked()
     {
@@ -448,10 +448,12 @@ private:
         const double decryptBps = m_statsDecryptTotalMs > 0
             ? (static_cast<double>(m_statsDecryptBytes) * 1000.0 /
                m_statsDecryptTotalMs) : 0.0;
-        double horizonSeconds = 1.25;
+        // With urgent reads isolated in their own pool, speculative work can
+        // maintain a longer runway without delaying a demanded record.
+        double horizonSeconds = 1.75;
         if (decryptBps > 0.0 && consumptionBps > 0.0 &&
             decryptBps < consumptionBps * 1.5)
-            horizonSeconds = 2.0;
+            horizonSeconds = 2.5;
 
         int target = consumptionBps > 0.0
             ? static_cast<int>(std::ceil(consumptionBps * horizonSeconds /
@@ -474,7 +476,7 @@ private:
             else if (availableBytes < 512ULL * 1024ULL * 1024ULL)
                 memoryLimit = 2;
             else if (availableBytes < 1024ULL * 1024ULL * 1024ULL)
-                memoryLimit = 3;
+                memoryLimit = 4;
         }
 
         // A recent seek overrides bitrate prediction: keep the queue small
@@ -515,7 +517,7 @@ private:
             return;
         // Keep speculative read-ahead bounded, but never reject the
         // record the media backend is actively waiting for. One demanded
-        // record may temporarily sit alongside the four-record look-ahead
+        // record may temporarily sit alongside the six-record look-ahead
         // window; it is consumed immediately by readData().
         if (priority < 10 &&
             m_prefetchedRecords.size() + m_prefetchQueued.size()
@@ -4216,7 +4218,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
     constexpr qint64 HighWaterBytes = 2 * 1024 * 1024;
     constexpr qint64 LowWaterBytes = 512 * 1024;
-    constexpr int MaximumPrefetchRecords = 4;
+    constexpr int MaximumPrefetchRecords = 6;
     constexpr qint64 RecordBytes = 1024 * 1024;
 
     const qint64 pumpStartedMs = it->transferTimer.elapsed();
@@ -4246,16 +4248,16 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         const double decryptBps = it->decryptTimeMs > 0
             ? (static_cast<double>(it->decryptBytes) * 1000.0 /
                it->decryptTimeMs) : 0.0;
-        double horizonSeconds = 1.25;
+        double horizonSeconds = 1.75;
         if (decryptBps > 0.0 && consumptionBps > 0.0 &&
             decryptBps < consumptionBps * 1.5)
-            horizonSeconds = 2.0;
+            horizonSeconds = 2.5;
         const int predictedRecords = consumptionBps > 0.0
             ? static_cast<int>(std::ceil(consumptionBps * horizonSeconds /
                                          static_cast<double>(RecordBytes))) + 1
             : 2;
-        const int memoryLimit = it->cachedPlaintextBytes >= 4 * RecordBytes
-            ? 1 : (it->cachedPlaintextBytes >= 3 * RecordBytes ? 2 : 4);
+        const int memoryLimit = it->cachedPlaintextBytes >= 6 * RecordBytes
+            ? 1 : (it->cachedPlaintextBytes >= 5 * RecordBytes ? 2 : 6);
         it->adaptivePrefetchRecords = qBound(1,
             queuedAtPump >= HighWaterBytes ? predictedRecords - 1
                                            : predictedRecords,
@@ -4307,7 +4309,8 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         return;
     }
 
-    // The adaptive target remains a hard per-client plaintext-memory bound.
+    // The adaptive target remains a hard per-client plaintext-memory bound
+    // of at most six 1 MiB authenticated ranges.
     // Seek/initial reads are submitted at higher priority than speculative
     // read-ahead so a newly requested range can jump ahead of queued prefetch.
     while (it->pendingReadOffsets.size() + it->readyRanges.size()
