@@ -323,6 +323,13 @@ public:
 protected:
     qint64 readData(char *destination, qint64 maximumSize) override
     {
+        // QIODevice does not promise that callers will serialize readData()
+        // invocations. The active plaintext cache is deliberately local to
+        // this stream and must have one reader at a time. Do not take this
+        // mutex in seek(): a demanded-record read may be blocked waiting for
+        // authenticated I/O, and seek must still be able to invalidate and
+        // wake that wait immediately.
+        QMutexLocker readLocker(&m_readDataMutex);
         if (!destination || maximumSize <= 0)
             return 0;
 
@@ -991,6 +998,9 @@ private:
     SecureKey m_key;
     QString m_vaultPath;
     QByteArray m_cache;
+    // Serializes active-cache ownership across potentially overlapping
+    // readData() calls. seek() intentionally never acquires this mutex.
+    QMutex m_readDataMutex;
     QThreadPool m_prefetchPool;
     QThreadPool m_requiredReadPool;
     mutable QMutex m_prefetchMutex;
