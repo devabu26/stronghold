@@ -4419,14 +4419,60 @@ void VaultManager::setPlaybackDiagnosticsEnabled(bool enabled)
             m_playbackPresentationGapMaxMs = 0;
             if (m_playbackProbe->setSource(m_playbackPlayer)) {
                 m_playbackFrameWindow.start();
-                qInfo() << "Stronghold video: decoded-frame diagnostics enabled";
+                m_playbackPresentationWindow.start();
+                if (m_playbackFrameSwapConnection)
+                    disconnect(m_playbackFrameSwapConnection);
+                for (QWindow *window : QGuiApplication::allWindows()) {
+                    QQuickWindow *quickWindow = qobject_cast<QQuickWindow *>(window);
+                    if (!quickWindow)
+                        continue;
+                    m_playbackFrameSwapConnection = connect(
+                        quickWindow, &QQuickWindow::frameSwapped, this, [this]() {
+                            if (!m_playbackDiagnosticsEnabled ||
+                                !m_playbackPresentationWindow.isValid())
+                                return;
+                            const qint64 nowMs = m_playbackPresentationWindow.elapsed();
+                            if (m_playbackPresentationLastSwapMs >= 0) {
+                                const qint64 gap =
+                                    nowMs - m_playbackPresentationLastSwapMs;
+                                m_playbackPresentationGapTotalMs += gap;
+                                m_playbackPresentationGapMaximumMs =
+                                    qMax(m_playbackPresentationGapMaximumMs, gap);
+                                ++m_playbackPresentationGapCount;
+                            }
+                            m_playbackPresentationLastSwapMs = nowMs;
+                            if (nowMs >= 1000) {
+                                m_playbackPresentationRate = static_cast<int>(
+                                    (m_playbackPresentationGapCount + 1) * 1000 /
+                                    qMax<qint64>(1, nowMs));
+                                m_playbackPresentationGapAverageMs =
+                                    m_playbackPresentationGapCount > 0
+                                    ? m_playbackPresentationGapTotalMs /
+                                      m_playbackPresentationGapCount : 0;
+                                m_playbackPresentationGapMaxMs =
+                                    m_playbackPresentationGapMaximumMs;
+                                emit playbackDiagnosticsChanged();
+                                m_playbackPresentationWindow.restart();
+                                m_playbackPresentationLastSwapMs = -1;
+                                m_playbackPresentationGapTotalMs = 0;
+                                m_playbackPresentationGapMaximumMs = 0;
+                                m_playbackPresentationGapCount = 0;
+                            }
+                        }, Qt::QueuedConnection);
+                    break;
+                }
+                qInfo() << "Stronghold video: decoded-frame and scene-swap diagnostics enabled";
             } else {
                 m_playbackFrameWindow.invalidate();
                 qWarning() << "Stronghold video: could not attach decoded-frame probe";
             }
         } else {
             m_playbackProbe->setSource(static_cast<QMediaObject *>(nullptr));
+            if (m_playbackFrameSwapConnection)
+                disconnect(m_playbackFrameSwapConnection);
+            m_playbackFrameSwapConnection = QMetaObject::Connection();
             m_playbackFrameWindow.invalidate();
+            m_playbackPresentationWindow.invalidate();
         }
     }
     emit playbackDiagnosticsChanged();
