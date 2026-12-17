@@ -532,6 +532,21 @@ private:
 
         auto *task = QRunnable::create(
             [this, generation, offset, length]() {
+                // A seek can invalidate work while it is waiting in either
+                // thread pool. Check the generation again on the worker before
+                // opening/decrypting the record, rather than spending a full
+                // authenticated read on a request that is already obsolete.
+                {
+                    QMutexLocker generationLocker(&m_prefetchMutex);
+                    if (generation != m_prefetchGeneration) {
+                        if (m_prefetchQueued.contains(offset) &&
+                            m_prefetchQueued.value(offset) == generation)
+                            m_prefetchQueued.remove(offset);
+                        m_prefetchCondition.wakeAll();
+                        return;
+                    }
+                }
+
                 QByteArray plaintext;
                 QString error;
                 QElapsedTimer timer;
