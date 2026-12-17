@@ -73,6 +73,8 @@ struct ClientState {
     // pressure and cached plaintext impose the hard bounds.
     int adaptivePrefetchRecords = 2;
     qint64 lastPrefetchAdjustmentMs = 0;
+    double estimatedSocketDrainBps = 0.0;
+    qint64 targetBufferMs = 1500;
     // Cumulative decrypt time and matching rolling-rate sample baselines.
     // The report-window decrypt counters above may be reset for diagnostics;
     // these totals remain monotonic for scheduler measurements.
