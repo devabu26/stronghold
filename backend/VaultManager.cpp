@@ -1951,6 +1951,18 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             m_activePlaybackFileId.isEmpty())
             return;
 
+        // MediaHub can deliver a delayed InvalidMedia notification from the
+        // detached QIODevice after HTTP fallback has already recovered. Do
+        // not let that stale notification tear down a healthy HTTP session.
+        if (m_playbackUsingHttpFallback &&
+            m_playbackPlayer->mediaStatus() != QMediaPlayer::InvalidMedia &&
+            m_playbackPlayer->state() == QMediaPlayer::PlayingState &&
+            m_playbackPlayer->position() > 0) {
+            qInfo() << "Stronghold video: ignored stale InvalidMedia notification"
+                    << "while HTTP playback is healthy";
+            return;
+        }
+
         // InvalidMedia can arrive before the detailed error signal. Switch
         // to HTTP, but retain the old QIODevice until playback is explicitly
         // stopped and the media source is detached in clearVideoPlayback().
@@ -1983,6 +1995,14 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             // fallback alive; its watchdog will decide whether HTTP recovered.
             qWarning() << "Stronghold video: media error during HTTP fallback"
                        << error << m_playbackPlayer->errorString();
+            return;
+        }
+        if (m_playbackUsingHttpFallback &&
+            m_playbackPlayer->state() == QMediaPlayer::PlayingState &&
+            m_playbackPlayer->mediaStatus() != QMediaPlayer::InvalidMedia &&
+            m_playbackPlayer->position() > 0) {
+            qInfo() << "Stronghold video: ignored stale media error"
+                    << error << "while HTTP playback is healthy";
             return;
         }
         if (m_playbackStreamDevice && !m_playbackHttpUrl.isEmpty()) {
