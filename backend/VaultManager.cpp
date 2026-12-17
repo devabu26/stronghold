@@ -247,7 +247,6 @@ public:
 
                 m_adaptivePrefetchDepth = 1;
                 m_lastSeekPosition = position;
-                m_lastSeekPositionDirection = seekDirection;
                 m_lastSeekDirection = seekDirection;
                 m_lastSeekDistanceBytes = seekDistance;
                 m_lastSeekIntervalMs = seekIntervalMs;
@@ -506,10 +505,11 @@ private:
             ? static_cast<int>(std::ceil(consumptionBps * horizonSeconds /
                                          static_cast<double>(RecordBytes))) + 1
             : 2;
-        // Repeated blocking waits indicate that the current prediction is
-        // under-running, so add one record of authenticated headroom.
-        if (m_recentWaits > 0) {
-            target += qMin(2, static_cast<int>(m_recentWaits));
+        // Snapshot waits before adapting the seek-recovery window below.
+        // They indicate genuine consumer starvation, not merely elapsed time.
+        const quint64 recentWaits = m_recentWaits;
+        if (recentWaits > 0) {
+            target += qMin(2, static_cast<int>(recentWaits));
             m_recentWaits = 0;
         }
 
@@ -533,10 +533,10 @@ private:
         if (m_seekActivityTimer.isValid()) {
             recoveryRemainingMs = qMax(0, m_seekRecoveryDurationMs -
                 static_cast<int>(m_seekActivityTimer.elapsed()));
-            if (recoveryRemainingMs > 0 && m_recentWaits > 0) {
+            if (recoveryRemainingMs > 0 && recentWaits > 0) {
                 m_seekRecoveryDurationMs = qMin(3000,
                     m_seekRecoveryDurationMs + qMin(500,
-                        static_cast<int>(m_recentWaits) * 150));
+                        static_cast<int>(recentWaits) * 150));
                 recoveryRemainingMs = qMax(0, m_seekRecoveryDurationMs -
                     static_cast<int>(m_seekActivityTimer.elapsed()));
             }
@@ -892,7 +892,6 @@ private:
     qint64 m_statsDecryptMaximumMs = 0;
     int m_adaptivePrefetchDepth = MaximumPrefetchedRecords;
     qint64 m_lastSeekPosition = -1;
-    int m_lastSeekPositionDirection = 1;
     int m_lastSeekDirection = 1;
     qint64 m_lastSeekDistanceBytes = 0;
     qint64 m_lastSeekIntervalMs = -1;
