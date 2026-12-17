@@ -124,7 +124,10 @@ public:
           m_plaintextSize(plaintextSize), m_key(std::move(key)),
           m_vaultPath(vaultPath)
     {
-        m_prefetchPool.setMaxThreadCount(4);
+        // Two speculative workers reduce CPU and memory-bandwidth
+        // contention with MediaHub's decoder and the scene-graph renderer.
+        // The separate required-read worker remains reserved for demand reads.
+        m_prefetchPool.setMaxThreadCount(2);
         // Keep playback workers alive for the lifetime of this stream. The
         // first record after a 30-second idle period should not pay the cost
         // of recreating worker threads during playback.
@@ -1759,8 +1762,9 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
           : QDir::cleanPath(QFileInfo(dataDirectory).absoluteFilePath()))
 {
     // Keep authenticated video range reads in their dedicated component.
-    // Four workers allow HTTP fallback to keep pace with the QIODevice path.
-    m_playbackReader.setMaxThreadCount(4);
+    // Two speculative workers limit CPU contention; its separate urgent
+    // worker remains reserved for the range currently blocking playback.
+    m_playbackReader.setMaxThreadCount(2);
 
     // Qt selects a media service using the requested feature flags. This
     // short-lived probe asks the Ubuntu Touch backend for a service that
