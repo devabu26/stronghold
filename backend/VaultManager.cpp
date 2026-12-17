@@ -415,10 +415,11 @@ private:
             // the whole read-ahead generation when this record is already being
             // fetched: doing so discarded every other useful prefetched record
             // on ordinary record-boundary cache misses.
-            if (m_prefetchedRecords.contains(offset) ||
-                (m_prefetchQueued.contains(offset) &&
-                 m_prefetchQueued.value(offset) == m_prefetchGeneration))
+            if (m_prefetchedRecords.contains(offset))
                 return;
+            // A queued speculative read is not a reason to return: pass it
+            // through schedulePrefetch() so it can be promoted to the urgent
+            // pool if it has not started yet. A running read is left alone.
         }
 
         // A genuinely unplanned demand is submitted at high priority. Existing
