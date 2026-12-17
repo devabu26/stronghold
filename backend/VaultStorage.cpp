@@ -989,7 +989,7 @@ VaultStorage::PlaybackFile::~PlaybackFile()
         ::close(m_fileDescriptor);
 }
 
-bool VaultStorage::PlaybackFile::readRange(const SecureKey &masterKey,
+bool VaultStorage::PlaybackFile::readRange(
                                            qint64 offset, qint64 length,
                                            QByteArray *plaintext,
                                            QString *error)
@@ -999,7 +999,7 @@ bool VaultStorage::PlaybackFile::readRange(const SecureKey &masterKey,
             sodium_memzero(plaintext->data(), static_cast<size_t>(plaintext->size()));
         plaintext->clear();
     }
-    if (!plaintext || !masterKey.isValid() || offset < 0 || length < 0 ||
+    if (!plaintext || !m_rangeSession || offset < 0 || length < 0 ||
         offset > m_plaintextSize || length > m_plaintextSize - offset) {
         setError(error, QStringLiteral("Invalid key, output buffer, or playback range."));
         return false;
@@ -1014,8 +1014,7 @@ bool VaultStorage::PlaybackFile::readRange(const SecureKey &masterKey,
     // can authenticate/decrypt separate records concurrently.
     PositionalReadDevice input(m_fileDescriptor, m_encryptedSize);
     return input.isOpen() &&
-        CryptoManager::decryptStreamRange(masterKey, QByteArray(FileContext, 8),
-            m_fileId.toUtf8(), &input, m_plaintextSize, offset, length, plaintext, error);
+        CryptoManager::decryptStreamRange(*m_rangeSession, &input, offset, length, plaintext, error);
 }
 
 std::unique_ptr<VaultStorage::PlaybackFile> VaultStorage::openPlaybackFile(
@@ -1061,9 +1060,15 @@ std::unique_ptr<VaultStorage::PlaybackFile> VaultStorage::openPlaybackFile(
         return {};
     }
 
-    return std::unique_ptr<PlaybackFile>(new PlaybackFile(
+    std::unique_ptr<PlaybackFile> playbackFile(new PlaybackFile(
         fileDescriptor, static_cast<qint64>(fileStatus.st_size),
         fileId, plaintextSize));
+    PositionalReadDevice input(fileDescriptor, static_cast<qint64>(fileStatus.st_size));
+    playbackFile->m_rangeSession = CryptoManager::createStreamRangeSession(
+        masterKey, QByteArray(FileContext, 8), fileId.toUtf8(), &input, plaintextSize, error);
+    if (!playbackFile->m_rangeSession)
+        return {};
+    return playbackFile;
 }
 
 bool VaultStorage::readFileToMemory(const SecureKey &masterKey,

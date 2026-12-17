@@ -998,6 +998,136 @@ bool CryptoManager::decryptStream(const SecureKey &masterKey,
     return true;
 }
 
+std::shared_ptr<const StreamRangeSession> CryptoManager::createStreamRangeSession(
+    const SecureKey &masterKey, const QByteArray &context,
+    const QByteArray &associatedData, QIODevice *input,
+    qint64 plaintextSize, QString *error)
+{
+    if (!masterKey.m_bytes || !masterKey.m_valid ||
+        context.size() != crypto_kdf_CONTEXTBYTES || !input ||
+        !input->isOpen() || !input->isReadable() || input->isSequential() ||
+        plaintextSize < 0 || sodium_init() < 0) {
+        if (error) *error = QStringLiteral("Invalid SHS2 playback session request.");
+        return {};
+    }
+    QByteArray header;
+    StreamKeyWiper fileKey;
+    qint64 storedSize = 0;
+    if (!input->seek(0) ||
+        !readShs2Header(input, context, associatedData, masterKey.m_bytes,
+                        &header, &fileKey, &storedSize, error) ||
+        storedSize != plaintextSize) {
+        if (error && error->isEmpty())
+            *error = QStringLiteral("SHS2 size does not match the vault index.");
+        return {};
+    }
+    const quint64 count = plaintextSize == 0 ? 0 :
+        (static_cast<quint64>(plaintextSize) + StreamChunkBytes - 1) / StreamChunkBytes;
+    const quint64 expected = static_cast<quint64>(StreamHeaderBytes) +
+        static_cast<quint64>(plaintextSize) + count * StreamTagBytes + StreamTagBytes;
+    if (expected > static_cast<quint64>(std::numeric_limits<qint64>::max()) ||
+        input->size() != static_cast<qint64>(expected)) {
+        if (error) *error = QStringLiteral("SHS2 encrypted file length is invalid.");
+        return {};
+    }
+    const qint64 footerOffset = StreamHeaderBytes + plaintextSize +
+        static_cast<qint64>(count) * StreamTagBytes;
+    if (!input->seek(footerOffset)) {
+        if (error) *error = QStringLiteral("Could not seek to SHS2 footer.");
+        return {};
+    }
+    unsigned char footer[StreamTagBytes];
+    const bool gotFooter = readExact(input, reinterpret_cast<char *>(footer), sizeof footer);
+    const QByteArray footerAuth = streamAad("footer", header, context, associatedData, count, 0);
+    const bool footerOk = gotFooter && verifyEmpty(fileKey.key, "footer", count, footerAuth, footer);
+    sodium_memzero(footer, sizeof footer);
+    if (!footerOk) {
+        if (error) *error = QStringLiteral("SHS2 footer authentication failed.");
+        return {};
+    }
+    std::shared_ptr<StreamRangeSession> session(new StreamRangeSession());
+    if (!session->m_fileKey.m_bytes) {
+        if (error) *error = QStringLiteral("Could not allocate guarded playback key memory.");
+        return {};
+    }
+    session->m_header = std::move(header);
+    session->m_context = context;
+    session->m_associatedData = associatedData;
+    session->m_plaintextSize = plaintextSize;
+    session->m_encryptedSize = static_cast<qint64>(expected);
+    std::memcpy(session->m_fileKey.m_bytes, fileKey.key, MasterKeyBytes);
+    session->m_fileKey.m_valid = true;
+    return session;
+}
+
+bool CryptoManager::decryptStreamRange(const StreamRangeSession &session,
+                                       QIODevice *input, qint64 offset,
+                                       qint64 length, QByteArray *plaintext,
+                                       QString *error)
+{
+    if (plaintext) { wipe(plaintext); plaintext->clear(); }
+    if (!plaintext || !session.m_fileKey.isValid() || !input ||
+        !input->isOpen() || !input->isReadable() || input->isSequential() ||
+        input->size() != session.m_encryptedSize || offset < 0 || length < 0 ||
+        offset > session.m_plaintextSize || length > session.m_plaintextSize - offset ||
+        length > std::numeric_limits<int>::max() || sodium_init() < 0) {
+        if (error) *error = QStringLiteral("Invalid SHS2 playback range.");
+        return false;
+    }
+    QByteArray result;
+    result.reserve(static_cast<int>(length));
+    const qint64 first = length == 0 ? 0 : offset / StreamChunkBytes;
+    const qint64 last = length == 0 ? -1 : (offset + length - 1) / StreamChunkBytes;
+    for (qint64 i = first; i <= last; ++i) {
+        const qint64 start = i * StreamChunkBytes;
+        const qint64 chunkSize = qMin<qint64>(StreamChunkBytes, session.m_plaintextSize - start);
+        const qint64 cipherOffset = StreamHeaderBytes + i * (StreamChunkBytes + StreamTagBytes);
+        if (!input->seek(cipherOffset)) {
+            wipe(&result);
+            if (error) *error = QStringLiteral("Could not seek to SHS2 chunk.");
+            return false;
+        }
+        QByteArray cipher(static_cast<int>(chunkSize) + StreamTagBytes, Qt::Uninitialized);
+        if (!readExact(input, cipher.data(), cipher.size())) {
+            wipe(&cipher); wipe(&result);
+            if (error) *error = QStringLiteral("SHS2 chunk is truncated.");
+            return false;
+        }
+        QByteArray chunk(static_cast<int>(chunkSize), Qt::Uninitialized);
+        unsigned char nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES];
+        streamNonce(session.m_fileKey.m_bytes, "chunk", static_cast<quint64>(i), nonce);
+        const QByteArray aad = streamAad("chunk",
+            session.m_header.left(4 + StreamSaltBytes), session.m_context,
+            session.m_associatedData, static_cast<quint64>(i),
+            static_cast<quint32>(chunkSize));
+        unsigned long long actual = 0;
+        const int rc = crypto_aead_xchacha20poly1305_ietf_decrypt(
+            reinterpret_cast<unsigned char *>(chunk.data()), &actual, nullptr,
+            reinterpret_cast<const unsigned char *>(cipher.constData()),
+            static_cast<unsigned long long>(cipher.size()),
+            reinterpret_cast<const unsigned char *>(aad.constData()),
+            static_cast<unsigned long long>(aad.size()), nonce, session.m_fileKey.m_bytes);
+        sodium_memzero(nonce, sizeof nonce);
+        wipe(&cipher);
+        if (rc != 0 || actual != static_cast<unsigned long long>(chunkSize)) {
+            wipe(&chunk); wipe(&result);
+            if (error) *error = QStringLiteral("SHS2 range chunk authentication failed.");
+            return false;
+        }
+        const qint64 from = qMax(offset, start) - start;
+        const qint64 to = qMin(offset + length, start + chunkSize) - start;
+        result.append(chunk.constData() + from, static_cast<int>(to - from));
+        wipe(&chunk);
+    }
+    if (result.size() != length) {
+        wipe(&result);
+        if (error) *error = QStringLiteral("SHS2 requested range is incomplete.");
+        return false;
+    }
+    *plaintext = std::move(result);
+    return true;
+}
+
 bool CryptoManager::decryptStreamRange(const SecureKey &masterKey,
                                        const QByteArray &context,
                                        const QByteArray &associatedData,

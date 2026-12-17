@@ -83,6 +83,11 @@
 namespace Stronghold {
 
 namespace {
+#ifdef STRONGHOLD_VIDEO_DIAGNOSTICS
+constexpr bool VideoDiagnosticsEnabled = true;
+#else
+constexpr bool VideoDiagnosticsEnabled = false;
+#endif
 
 /**
  * QTextDocument renderer that never resolves external or embedded resources.
@@ -139,7 +144,8 @@ public:
             return;
         }
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
-        qInfo() << "Stronghold video: encrypted playback file opened for session"
+        if (VideoDiagnosticsEnabled)
+            qInfo() << "Stronghold video: encrypted playback file opened for session"
                 << m_fileId << "bytes" << m_plaintextSize;
         // Warm the first authenticated record before Qt Multimedia asks for it.
         schedulePrefetchAhead(0);
@@ -304,7 +310,8 @@ public:
                         it = m_recentRecords.erase(it);
                     }
                 }
-                qInfo() << "Stronghold video: coalesced seek recovery"
+                if (VideoDiagnosticsEnabled)
+                    qInfo() << "Stronghold video: coalesced seek recovery"
                         << "position" << position
                         << "target record" << targetRecord
                         << "distance" << seekDistance
@@ -313,7 +320,8 @@ public:
                         << "recovery ms" << recoveryDurationMs;
             }
         }
-        qInfo() << "Stronghold video: QIODevice seek"
+        if (VideoDiagnosticsEnabled)
+            qInfo() << "Stronghold video: QIODevice seek"
                 << "from" << previous << "to" << position
                 << "result" << result << "reported position" << pos()
                 << "thread" << QThread::currentThreadId();
@@ -365,7 +373,7 @@ protected:
         const bool traceRead = readCall <= 40 || (readCall % 64) == 0;
         QElapsedTimer readTimer;
         readTimer.start();
-        if (traceRead)
+        if (VideoDiagnosticsEnabled && traceRead)
             qInfo() << "Stronghold video: QIODevice read request"
                     << "call" << readCall
                     << "position" << current
@@ -373,7 +381,7 @@ protected:
                     << "remaining" << (m_plaintextSize - current)
                     << "thread" << QThread::currentThreadId();
         if (current >= m_plaintextSize) {
-            if (traceRead)
+            if (VideoDiagnosticsEnabled && traceRead)
                 qInfo() << "Stronghold video: QIODevice reached EOF"
                         << "call" << readCall
                         << "position" << current;
@@ -426,6 +434,8 @@ protected:
                 }
                 if (!reusedRecentRecord)
                     scheduleRequiredRecord(m_cacheOffset, readGeneration);
+                // Overlap following-record decryption with the demanded read.
+                schedulePrefetchAhead(m_cacheOffset + RecordBytes, readGeneration);
                 const PrefetchResult result = m_cache.size() == length
                     ? PrefetchResult::Ready
                     : takePrefetchedRecord(m_cacheOffset, &m_cache, &error, readGeneration);
@@ -458,11 +468,11 @@ protected:
                     return -1;
                 }
                 m_hasActiveCache.store(true);
-                qInfo() << "Stronghold video: authenticated stream record"
+                if (VideoDiagnosticsEnabled)
+                    qInfo() << "Stronghold video: authenticated stream record"
                         << "offset" << m_cacheOffset
                         << "bytes" << m_cache.size()
                         << "decrypt ms" << timer.elapsed();
-                schedulePrefetchAhead(m_cacheOffset + RecordBytes, readGeneration);
             }
 
             else if (copied == 0) {
@@ -497,7 +507,7 @@ protected:
             ++m_statsReadCalls;
             m_statsBytesServed += copied;
         }
-        if (traceRead || copied != maximumSize)
+        if (VideoDiagnosticsEnabled && (traceRead || copied != maximumSize))
             qInfo() << "Stronghold video: QIODevice read result"
                     << "call" << readCall
                     << "position" << current
@@ -753,7 +763,7 @@ private:
                 // fresh guarded allocation and key copy for every 1 MiB record
                 // removes per-record setup from the playback path.
                 const bool ok = m_playbackFile &&
-                    m_playbackFile->readRange(m_key, offset, length,
+                    m_playbackFile->readRange(offset, length,
                                               &plaintext, &error) &&
                     plaintext.size() == length;
                 const qint64 elapsed = timer.elapsed();
@@ -821,7 +831,8 @@ private:
                                 m_prefetchedRecords.insert(
                                     offset, std::make_shared<QByteArray>(
                                         std::move(plaintext)));
-                                qInfo() << "Stronghold video: asynchronous record ready"
+                                if (VideoDiagnosticsEnabled)
+                                    qInfo() << "Stronghold video: asynchronous record ready"
                                         << "offset" << offset
                                         << "bytes" << m_prefetchedRecords.value(offset)->size()
                                         << "queued" << m_prefetchQueued.size()
@@ -918,7 +929,7 @@ private:
                 m_statsWaitTotalMs += elapsed;
                 m_statsWaitMaximumMs = qMax(m_statsWaitMaximumMs, elapsed);
             }
-            if (elapsed > 1)
+            if (VideoDiagnosticsEnabled && elapsed > 1)
                 qInfo() << "Stronghold video: waited for read-ahead"
                         << "offset" << offset << "wait ms" << elapsed;
             locker.relock();

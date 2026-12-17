@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QIODevice>
 #include <functional>
+#include <memory>
 
 namespace Stronghold {
 
@@ -55,6 +56,27 @@ private:
  * Password derivation and authenticated encryption are delegated to
  * libsodium; this class does not implement cryptographic primitives itself.
  */
+/**
+ * Immutable authenticated SHS2 playback context. File framing is validated
+ * once at open; every requested data chunk remains independently authenticated.
+ */
+class StreamRangeSession final
+{
+public:
+    ~StreamRangeSession() = default;
+    StreamRangeSession(const StreamRangeSession &) = delete;
+    StreamRangeSession &operator=(const StreamRangeSession &) = delete;
+private:
+    friend class CryptoManager;
+    StreamRangeSession() = default;
+    QByteArray m_header;
+    QByteArray m_context;
+    QByteArray m_associatedData;
+    SecureKey m_fileKey;
+    qint64 m_plaintextSize = 0;
+    qint64 m_encryptedSize = 0;
+};
+
 class CryptoManager final
 {
 public:
@@ -139,6 +161,15 @@ public:
                               QIODevice *input,
                               QIODevice *output,
                               QString *error = nullptr);
+
+    static std::shared_ptr<const StreamRangeSession> createStreamRangeSession(
+        const SecureKey &masterKey, const QByteArray &context,
+        const QByteArray &associatedData, QIODevice *input,
+        qint64 plaintextSize, QString *error = nullptr);
+    static bool decryptStreamRange(const StreamRangeSession &session,
+                                   QIODevice *input, qint64 offset,
+                                   qint64 length, QByteArray *plaintext,
+                                   QString *error = nullptr);
 
     /** Authenticates and decrypts only the SHS2 chunks intersecting a plaintext range. */
     static bool decryptStreamRange(const SecureKey &masterKey,

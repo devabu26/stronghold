@@ -106,7 +106,7 @@ public:
     {
     public:
         ~PlaybackFile();
-        bool readRange(const SecureKey &masterKey, qint64 offset, qint64 length,
+        bool readRange(qint64 offset, qint64 length,
                        QByteArray *plaintext, QString *error = nullptr);
         qint64 plaintextSize() const { return m_plaintextSize; }
 
@@ -118,6 +118,7 @@ public:
         qint64 m_encryptedSize = 0;
         QString m_fileId;
         qint64 m_plaintextSize = 0;
+        std::shared_ptr<const StreamRangeSession> m_rangeSession;
     };
 
     std::unique_ptr<PlaybackFile> openPlaybackFile(
