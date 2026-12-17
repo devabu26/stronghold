@@ -561,7 +561,7 @@ private:
         m_prefetchQueued.insert(offset, generation);
 
         auto *task = QRunnable::create(
-            [this, generation, offset, length]() {
+            [this, generation, offset, length, priority]() {
                 // A seek can invalidate work while it is waiting in either
                 // thread pool. Check the generation again on the worker before
                 // opening/decrypting the record, rather than spending a full
@@ -615,11 +615,45 @@ private:
                         if (ok) {
                             // A seek or a newer request may have filled the
                             // bounded queue while this task was running.
-                            const int retainedRecords =
+                            int retainedRecords =
                                 m_prefetchedRecords.size() +
                                 m_prefetchQueued.size() +
                                 m_recentRecords.size() +
                                 (m_cacheOffset >= 0 ? 1 : 0);
+                            // A demanded record must displace speculative
+                            // plaintext rather than being dropped when the
+                            // bounded window is full. Prefer evicting the
+                            // least useful recent record, then the farthest
+                            // prefetched record.
+                            if (priority >= 10 &&
+                                retainedRecords >= MaximumPrefetchedRecords) {
+                                if (!m_recentRecordOrder.isEmpty()) {
+                                    const qint64 expiredOffset =
+                                        m_recentRecordOrder.takeFirst();
+                                    auto expired = m_recentRecords.find(expiredOffset);
+                                    if (expired != m_recentRecords.end()) {
+                                        if (!expired.value().isEmpty())
+                                            sodium_memzero(expired.value().data(),
+                                                static_cast<size_t>(expired.value().size()));
+                                        m_recentRecords.erase(expired);
+                                        --retainedRecords;
+                                    }
+                                } else if (!m_prefetchedRecords.isEmpty()) {
+                                    auto farthest = m_prefetchedRecords.begin();
+                                    for (auto it = m_prefetchedRecords.begin();
+                                         it != m_prefetchedRecords.end(); ++it) {
+                                        if (qAbs(it.key() - offset) >
+                                            qAbs(farthest.key() - offset))
+                                            farthest = it;
+                                    }
+                                    if (farthest.value() &&
+                                        !farthest.value()->isEmpty())
+                                        sodium_memzero(farthest.value()->data(),
+                                            static_cast<size_t>(farthest.value()->size()));
+                                    m_prefetchedRecords.erase(farthest);
+                                    --retainedRecords;
+                                }
+                            }
                             if (retainedRecords < MaximumPrefetchedRecords) {
                                 m_prefetchedRecords.insert(
                                     offset, std::make_shared<QByteArray>(
