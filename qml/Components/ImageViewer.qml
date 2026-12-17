@@ -77,25 +77,56 @@ Item {
                 scale: 1.0
                 z: 1
 
-                AnimatedImage {
-                    id: imageContent
-                    anchors.centerIn: parent
-                    readonly property real maxWidth:
-                        Math.min(parent.width,
-                                 Math.max(parent.width * 2 / 3, units.gu(30)))
-                    readonly property real maxHeight:
-                        Math.min(parent.height,
-                                 Math.max(parent.height * 2 / 3, units.gu(24)))
+                // AnimatedImage is specialised for animated GIFs. Using it
+                // for every format prevents some still-image plugins (notably
+                // WebP) from being displayed even though the backend decoded
+                // and identified the image successfully.
+                readonly property bool isGif:
+                    root.imageDataUrl.indexOf("data:image/gif;") === 0
+                readonly property real maxImageWidth:
+                    Math.min(parent.width,
+                             Math.max(parent.width * 2 / 3, units.gu(30)))
+                readonly property real maxImageHeight:
+                    Math.min(parent.height,
+                             Math.max(parent.height * 2 / 3, units.gu(24)))
 
+                Image {
+                    id: stillImageContent
+                    anchors.centerIn: parent
+                    visible: !imageTransform.isGif
                     width: sourceSize.width > 0 && sourceSize.height > 0
-                           ? Math.min(maxWidth,
-                                      maxHeight * sourceSize.width / sourceSize.height)
-                           : maxWidth
+                           ? Math.min(imageTransform.maxImageWidth,
+                                      imageTransform.maxImageHeight *
+                                      sourceSize.width / sourceSize.height)
+                           : imageTransform.maxImageWidth
                     height: sourceSize.width > 0 && sourceSize.height > 0
-                            ? Math.min(maxHeight,
-                                       maxWidth * sourceSize.height / sourceSize.width)
-                            : maxHeight
-                    source: root.opened ? root.imageDataUrl : ""
+                            ? Math.min(imageTransform.maxImageHeight,
+                                       imageTransform.maxImageWidth *
+                                       sourceSize.height / sourceSize.width)
+                            : imageTransform.maxImageHeight
+                    source: root.opened && !imageTransform.isGif
+                            ? root.imageDataUrl : ""
+                    cache: false
+                    asynchronous: true
+                    fillMode: Image.PreserveAspectFit
+                }
+
+                AnimatedImage {
+                    id: animatedGifContent
+                    anchors.centerIn: parent
+                    visible: imageTransform.isGif
+                    width: sourceSize.width > 0 && sourceSize.height > 0
+                           ? Math.min(imageTransform.maxImageWidth,
+                                      imageTransform.maxImageHeight *
+                                      sourceSize.width / sourceSize.height)
+                           : imageTransform.maxImageWidth
+                    height: sourceSize.width > 0 && sourceSize.height > 0
+                            ? Math.min(imageTransform.maxImageHeight,
+                                       imageTransform.maxImageWidth *
+                                       sourceSize.height / sourceSize.width)
+                            : imageTransform.maxImageHeight
+                    source: root.opened && imageTransform.isGif
+                            ? root.imageDataUrl : ""
                     playing: root.opened &&
                              Qt.application.state === Qt.ApplicationActive
                     cache: false
@@ -109,23 +140,24 @@ Item {
                                 currentFrame >= frameCount - 1)
                             currentFrame = 0
                     }
+                }
 
-                    MouseArea {
-                        anchors.fill: parent
-                        drag.target: imageTransform.scale > 1.01
-                                     ? imageTransform : null
-                        drag.axis: Drag.XAndYAxis
-                        drag.minimumX: -imageTransform.width
-                        drag.maximumX: imageTransform.width
-                        drag.minimumY: -imageTransform.height
-                        drag.maximumY: imageTransform.height
+                MouseArea {
+                    anchors.fill: parent
+                    z: 2
+                    drag.target: imageTransform.scale > 1.01
+                                 ? imageTransform : null
+                    drag.axis: Drag.XAndYAxis
+                    drag.minimumX: -imageTransform.width
+                    drag.maximumX: imageTransform.width
+                    drag.minimumY: -imageTransform.height
+                    drag.maximumY: imageTransform.height
 
-                        onDoubleClicked: {
-                            if (imageTransform.scale > 1.0) {
-                                root.resetView()
-                            } else {
-                                imageTransform.scale = 2.5
-                            }
+                    onDoubleClicked: {
+                        if (imageTransform.scale > 1.0) {
+                            root.resetView()
+                        } else {
+                            imageTransform.scale = 2.5
                         }
                     }
                 }
