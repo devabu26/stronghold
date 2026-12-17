@@ -27,11 +27,13 @@ class PlaybackRangeTask final : public QRunnable
 public:
     PlaybackRangeTask(QString vaultPath, QString fileId, qint64 fileSize,
                       qint64 offset, qint64 length, quint64 generation,
-                      QTcpSocket *socket, SecureKey key,
-                      VideoPlaybackReader::Completion completion)
+                      QTcpSocket *socket,
+                      std::shared_ptr<std::atomic_bool> cancellation,
+                      SecureKey key, VideoPlaybackReader::Completion completion)
         : m_vaultPath(std::move(vaultPath)), m_fileId(std::move(fileId)),
           m_fileSize(fileSize), m_offset(offset), m_length(length),
-          m_generation(generation), m_socket(socket), m_key(std::move(key)),
+          m_generation(generation), m_socket(socket),
+          m_cancellation(std::move(cancellation)), m_key(std::move(key)),
           m_completion(std::move(completion))
     {
         setAutoDelete(true);
@@ -39,6 +41,8 @@ public:
 
     void run() override
     {
+        if (m_cancellation && m_cancellation->load(std::memory_order_acquire))
+            return;
         auto plaintext = std::make_shared<PlaybackPlaintext>();
         QString error;
         QElapsedTimer timer;
@@ -48,6 +52,8 @@ public:
             m_key, m_fileId, m_fileSize, m_offset, m_length,
             &plaintext->bytes, &error);
         plaintext->elapsedMs = timer.elapsed();
+        if (m_cancellation && m_cancellation->load(std::memory_order_acquire))
+            return;
         if (!ok || plaintext->bytes.size() != m_length) {
             if (error.isEmpty())
                 error = QStringLiteral("The authenticated playback range was incomplete.");
@@ -68,6 +74,7 @@ private:
     qint64 m_length = 0;
     quint64 m_generation = 0;
     QTcpSocket *m_socket = nullptr; // Identity only; never dereferenced by the worker.
+    std::shared_ptr<std::atomic_bool> m_cancellation;
     SecureKey m_key;
     VideoPlaybackReader::Completion m_completion;
 };
@@ -89,11 +96,12 @@ void VideoPlaybackReader::setMaxThreadCount(int count)
 void VideoPlaybackReader::readRange(
     const QString &vaultPath, const QString &fileId, qint64 fileSize,
     qint64 offset, qint64 length, quint64 generation, QTcpSocket *socket,
-    SecureKey key, Completion completion, int priority)
+    std::shared_ptr<std::atomic_bool> cancellation, SecureKey key,
+    Completion completion, int priority)
 {
     auto *task = new PlaybackRangeTask(
         vaultPath, fileId, fileSize, offset, length, generation, socket,
-        std::move(key), std::move(completion));
+        std::move(cancellation), std::move(key), std::move(completion));
     if (priority >= 10)
         m_urgentWorkers.start(task, priority);
     else
