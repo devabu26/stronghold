@@ -497,9 +497,12 @@ private:
             const qint64 offset = firstOffset + (i * RecordBytes);
             if (offset >= m_plaintextSize)
                 break;
-            // Speculative work must never sit ahead of a record requested
-            // synchronously by the media demuxer.
-            schedulePrefetch(offset, -1);
+            // QThreadPool runs higher-priority queued work first. Give the
+            // records nearest the current playback position the highest
+            // speculative priority, while keeping every speculative priority
+            // below 10 so demanded reads retain the reserved worker.
+            const int distancePriority = depth - i;
+            schedulePrefetch(offset, distancePriority);
         }
     }
 
@@ -4351,9 +4354,21 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
                 }, Qt::QueuedConnection);
         };
 
-        const int readPriority =
-            (it->bytesWritten == 0 && it->pendingReadOffsets.size() == 1 &&
-             it->readyRanges.isEmpty()) ? 10 : 0;
+        // Keep the first range on the reserved urgent pool. Within the
+        // speculative pool, prioritize ranges by distance from the next byte
+        // the client still needs; this matters when several ranges are queued
+        // and a seek or slow decrypt leaves work waiting for a worker.
+        const bool firstDemandedRange =
+            it->bytesWritten == 0 && it->pendingReadOffsets.size() == 1 &&
+            it->readyRanges.isEmpty();
+        const qint64 distanceRecords = qMax<qint64>(
+            0, (requestedOffset - it->offset) / RecordBytes);
+        const int speculativePriority = qMax(
+            0, MaximumPrefetchRecords -
+                   static_cast<int>(qMin<qint64>(
+                       MaximumPrefetchRecords - 1, distanceRecords)));
+        const int readPriority = firstDemandedRange
+            ? 10 : speculativePriority;
         m_playbackReader.readRange(
             m_activeVaultPath, sourceFileId, sourcePlaintextSize, requestedOffset,
             chunkSize, generation, socket, std::move(workerKey),
