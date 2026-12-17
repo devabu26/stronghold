@@ -77,6 +77,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <limits>
 #include <utility>
 
 namespace Stronghold {
@@ -339,6 +340,11 @@ protected:
         }
 
         const qint64 current = pos();
+        quint64 readGeneration = 0;
+        {
+            QMutexLocker prefetchLocker(&m_prefetchMutex);
+            readGeneration = m_prefetchGeneration;
+        }
         quint64 readCall = 0;
         {
             QMutexLocker statsLocker(&m_statsMutex);
@@ -371,6 +377,13 @@ protected:
         const qint64 wanted = qMin(maximumSize, m_plaintextSize - current);
         qint64 copied = 0;
         while (copied < wanted) {
+            if (!isCurrentPrefetchGeneration(readGeneration)) {
+                // A seek superseded this entire read, not just its current
+                // record. Returning zero prevents QIODevice from advancing
+                // its position using bytes assembled for the old position.
+                wipeCache();
+                return 0;
+            }
             const qint64 absoluteOffset = current + copied;
             const bool cacheContainsOffset =
                 m_cacheOffset >= 0 && absoluteOffset >= m_cacheOffset &&
@@ -400,10 +413,10 @@ protected:
                     }
                 }
                 if (!reusedRecentRecord)
-                    scheduleRequiredRecord(m_cacheOffset);
+                    scheduleRequiredRecord(m_cacheOffset, readGeneration);
                 const PrefetchResult result = m_cache.size() == length
                     ? PrefetchResult::Ready
-                    : takePrefetchedRecord(m_cacheOffset, &m_cache, &error);
+                    : takePrefetchedRecord(m_cacheOffset, &m_cache, &error, readGeneration);
                 if (result == PrefetchResult::Cancelled) {
                     // A concurrent seek superseded this read. Do not turn a
                     // normal seek cancellation into a media-source error.
@@ -450,10 +463,19 @@ protected:
                 return -1;
             }
             const qint64 chunk = qMin(wanted - copied, available);
+            if (!isCurrentPrefetchGeneration(readGeneration)) {
+                wipeCache();
+                return 0;
+            }
             std::memcpy(destination + copied,
                         m_cache.constData() + withinRecord,
                         static_cast<size_t>(chunk));
             copied += chunk;
+        }
+
+        if (!isCurrentPrefetchGeneration(readGeneration)) {
+            wipeCache();
+            return 0;
         }
 
         {
@@ -494,10 +516,18 @@ private:
         m_prefetchErrors.clear();
     }
 
-    void scheduleRequiredRecord(qint64 offset)
+    bool isCurrentPrefetchGeneration(quint64 generation) const
+    {
+        QMutexLocker locker(&m_prefetchMutex);
+        return m_prefetchGeneration == generation;
+    }
+
+    void scheduleRequiredRecord(qint64 offset, quint64 expectedGeneration)
     {
         {
             QMutexLocker locker(&m_prefetchMutex);
+            if (m_prefetchGeneration != expectedGeneration)
+                return;
             // A ready record needs no work. More importantly, do not invalidate
             // the whole read-ahead generation when this record is already being
             // fetched: doing so discarded every other useful prefetched record
@@ -512,7 +542,7 @@ private:
         // A genuinely unplanned demand is submitted at high priority. Existing
         // speculative tasks remain valid and can still fill the following
         // records while this request is serviced.
-        schedulePrefetch(offset, 10);
+        schedulePrefetch(offset, 10, expectedGeneration);
     }
 
     int adaptivePrefetchDepth()
@@ -628,7 +658,8 @@ private:
         }
     }
 
-    void schedulePrefetch(qint64 offset, int priority = 0)
+    void schedulePrefetch(qint64 offset, int priority = 0,
+                          quint64 expectedGeneration = std::numeric_limits<quint64>::max())
     {
         constexpr qint64 RecordBytes = 1024 * 1024;
         if (offset < 0 || offset >= m_plaintextSize)
@@ -636,6 +667,9 @@ private:
 
         QMutexLocker locker(&m_prefetchMutex);
         const quint64 generation = m_prefetchGeneration;
+        if (expectedGeneration != std::numeric_limits<quint64>::max() &&
+            generation != expectedGeneration)
+            return;
         if (m_prefetchedRecords.contains(offset) ||
             m_recentRecords.contains(offset))
             return;
@@ -654,7 +688,7 @@ private:
                 m_prefetchQueued.remove(offset);
                 locker.unlock();
                 delete promotedTask;
-                schedulePrefetch(offset, priority);
+                schedulePrefetch(offset, priority, expectedGeneration);
                 return;
             }
             // A failed tryTake means the speculative task is already running.
@@ -812,13 +846,15 @@ private:
     enum class PrefetchResult { Ready, Cancelled, Failed };
 
     PrefetchResult takePrefetchedRecord(qint64 offset, QByteArray *record,
-                                        QString *error)
+                                        QString *error, quint64 expectedGeneration)
     {
         QElapsedTimer waitTimer;
         waitTimer.start();
         bool waited = false;
         QMutexLocker locker(&m_prefetchMutex);
-        const quint64 generation = m_prefetchGeneration;
+        const quint64 generation = expectedGeneration;
+        if (m_prefetchGeneration != generation)
+            return PrefetchResult::Cancelled;
 
         // This is a seekable random-access device. MediaHub expects a read
         // request to be fulfilled before readData() returns; returning zero
