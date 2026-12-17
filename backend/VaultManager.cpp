@@ -525,16 +525,15 @@ private:
 
         QMutexLocker locker(&m_prefetchMutex);
         const quint64 generation = m_prefetchGeneration;
-        if (m_prefetchedRecords.contains(offset) ||
-            (m_prefetchQueued.contains(offset) &&
-             m_prefetchQueued.value(offset) == generation))
+        if (m_prefetchedRecords.contains(offset))
             return;
         // Keep speculative read-ahead bounded, but never reject the
-        // record the media backend is actively waiting for. One demanded
-        // record may temporarily sit alongside the six-record look-ahead
-        // window; it is consumed immediately by readData().
-        if (priority >= 10 && m_prefetchQueued.contains(offset) &&
+        // record the media backend is actively waiting for. Promote an
+        // unstarted speculative task instead of decrypting a duplicate.
+        if (m_prefetchQueued.contains(offset) &&
             m_prefetchQueued.value(offset) == generation) {
+            if (priority < 10)
+                return;
             auto queuedTask = m_prefetchTasks.find(offset);
             if (queuedTask != m_prefetchTasks.end() &&
                 m_prefetchPool.tryTake(queuedTask.value())) {
@@ -614,8 +613,12 @@ private:
                         if (ok) {
                             // A seek or a newer request may have filled the
                             // bounded queue while this task was running.
-                            if (m_prefetchedRecords.size()
-                                < MaximumPrefetchedRecords) {
+                            const int retainedRecords =
+                                m_prefetchedRecords.size() +
+                                m_prefetchQueued.size() +
+                                m_recentRecords.size() +
+                                (m_cacheOffset >= 0 ? 1 : 0);
+                            if (retainedRecords < MaximumPrefetchedRecords) {
                                 m_prefetchedRecords.insert(
                                     offset, std::make_shared<QByteArray>(
                                         std::move(plaintext)));
