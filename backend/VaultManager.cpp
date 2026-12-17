@@ -486,7 +486,7 @@ private:
             m_bytesAtLastRateSample = m_statsBytesServed;
             m_rateSampleTimer.restart();
         }
-        const double consumptionBps = m_estimatedConsumptionBps > 0.0
+        const double socketDrainBps = m_estimatedConsumptionBps > 0.0
             ? m_estimatedConsumptionBps
             : (elapsedMs > 0
                 ? (static_cast<double>(m_statsBytesServed) * 1000.0 / elapsedMs)
@@ -497,12 +497,12 @@ private:
         // With urgent reads isolated in their own pool, speculative work can
         // maintain a longer runway without delaying a demanded record.
         double horizonSeconds = 1.75;
-        if (decryptBps > 0.0 && consumptionBps > 0.0 &&
-            decryptBps < consumptionBps * 1.5)
+        if (decryptBps > 0.0 && socketDrainBps > 0.0 &&
+            decryptBps < socketDrainBps * 1.5)
             horizonSeconds = 2.5;
 
-        int target = consumptionBps > 0.0
-            ? static_cast<int>(std::ceil(consumptionBps * horizonSeconds /
+        int target = socketDrainBps > 0.0
+            ? static_cast<int>(std::ceil(socketDrainBps * horizonSeconds /
                                          static_cast<double>(RecordBytes))) + 1
             : 2;
         // Snapshot waits before adapting the seek-recovery window below.
@@ -1806,8 +1806,10 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             m_playbackSeekFallbackActive = false;
             qInfo() << "Stronghold video: WebM sequential seek reached target"
                     << position << "ms target" << m_playbackSeekTargetMs;
-            if (m_playbackSeekRestorePaused)
+            if (m_playbackSeekRestorePaused) {
                 m_playbackPlayer->pause();
+                m_playbackPlayer->setMuted(m_playbackSeekRestoreMuted);
+            }
             return;
         }
 
@@ -1819,8 +1821,10 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             qWarning() << "Stronghold video: WebM sequential seek timed out"
                        << "position" << position
                        << "target" << m_playbackSeekTargetMs;
-            if (m_playbackSeekRestorePaused)
+            if (m_playbackSeekRestorePaused) {
                 m_playbackPlayer->pause();
+                m_playbackPlayer->setMuted(m_playbackSeekRestoreMuted);
+            }
         }
     });
 
@@ -4160,6 +4164,7 @@ void VaultManager::seekVideoPlayback(qint64 positionMs)
     m_playbackSeekTargetMs = bounded;
     m_playbackSeekRestorePaused =
         m_playbackPlayer->state() == QMediaPlayer::PausedState;
+    m_playbackSeekRestoreMuted = m_playbackPlayer->isMuted();
 
     // Keep native timestamp seeking for formats whose backend handles it.
     m_playbackPlayer->setPosition(bounded);
@@ -4195,6 +4200,11 @@ void VaultManager::seekVideoPlayback(qint64 positionMs)
         m_playbackPlayer->setPosition(0);
         m_playbackSeekFallbackActive = true;
         m_playbackSeekClock.start();
+        // A paused seek still needs decoding to advance to the target. Run
+        // the sequential recovery silently, then restore the paused/mute state
+        // once the requested frame has been reached.
+        if (m_playbackSeekRestorePaused)
+            m_playbackPlayer->setMuted(true);
         m_playbackPlayer->play();
         if (m_playbackSeekTimer)
             m_playbackSeekTimer->start();
@@ -4426,10 +4436,11 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         return;
     }
 
-    // Use matching rolling windows for consumption and authenticated decrypt
-    // throughput. Session averages hide recent bitrate changes, while the
-    // report-window decrypt timer is periodically reset for logging.
-    double consumptionBps = 0.0;
+    // Use matching rolling windows for socket-drain and authenticated decrypt
+    // throughput. The counter is accumulated from QTcpSocket::bytesWritten,
+    // so it measures data handed to the local TCP stack, not media consumption.
+    // The queued-byte watermarks below separately account for socket pressure.
+    double socketDrainBps = 0.0;
     double decryptBps = 0.0;
     const qint64 sampleElapsedMs = pumpStartedMs - it->lastRateSampleMs;
     if (it->lastRateSampleMs == 0) {
@@ -4444,7 +4455,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
             0, it->decryptBytes - it->lastRateSampleDecryptBytes);
         const qint64 decryptElapsedMs = qMax<qint64>(
             0, it->totalDecryptTimeMs - it->lastRateSampleDecryptTimeMs);
-        consumptionBps = static_cast<double>(consumedBytes) * 1000.0 /
+        socketDrainBps = static_cast<double>(consumedBytes) * 1000.0 /
                          static_cast<double>(sampleElapsedMs);
         decryptBps = decryptElapsedMs > 0
             ? static_cast<double>(decryptedBytes) * 1000.0 /
@@ -4458,16 +4469,18 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
     if (pumpStartedMs - it->lastPrefetchAdjustmentMs >= 250) {
         double horizonSeconds = 1.5;
-        if (decryptBps > 0.0 && consumptionBps > 0.0 &&
-            decryptBps < consumptionBps * 1.5)
+        if (decryptBps > 0.0 && socketDrainBps > 0.0 &&
+            decryptBps < socketDrainBps * 1.5)
             horizonSeconds = 2.5;
-        const int predictedRecords = consumptionBps > 0.0
-            ? static_cast<int>(std::ceil(consumptionBps * horizonSeconds /
+        const int predictedRecords = socketDrainBps > 0.0
+            ? static_cast<int>(std::ceil(socketDrainBps * horizonSeconds /
                                          static_cast<double>(RecordBytes))) + 1
             : 2;
 
-        // Measure contiguous authenticated data at the consumer's next byte,
-        // not just the total number of ready ranges (which may be out of order).
+        // Measure contiguous authenticated data at the next response byte,
+        // not just total ready ranges (which may be out of order). Compare it
+        // with recent socket-drain throughput as a transport-runway estimate;
+        // this is not a measurement of MediaHub's application-level consumption.
         qint64 contiguousReadyBytes = 0;
         qint64 cursor = it->offset - it->readyRangeBytesSent;
         while (true) {
@@ -4485,8 +4498,8 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
 
         const qint64 inFlightRecords = it->pendingReadOffsets.size() +
                                        it->readyRanges.size();
-        const double contiguousSeconds = consumptionBps > 0.0
-            ? static_cast<double>(contiguousReadyBytes) / consumptionBps : 0.0;
+        const double contiguousSeconds = socketDrainBps > 0.0
+            ? static_cast<double>(contiguousReadyBytes) / socketDrainBps : 0.0;
         const bool approachingStarvation = it->remaining > 0 &&
             queuedAtPump < LowWaterBytes && contiguousSeconds < 0.75 &&
             inFlightRecords < MaximumPrefetchRecords;
@@ -4502,7 +4515,6 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
                                            : desiredRecords,
             qMin(MaximumPrefetchRecords, memoryLimit));
         it->lastPrefetchAdjustmentMs = pumpStartedMs;
-        it->bytesWrittenAtLastPrefetchAdjustment = it->bytesWritten;
     }
 
     // Hysteresis prevents repeatedly waking the producer while the socket is
