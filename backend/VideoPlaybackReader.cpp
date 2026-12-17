@@ -77,9 +77,9 @@ private:
 void VideoPlaybackReader::setMaxThreadCount(int count)
 {
     m_workers.setMaxThreadCount(qMax(1, count));
-    // This pool is dedicated to an active playback session. Retaining its
-    // bounded workers avoids a cold thread-start penalty between range bursts.
-    m_workers.setExpiryTimeout(-1);
+    // Keep workers warm across short pauses between HTTP range bursts, but
+    // release them after inactivity because this pool outlives a playback session.
+    m_workers.setExpiryTimeout(120000);
 }
 
 void VideoPlaybackReader::readRange(
