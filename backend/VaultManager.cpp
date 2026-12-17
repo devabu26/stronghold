@@ -159,25 +159,44 @@ public:
 
     QVariantMap diagnostics() const
     {
-        QMutexLocker locker(&m_statsMutex);
         QVariantMap values;
-        values.insert(QStringLiteral("deviceReadCalls"), m_statsReadCalls);
-        values.insert(QStringLiteral("deviceCacheHits"), m_statsCacheHits);
-        values.insert(QStringLiteral("deviceCacheMisses"), m_statsCacheMisses);
-        values.insert(QStringLiteral("deviceBytesServed"), m_statsBytesServed);
-        values.insert(QStringLiteral("devicePrefetchRecords"), m_statsPrefetchRecords);
-        values.insert(QStringLiteral("devicePrefetchWaitTotalMs"), m_statsWaitTotalMs);
-        values.insert(QStringLiteral("devicePrefetchWaitMaximumMs"), m_statsWaitMaximumMs);
-        values.insert(QStringLiteral("deviceDecryptTotalMs"), m_statsDecryptTotalMs);
-        values.insert(QStringLiteral("deviceDecryptMaximumMs"), m_statsDecryptMaximumMs);
-        values.insert(QStringLiteral("estimatedConsumptionBytesPerSecond"),
-                      static_cast<qint64>(m_estimatedConsumptionBps));
-        values.insert(QStringLiteral("targetReadAheadMs"), m_targetReadAheadMs);
-        const double estimatedConsumptionBps = m_estimatedConsumptionBps;
-        values.insert(QStringLiteral("estimatedDecryptBytesPerSecond"),
-                      m_statsDecryptTotalMs > 0
-                          ? (m_statsDecryptBytes * 1000 / m_statsDecryptTotalMs) : 0);
-        locker.unlock();
+        double estimatedConsumptionBps = 0.0;
+        {
+            // All scheduler, seek and statistics fields below are mutated
+            // under this mutex. Copy them together so the diagnostic snapshot
+            // cannot combine values from different scheduler updates.
+            QMutexLocker statsLocker(&m_statsMutex);
+            estimatedConsumptionBps = m_estimatedConsumptionBps;
+            values.insert(QStringLiteral("deviceReadCalls"), m_statsReadCalls);
+            values.insert(QStringLiteral("deviceCacheHits"), m_statsCacheHits);
+            values.insert(QStringLiteral("deviceCacheMisses"), m_statsCacheMisses);
+            values.insert(QStringLiteral("deviceBytesServed"), m_statsBytesServed);
+            values.insert(QStringLiteral("devicePrefetchRecords"), m_statsPrefetchRecords);
+            values.insert(QStringLiteral("devicePrefetchWaitTotalMs"), m_statsWaitTotalMs);
+            values.insert(QStringLiteral("devicePrefetchWaitMaximumMs"), m_statsWaitMaximumMs);
+            values.insert(QStringLiteral("deviceDecryptTotalMs"), m_statsDecryptTotalMs);
+            values.insert(QStringLiteral("deviceDecryptMaximumMs"), m_statsDecryptMaximumMs);
+            values.insert(QStringLiteral("prefetchWaitCount"), m_statsWaitCount);
+            values.insert(QStringLiteral("estimatedConsumptionBytesPerSecond"),
+                          static_cast<qint64>(estimatedConsumptionBps));
+            values.insert(QStringLiteral("estimatedDecryptBytesPerSecond"),
+                m_statsDecryptTotalMs > 0
+                    ? (m_statsDecryptBytes * 1000 / m_statsDecryptTotalMs) : 0);
+            values.insert(QStringLiteral("targetReadAheadMs"), m_targetReadAheadMs);
+            const int recoveryRemainingMs = m_seekActivityTimer.isValid()
+                ? qMax(0, m_seekRecoveryDurationMs -
+                         static_cast<int>(m_seekActivityTimer.elapsed())) : 0;
+            const int effectivePrefetchDepth = recoveryRemainingMs == 0
+                ? MaximumPrefetchedRecords : qBound(1, m_adaptivePrefetchDepth,
+                                                     MaximumPrefetchedRecords);
+            values.insert(QStringLiteral("seekRecoveryRemainingMs"), recoveryRemainingMs);
+            values.insert(QStringLiteral("seekDirection"),
+                          m_lastSeekDirection < 0 ? QStringLiteral("backward")
+                                                   : QStringLiteral("forward"));
+            values.insert(QStringLiteral("adaptivePrefetchDepth"), effectivePrefetchDepth);
+            values.insert(QStringLiteral("lastSeekDistanceBytes"), m_lastSeekDistanceBytes);
+            values.insert(QStringLiteral("lastSeekIntervalMs"), m_lastSeekIntervalMs);
+        }
         {
             QMutexLocker prefetchLocker(&m_prefetchMutex);
             qint64 readyBytes = 0;
@@ -196,20 +215,6 @@ public:
             values.insert(QStringLiteral("readyPrefetchRecords"),
                           m_prefetchedRecords.size());
         }
-        values.insert(QStringLiteral("prefetchWaitCount"), m_statsWaitCount);
-        const int recoveryRemainingMs = m_seekActivityTimer.isValid()
-            ? qMax(0, m_seekRecoveryDurationMs -
-                     static_cast<int>(m_seekActivityTimer.elapsed())) : 0;
-        const int effectivePrefetchDepth = recoveryRemainingMs == 0
-            ? MaximumPrefetchedRecords : qBound(1, m_adaptivePrefetchDepth,
-                                                 MaximumPrefetchedRecords);
-        values.insert(QStringLiteral("seekRecoveryRemainingMs"), recoveryRemainingMs);
-        values.insert(QStringLiteral("seekDirection"),
-                      m_lastSeekDirection < 0 ? QStringLiteral("backward")
-                                               : QStringLiteral("forward"));
-        values.insert(QStringLiteral("adaptivePrefetchDepth"), effectivePrefetchDepth);
-        values.insert(QStringLiteral("lastSeekDistanceBytes"), m_lastSeekDistanceBytes);
-        values.insert(QStringLiteral("lastSeekIntervalMs"), m_lastSeekIntervalMs);
         return values;
     }
 
@@ -250,6 +255,7 @@ public:
             int recoveryDurationMs = 500;
             {
                 QMutexLocker statsLocker(&m_statsMutex);
+                m_deferredReadError.clear();
                 if (m_seekActivityTimer.isValid())
                     seekIntervalMs = m_seekActivityTimer.elapsed();
 
@@ -319,15 +325,31 @@ protected:
         if (!destination || maximumSize <= 0)
             return 0;
 
+        QString deferredError;
+        {
+            QMutexLocker statsLocker(&m_statsMutex);
+            if (!m_deferredReadError.isEmpty()) {
+                deferredError = m_deferredReadError;
+                m_deferredReadError.clear();
+            }
+        }
+        if (!deferredError.isEmpty()) {
+            setErrorString(deferredError);
+            return -1;
+        }
+
         const qint64 current = pos();
-        ++m_readCallCount;
-        const bool traceRead = m_readCallCount <= 40 ||
-                               (m_readCallCount % 64) == 0;
+        quint64 readCall = 0;
+        {
+            QMutexLocker statsLocker(&m_statsMutex);
+            readCall = ++m_readCallCount;
+        }
+        const bool traceRead = readCall <= 40 || (readCall % 64) == 0;
         QElapsedTimer readTimer;
         readTimer.start();
         if (traceRead)
             qInfo() << "Stronghold video: QIODevice read request"
-                    << "call" << m_readCallCount
+                    << "call" << readCall
                     << "position" << current
                     << "requested" << maximumSize
                     << "remaining" << (m_plaintextSize - current)
@@ -335,7 +357,7 @@ protected:
         if (current >= m_plaintextSize) {
             if (traceRead)
                 qInfo() << "Stronghold video: QIODevice reached EOF"
-                        << "call" << m_readCallCount
+                        << "call" << readCall
                         << "position" << current;
             return 0;
         }
@@ -391,12 +413,21 @@ protected:
                 }
                 if (result != PrefetchResult::Ready || m_cache.size() != length) {
                     wipeCache();
-                    setErrorString(error.isEmpty()
+                    const QString readError = error.isEmpty()
                         ? QStringLiteral("Background authenticated video read was incomplete.")
-                        : error);
+                        : error;
                     qWarning() << "Stronghold video: background stream read failed"
                                << "offset" << absoluteOffset
-                               << "after copying" << copied << error;
+                               << "after copying" << copied << readError;
+                    if (copied > 0) {
+                        // Preserve bytes already written to the caller. Report
+                        // the terminal record error on the next read rather
+                        // than returning -1 after modifying its destination.
+                        QMutexLocker statsLocker(&m_statsMutex);
+                        m_deferredReadError = readError;
+                        break;
+                    }
+                    setErrorString(readError);
                     return -1;
                 }
                 m_hasActiveCache.store(true);
@@ -432,7 +463,7 @@ protected:
         }
         if (traceRead || copied != maximumSize)
             qInfo() << "Stronghold video: QIODevice read result"
-                    << "call" << m_readCallCount
+                    << "call" << readCall
                     << "position" << current
                     << "requested" << maximumSize
                     << "returned" << copied
@@ -912,6 +943,7 @@ private:
     qint64 m_cacheOffset = -1;
     std::atomic_bool m_hasActiveCache{false};
     quint64 m_readCallCount = 0;
+    QString m_deferredReadError;
     mutable QMutex m_statsMutex;
     quint64 m_statsReadCalls = 0;
     quint64 m_statsCacheHits = 0;
