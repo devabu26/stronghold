@@ -70,6 +70,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/sysinfo.h>
 
 #include <sodium.h>
 
@@ -115,6 +116,7 @@ public:
     {
         m_prefetchPool.setMaxThreadCount(4);
         m_prefetchPool.setExpiryTimeout(30000);
+        m_streamTimer.start();
         QString openError;
         m_playbackFile = m_storage.openPlaybackFile(
             m_key, m_fileId, m_plaintextSize, &openError);
@@ -157,6 +159,13 @@ public:
         values.insert(QStringLiteral("devicePrefetchWaitMaximumMs"), m_statsWaitMaximumMs);
         values.insert(QStringLiteral("deviceDecryptTotalMs"), m_statsDecryptTotalMs);
         values.insert(QStringLiteral("deviceDecryptMaximumMs"), m_statsDecryptMaximumMs);
+        values.insert(QStringLiteral("estimatedConsumptionBytesPerSecond"),
+                      m_streamTimer.elapsed() > 0
+                          ? (m_statsBytesServed * 1000 / m_streamTimer.elapsed()) : 0);
+        values.insert(QStringLiteral("estimatedDecryptBytesPerSecond"),
+                      m_statsDecryptTotalMs > 0
+                          ? (m_statsDecryptBytes * 1000 / m_statsDecryptTotalMs) : 0);
+        values.insert(QStringLiteral("prefetchWaitCount"), m_statsWaitCount);
         const int effectivePrefetchDepth =
             m_seekActivityTimer.isValid() &&
             m_seekActivityTimer.elapsed() >= 2500
@@ -400,13 +409,57 @@ private:
 
     int adaptivePrefetchDepth() const
     {
+        constexpr qint64 RecordBytes = 1024 * 1024;
         QMutexLocker statsLocker(&m_statsMutex);
-        // Once the seek burst has settled, restore the normal two-record
-        // window even if the last seek was a large jump.
+
+        // Estimate the consumer's byte rate from data actually handed to Qt,
+        // then size the queue to keep roughly 1.25 seconds of media available.
+        // If authenticated decryption is comparatively slow, hold a larger
+        // safety margin. This is recalculated whenever the queue is scheduled.
+        const qint64 elapsedMs = m_streamTimer.elapsed();
+        const double consumptionBps = elapsedMs > 0
+            ? (static_cast<double>(m_statsBytesServed) * 1000.0 / elapsedMs)
+            : 0.0;
+        const double decryptBps = m_statsDecryptTotalMs > 0
+            ? (static_cast<double>(m_statsDecryptBytes) * 1000.0 /
+               m_statsDecryptTotalMs) : 0.0;
+        double horizonSeconds = 1.25;
+        if (decryptBps > 0.0 && consumptionBps > 0.0 &&
+            decryptBps < consumptionBps * 1.5)
+            horizonSeconds = 2.0;
+
+        int target = consumptionBps > 0.0
+            ? static_cast<int>(std::ceil(consumptionBps * horizonSeconds /
+                                         static_cast<double>(RecordBytes))) + 1
+            : 2;
+        // Repeated blocking waits indicate that the current prediction is
+        // under-running, so add one record of authenticated headroom.
+        if (m_statsReadCalls > 0 &&
+            static_cast<double>(m_statsWaitCount) /
+                static_cast<double>(m_statsReadCalls) > 0.10)
+            ++target;
+
+        int memoryLimit = MaximumPrefetchedRecords;
+        struct sysinfo memoryInfo {};
+        if (::sysinfo(&memoryInfo) == 0) {
+            const quint64 availableBytes =
+                static_cast<quint64>(memoryInfo.freeram) * memoryInfo.mem_unit;
+            if (availableBytes < 256ULL * 1024ULL * 1024ULL)
+                memoryLimit = 1;
+            else if (availableBytes < 512ULL * 1024ULL * 1024ULL)
+                memoryLimit = 2;
+            else if (availableBytes < 1024ULL * 1024ULL * 1024ULL)
+                memoryLimit = 3;
+        }
+
+        // A recent seek overrides bitrate prediction: keep the queue small
+        // until navigation settles, then let the measured rate drive it again.
         if (m_seekActivityTimer.isValid() &&
-            m_seekActivityTimer.elapsed() >= 2500)
-            return MaximumPrefetchedRecords;
-        return qBound(1, m_adaptivePrefetchDepth, MaximumPrefetchedRecords);
+            m_seekActivityTimer.elapsed() < 2500)
+            target = qMin(target, 1);
+        m_adaptivePrefetchDepth = qBound(1, target,
+                                         qMin(MaximumPrefetchedRecords, memoryLimit));
+        return m_adaptivePrefetchDepth;
     }
 
     void schedulePrefetchAhead(qint64 firstOffset)
@@ -467,7 +520,8 @@ private:
                     QMutexLocker statsLocker(&m_statsMutex);
                     if (ok) {
                         ++m_statsPrefetchRecords;
-                        m_statsDecryptTotalMs += elapsed;
+                        m_statsDecryptBytes += length;
+                        m_statsDecryptTotalMs += qMax<qint64>(1, elapsed);
                         m_statsDecryptMaximumMs =
                             qMax(m_statsDecryptMaximumMs, elapsed);
                     }
@@ -547,6 +601,7 @@ private:
             locker.unlock();
             {
                 QMutexLocker statsLocker(&m_statsMutex);
+                ++m_statsWaitCount;
                 m_statsWaitTotalMs += elapsed;
                 m_statsWaitMaximumMs = qMax(m_statsWaitMaximumMs, elapsed);
             }
@@ -607,6 +662,8 @@ private:
     quint64 m_statsCacheMisses = 0;
     quint64 m_statsBytesServed = 0;
     quint64 m_statsPrefetchRecords = 0;
+    quint64 m_statsWaitCount = 0;
+    qint64 m_statsDecryptBytes = 0;
     qint64 m_statsWaitTotalMs = 0;
     qint64 m_statsWaitMaximumMs = 0;
     qint64 m_statsDecryptTotalMs = 0;
@@ -616,6 +673,7 @@ private:
     qint64 m_lastSeekDistanceBytes = 0;
     qint64 m_lastSeekIntervalMs = -1;
     QElapsedTimer m_seekActivityTimer;
+    QElapsedTimer m_streamTimer;
 };
 
 
@@ -4141,19 +4199,30 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         return;
     }
 
-    // Adapt the bounded read-ahead window to actual socket consumption.
-    // A congested socket contracts toward one record; sustained draining below
-    // the low watermark grows it gradually back to two records (2 MiB).
-    if (queuedAtPump >= HighWaterBytes) {
-        it->adaptivePrefetchRecords =
-            qMax(1, it->adaptivePrefetchRecords - 1);
-        it->lastPrefetchAdjustmentMs = pumpStartedMs;
-        it->bytesWrittenAtLastPrefetchAdjustment = it->bytesWritten;
-    } else if (queuedAtPump <= LowWaterBytes &&
-               it->bytesWritten > it->bytesWrittenAtLastPrefetchAdjustment &&
-               pumpStartedMs - it->lastPrefetchAdjustmentMs >= 500) {
-        it->adaptivePrefetchRecords =
-            qMin(MaximumPrefetchRecords, it->adaptivePrefetchRecords + 1);
+    // Predict the next playback window from the consumer's observed byte rate
+    // and the time authenticated decryption has taken so far. The per-client
+    // plaintext budget remains capped at four 1 MiB records.
+    if (pumpStartedMs - it->lastPrefetchAdjustmentMs >= 500) {
+        const double consumptionBps = pumpStartedMs > 0
+            ? (static_cast<double>(it->bytesWritten) * 1000.0 / pumpStartedMs)
+            : 0.0;
+        const double decryptBps = it->decryptTimeMs > 0
+            ? (static_cast<double>(it->decryptBytes) * 1000.0 /
+               it->decryptTimeMs) : 0.0;
+        double horizonSeconds = 1.25;
+        if (decryptBps > 0.0 && consumptionBps > 0.0 &&
+            decryptBps < consumptionBps * 1.5)
+            horizonSeconds = 2.0;
+        const int predictedRecords = consumptionBps > 0.0
+            ? static_cast<int>(std::ceil(consumptionBps * horizonSeconds /
+                                         static_cast<double>(RecordBytes))) + 1
+            : 2;
+        const int memoryLimit = it->cachedPlaintextBytes >= 4 * RecordBytes
+            ? 1 : (it->cachedPlaintextBytes >= 3 * RecordBytes ? 2 : 4);
+        it->adaptivePrefetchRecords = qBound(1,
+            queuedAtPump >= HighWaterBytes ? predictedRecords - 1
+                                           : predictedRecords,
+            qMin(MaximumPrefetchRecords, memoryLimit));
         it->lastPrefetchAdjustmentMs = pumpStartedMs;
         it->bytesWrittenAtLastPrefetchAdjustment = it->bytesWritten;
     }
@@ -4345,7 +4414,8 @@ void VaultManager::finishPlaybackRange(
         it->readyRanges.contains(requestedOffset))
         return;
 
-    it->decryptTimeMs += plaintext->elapsedMs;
+    it->decryptTimeMs += qMax<qint64>(1, plaintext->elapsedMs);
+    it->decryptBytes += plaintext->bytes.size();
     it->decryptMaxMs = qMax(it->decryptMaxMs, plaintext->elapsedMs);
     ++it->decryptCalls;
     it->cachedPlaintextBytes += plaintext->bytes.size();
