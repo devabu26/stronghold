@@ -376,7 +376,7 @@ protected:
                 m_cacheOffset >= 0 && absoluteOffset >= m_cacheOffset &&
                 absoluteOffset < m_cacheOffset + m_cache.size();
             if (!cacheContainsOffset) {
-                rememberCurrentCache();
+                rememberCurrentCache(absoluteOffset);
                 wipeCache();
                 {
                     QMutexLocker statsLocker(&m_statsMutex);
@@ -881,11 +881,28 @@ private:
         m_recentRecordOrder.clear();
     }
 
-    void rememberCurrentCache()
+    void rememberCurrentCache(qint64 upcomingOffset)
     {
         QMutexLocker cacheLocker(&m_prefetchMutex);
         if (m_cacheOffset < 0 || m_cache.isEmpty())
             return;
+
+        // Retain a decrypted record only when it is close to the record the
+        // current read is moving into. A seek can occur after the seek-time
+        // recent-cache pruning, so deciding retention here avoids reintroducing
+        // a distant pre-seek record after that pruning has completed.
+        constexpr qint64 RecordBytes = 1024 * 1024;
+        const qint64 upcomingRecord =
+            (upcomingOffset / RecordBytes) * RecordBytes;
+        if (qAbs(m_cacheOffset - upcomingRecord) > 2 * RecordBytes) {
+            sodium_memzero(m_cache.data(),
+                           static_cast<size_t>(m_cache.size()));
+            m_cache.clear();
+            m_cacheOffset = -1;
+            m_hasActiveCache.store(false);
+            return;
+        }
+
         auto existing = m_recentRecords.find(m_cacheOffset);
         if (existing != m_recentRecords.end()) {
             if (!existing.value().isEmpty())
@@ -1712,37 +1729,6 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
     m_playbackPlayer = new QMediaPlayer(
         this, QMediaPlayer::Flags(QMediaPlayer::StreamPlayback) |
             QMediaPlayer::Flags(QMediaPlayer::VideoSurface));
-    // If the MediaHub service rejects the stream at runtime, detach it before
-    // retrying through the existing authenticated loopback HTTP implementation.
-    connect(m_playbackPlayer,
-            QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error),
-            this, [this](QMediaPlayer::Error error) {
-        qWarning() << "Stronghold video: media backend error"
-                   << "error" << static_cast<int>(error)
-                   << "error string" << m_playbackPlayer->errorString()
-                   << "media status" << m_playbackPlayer->mediaStatus()
-                   << "state" << m_playbackPlayer->state()
-                   << "position" << m_playbackPlayer->position()
-                   << "duration" << m_playbackPlayer->duration()
-                   << "HTTP fallback active" << m_playbackHttpFallbackActive
-                   << "stream device active" << (m_playbackStreamDevice != nullptr);
-        if (!m_playbackStreamDevice || m_playbackHttpFallbackActive ||
-            m_playbackHttpUrl.isEmpty() || m_activePlaybackFileId.isEmpty())
-            return;
-        qWarning() << "Stronghold video: QIODevice stream failed; falling back to HTTP";
-        m_playbackPlayer->stop();
-        m_playbackPlayer->setMedia(QMediaContent());
-        delete m_playbackStreamDevice;
-        m_playbackStreamDevice = nullptr;
-        m_playbackHttpFallbackActive = true;
-        if (!m_playbackUsingHttpFallback) {
-            m_playbackUsingHttpFallback = true;
-            emit playbackTransportChanged();
-            emit playbackDiagnosticsChanged();
-        }
-        m_playbackPlayer->setMedia(QMediaContent(m_playbackHttpUrl));
-        m_playbackPlayer->play();
-    });
     // Give QML VideoOutput the documented QObject/mediaObject source interface.
     m_playbackVideoSource = new VideoOutputSource(m_playbackPlayer, this);
     // MediaHub needs a normal URL source. This server is bound exclusively to
