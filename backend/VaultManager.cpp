@@ -4553,21 +4553,19 @@ void VaultManager::attachPlaybackPresentationDiagnostics()
 
             const qint64 ptsUs =
                 m_playbackLatestDecodedPtsUs.load(std::memory_order_relaxed);
-            if (ptsUs >= 0) {
-                const qint64 previousPtsUs =
-                    m_playbackPresentationLastPtsUs.exchange(
-                        ptsUs, std::memory_order_relaxed);
-                if (previousPtsUs >= 0) {
-                    if (ptsUs == previousPtsUs)
-                        m_playbackPresentationPtsRepeatCount.fetch_add(
-                            1, std::memory_order_relaxed);
-                    else if (ptsUs > previousPtsUs)
-                        m_playbackPresentationPtsAdvanceCount.fetch_add(
-                            1, std::memory_order_relaxed);
-                    else
-                        m_playbackPresentationPtsReverseCount.fetch_add(
-                            1, std::memory_order_relaxed);
-                }
+            const qint64 previousPtsUs =
+                m_playbackPresentationLastPtsUs.exchange(
+                    ptsUs, std::memory_order_relaxed);
+            if (ptsUs >= 0 && previousPtsUs >= 0) {
+                if (ptsUs == previousPtsUs)
+                    m_playbackPresentationPtsRepeatCount.fetch_add(
+                        1, std::memory_order_relaxed);
+                else if (ptsUs > previousPtsUs)
+                    m_playbackPresentationPtsAdvanceCount.fetch_add(
+                        1, std::memory_order_relaxed);
+                else
+                    m_playbackPresentationPtsReverseCount.fetch_add(
+                        1, std::memory_order_relaxed);
             }
             m_playbackPresentationSwapCount.fetch_add(
                 1, std::memory_order_relaxed);
