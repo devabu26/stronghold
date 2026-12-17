@@ -153,27 +153,6 @@ MainView {
         onTriggered: root.errorNotificationText = ""
     }
 
-    // Wait until the full-screen VideoOutput has become visible and
-    // attached its native video surface before asking MediaHub to play.
-    Timer {
-        id: videoPlaybackStartTimer
-        interval: 150
-        repeat: false
-        onTriggered: {
-            var fileId = root.pendingVideoStartFileId
-            root.pendingVideoStartFileId = ""
-            if (fileId.length === 0 || !videoViewer.opened)
-                return
-            if (!VaultManager.startVideoPlayback(fileId)) {
-                videoViewer.opened = false
-                videoViewer.fileName = ""
-                root.activeVideoFileId = ""
-                root.showImportMessage(VaultManager.lastError.length > 0
-                        ? VaultManager.lastError : i18n.tr("Could not play this video."))
-            }
-        }
-    }
-
     // Reattach the preview VideoOutput after the full-screen viewer has
     // closed. The close callback runs before Qt Quick has necessarily applied
     // the visibility binding that restores the preview player's surface.
@@ -283,11 +262,9 @@ MainView {
         pendingVideoStartFileId = fileId
         videoViewer.fileName = fileName
         videoViewer.opened = true
-        videoPlaybackStartTimer.restart()
     }
 
     function closeVideoViewer() {
-        videoPlaybackStartTimer.stop()
         pendingVideoStartFileId = ""
         videoViewer.opened = false
         videoViewer.fileName = ""
@@ -2469,6 +2446,27 @@ MainView {
         anchors.fill: parent
         z: 1001
         onCloseRequested: root.closeVideoViewer()
+        onPlaybackSurfaceVisible: {
+            var fileId = root.pendingVideoStartFileId
+            if (fileId.length === 0 || !videoViewer.opened)
+                return
+            root.pendingVideoStartFileId = ""
+            VaultManager.startVideoPlaybackWhenSurfaceReady(fileId)
+        }
+    }
+
+    Connections {
+        target: VaultManager
+        onVideoPlaybackStartFailed: {
+            if (fileId !== root.activeVideoFileId)
+                return
+            videoViewer.opened = false
+            videoViewer.fileName = ""
+            root.activeVideoFileId = ""
+            root.pendingVideoStartFileId = ""
+            root.showImportMessage(message.length > 0
+                    ? message : i18n.tr("Could not play this video."))
+        }
     }
 
     // Keep the preview player's VideoOutput attached to a real, on-window
@@ -2487,9 +2485,21 @@ MainView {
         Component.onCompleted: console.log(
             "Stronghold preview UI: VideoOutput created; source =", source,
             "visible =", visible, "size =", width, "x", height)
-        onVisibleChanged: console.log(
-            "Stronghold preview UI: VideoOutput visible =", visible,
-            "size =", width, "x", height)
+        onVisibleChanged: {
+            VaultManager.recordVideoSurfaceEvent("preview", "visible",
+                                                  visible, width, height,
+                                                  window !== null)
+            console.log("Stronghold preview UI: VideoOutput visible =", visible,
+                        "size =", width, "x", height)
+        }
+        onSourceChanged: VaultManager.recordVideoSurfaceEvent(
+            "preview", "source", visible, width, height, window !== null)
+        onWidthChanged: VaultManager.recordVideoSurfaceEvent(
+            "preview", "width", visible, width, height, window !== null)
+        onHeightChanged: VaultManager.recordVideoSurfaceEvent(
+            "preview", "height", visible, width, height, window !== null)
+        onWindowChanged: VaultManager.recordVideoSurfaceEvent(
+            "preview", "window", visible, width, height, window !== null)
     }
 
     Components.PdfViewer {
