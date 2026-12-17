@@ -30,7 +30,9 @@
 #include <QWaitCondition>
 #include <QRunnable>
 #include <QMetaObject>
-#include <QPointer>\n#include <QGuiApplication>\n#include <QQuickWindow>
+#include <QPointer>
+#include <QGuiApplication>
+#include <QQuickWindow>
 #include <QImage>
 #include <QImageReader>
 #include <QFile>
