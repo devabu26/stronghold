@@ -4742,8 +4742,8 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
             ? 10 : speculativePriority;
         m_playbackReader.readRange(
             m_activeVaultPath, sourceFileId, sourcePlaintextSize, requestedOffset,
-            chunkSize, generation, socket, std::move(workerKey),
-            std::move(completion), readPriority);
+            chunkSize, generation, socket, it->cancellation,
+            std::move(workerKey), std::move(completion), readPriority);
     }
 }
 
