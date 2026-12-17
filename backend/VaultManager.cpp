@@ -648,7 +648,9 @@ private:
         return m_adaptivePrefetchDepth;
     }
 
-    void schedulePrefetchAhead(qint64 firstOffset, quint64 expectedGeneration)
+    void schedulePrefetchAhead(
+        qint64 firstOffset,
+        quint64 expectedGeneration = std::numeric_limits<quint64>::max())
     {
         constexpr qint64 RecordBytes = 1024 * 1024;
         const int depth = adaptivePrefetchDepth();
