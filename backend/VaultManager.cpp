@@ -1688,7 +1688,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             this, [this](QTcpSocket *socket, qint64 bytes) {
         auto client = m_playbackServer->clients().find(socket);
         if (client != m_playbackServer->clients().end()) {
-            client->bytesWritten += bytes;
+            client->socketBytesDrained += bytes;
             ++client->bytesWrittenSignalCount;
             client->bytesWrittenSignalBytes += bytes;
             client->bytesWrittenSignalMaxBytes =
@@ -1709,7 +1709,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             if (elapsed - client->lastReportMs >= 1000) {
                 const qint64 interval = elapsed - client->lastReportMs;
                 const qint64 intervalBytes =
-                    client->bytesWritten - client->lastReportedBytes;
+                    client->socketBytesDrained - client->lastReportedSocketBytesDrained;
                 qInfo() << "Stronghold video: stream throughput"
                         << (intervalBytes * 1000 / qMax<qint64>(1, interval))
                         << "bytes/s; queued" << socket->bytesToWrite()
@@ -1746,7 +1746,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
                             ? client->dataWriteGapTotalMs / client->dataWriteGapCount : 0)
                         << client->dataWriteGapMaxMs
                         << "samples" << client->dataWriteGapCount;
-                client->lastReportedBytes = client->bytesWritten;
+                client->lastReportedSocketBytesDrained = client->socketBytesDrained;
                 client->lastReportMs = elapsed;
                 client->bytesWrittenSignalCount = 0;
                 client->bytesWrittenSignalBytes = 0;
@@ -1783,7 +1783,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             qInfo() << "Stronghold video: HTTP disconnect"
                     << "offset" << client->offset
                     << "remaining" << client->remaining
-                    << "Qt bytesWritten" << client->bytesWritten
+                    << "Qt bytesWritten" << client->socketBytesDrained
                     << "socket state/error" << socket->state()
                     << socket->errorString();
         }
@@ -4445,12 +4445,12 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     const qint64 sampleElapsedMs = pumpStartedMs - it->lastRateSampleMs;
     if (it->lastRateSampleMs == 0) {
         it->lastRateSampleMs = pumpStartedMs;
-        it->lastRateSampleBytesWritten = it->bytesWritten;
+        it->lastRateSampleSocketBytesDrained = it->socketBytesDrained;
         it->lastRateSampleDecryptBytes = it->decryptBytes;
         it->lastRateSampleDecryptTimeMs = it->totalDecryptTimeMs;
     } else if (sampleElapsedMs >= 250) {
         const qint64 consumedBytes = qMax<qint64>(
-            0, it->bytesWritten - it->lastRateSampleBytesWritten);
+            0, it->socketBytesDrained - it->lastRateSampleSocketBytesDrained);
         const qint64 decryptedBytes = qMax<qint64>(
             0, it->decryptBytes - it->lastRateSampleDecryptBytes);
         const qint64 decryptElapsedMs = qMax<qint64>(
@@ -4462,7 +4462,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
                   static_cast<double>(decryptElapsedMs)
             : 0.0;
         it->lastRateSampleMs = pumpStartedMs;
-        it->lastRateSampleBytesWritten = it->bytesWritten;
+        it->lastRateSampleSocketBytesDrained = it->socketBytesDrained;
         it->lastRateSampleDecryptBytes = it->decryptBytes;
         it->lastRateSampleDecryptTimeMs = it->totalDecryptTimeMs;
     }
@@ -4607,7 +4607,7 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         // the client still needs; this matters when several ranges are queued
         // and a seek or slow decrypt leaves work waiting for a worker.
         const bool firstDemandedRange =
-            it->bytesWritten == 0 && it->pendingReadOffsets.size() == 1 &&
+            it->socketBytesDrained == 0 && it->pendingReadOffsets.size() == 1 &&
             it->readyRanges.isEmpty();
         const qint64 distanceRecords = qMax<qint64>(
             0, (requestedOffset - it->offset) / RecordBytes);
