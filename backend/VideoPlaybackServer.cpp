@@ -43,12 +43,33 @@ void VideoPlaybackServer::acceptPendingConnections()
         socket->setReadBufferSize(16384);
         ClientState clientState;
         clientState.transferTimer.start();
+        clientState.responseInactivityTimer = new QTimer(socket);
+        clientState.responseInactivityTimer->setSingleShot(true);
+        clientState.responseInactivityTimer->setInterval(30000);
+        connect(clientState.responseInactivityTimer, &QTimer::timeout,
+                this, [this, socket]() {
+            const auto client = m_clients.constFind(socket);
+            if (client == m_clients.constEnd() || !client->headersSent)
+                return;
+            if (client->remaining <= 0 && socket->bytesToWrite() <= 0)
+                return;
+            qWarning() << "Stronghold video: aborting stalled HTTP response"
+                       << "remaining" << client->remaining
+                       << "queued" << socket->bytesToWrite();
+            socket->abort();
+        });
         m_clients.insert(socket, clientState);
 
         connect(socket, &QTcpSocket::readyRead, this,
                 [this, socket]() { emit clientReadyRead(socket); });
         connect(socket, &QTcpSocket::bytesWritten, this,
                 [this, socket](qint64 bytes) {
+            const auto client = m_clients.find(socket);
+            if (client != m_clients.end() &&
+                client->responseInactivityTimer && client->headersSent &&
+                (client->remaining > 0 || socket->bytesToWrite() > 0)) {
+                client->responseInactivityTimer->start();
+            }
             emit clientBytesWritten(socket, bytes);
         });
         connect(socket, &QTcpSocket::disconnected, this, [this, socket]() {
@@ -206,6 +227,11 @@ void VideoPlaybackServer::processRequest(
     socket->write(response);
 
     it->headersSent = true;
+    // Once response headers are sent, require observable socket progress.
+    // The timer is refreshed by bytesWritten and does not count a paused
+    // decoder as stalled while it is still draining already-queued data.
+    if (it->responseInactivityTimer && requestParts.at(0) != "HEAD")
+        it->responseInactivityTimer->start();
     it->offset = firstByte;
     it->remaining = requestParts.at(0) == "HEAD" ? 0 : contentLength;
     it->nextReadOffset = firstByte;
