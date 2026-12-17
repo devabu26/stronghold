@@ -115,7 +115,10 @@ public:
           m_vaultPath(vaultPath)
     {
         m_prefetchPool.setMaxThreadCount(4);
-        m_prefetchPool.setExpiryTimeout(30000);
+        // Keep playback workers alive for the lifetime of this stream. The
+        // first record after a 30-second idle period should not pay the cost
+        // of recreating worker threads during playback.
+        m_prefetchPool.setExpiryTimeout(-1);
         m_streamTimer.start();
         m_rateSampleTimer.start();
         QString openError;
