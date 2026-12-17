@@ -8,7 +8,6 @@
 #include "CryptoManager.h"
 
 #include <QByteArray>
-#include <QFile>
 #include <QList>
 #include <QMutex>
 #include <QString>
@@ -112,11 +111,12 @@ public:
 
     private:
         friend class VaultStorage;
-        PlaybackFile(const QString &path, const QString &fileId, qint64 plaintextSize);
-        QFile m_file;
+        PlaybackFile(int fileDescriptor, qint64 encryptedSize,
+                     const QString &fileId, qint64 plaintextSize);
+        int m_fileDescriptor = -1;
+        qint64 m_encryptedSize = 0;
         QString m_fileId;
         qint64 m_plaintextSize = 0;
-        QMutex m_mutex;
     };
 
     std::unique_ptr<PlaybackFile> openPlaybackFile(
