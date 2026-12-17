@@ -25,10 +25,17 @@ Item {
     signal playbackSurfaceVisible()
     property bool playbackSurfaceReadyNotified: false
 
+    // Track window attachment on the containing Qt Quick Item. The Qt 5
+    // Multimedia 5.0 VideoOutput type does not expose onWindowChanged.
+    onWindowChanged: {
+        root.recordPlaybackSurfaceEvent("window")
+        Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
+    }
+
     function notifyPlaybackSurfaceVisible() {
         if (!root.opened || root.playbackSurfaceReadyNotified ||
                 !videoOutput.visible || videoOutput.width <= 0 ||
-                videoOutput.height <= 0 || videoOutput.window === null)
+                videoOutput.height <= 0 || root.window === null)
             return
         root.playbackSurfaceReadyNotified = true
         root.playbackSurfaceVisible()
@@ -37,7 +44,7 @@ Item {
     function recordPlaybackSurfaceEvent(event) {
         VaultManager.recordVideoSurfaceEvent("playback", event,
             videoOutput.visible, videoOutput.width, videoOutput.height,
-            videoOutput.window !== null)
+            root.window !== null)
     }
 
     Timer {
@@ -146,10 +153,6 @@ Item {
             }
             onHeightChanged: {
                 root.recordPlaybackSurfaceEvent("height")
-                Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
-            }
-            onWindowChanged: {
-                root.recordPlaybackSurfaceEvent("window")
                 Qt.callLater(function() { root.notifyPlaybackSurfaceVisible() })
             }
         }
