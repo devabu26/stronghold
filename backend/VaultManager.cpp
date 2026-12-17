@@ -401,7 +401,7 @@ protected:
                 m_cacheOffset >= 0 && absoluteOffset >= m_cacheOffset &&
                 absoluteOffset < m_cacheOffset + m_cache.size();
             if (!cacheContainsOffset) {
-                rememberCurrentCache(absoluteOffset);
+                rememberCurrentCache(absoluteOffset, readGeneration);
                 wipeCache();
                 {
                     QMutexLocker statsLocker(&m_statsMutex);
@@ -933,10 +933,15 @@ private:
         m_recentRecordOrder.clear();
     }
 
-    void rememberCurrentCache(qint64 upcomingOffset)
+    void rememberCurrentCache(qint64 upcomingOffset,
+                               quint64 expectedGeneration)
     {
         QMutexLocker cacheLocker(&m_prefetchMutex);
-        if (m_cacheOffset < 0 || m_cache.isEmpty())
+        // A seek may have pruned recent plaintext after readData() checked
+        // its generation but before this cache transition. Never let that
+        // superseded read reinsert its old record after the seek-time prune.
+        if (m_prefetchGeneration != expectedGeneration ||
+            m_cacheOffset < 0 || m_cache.isEmpty())
             return;
 
         // Retain a decrypted record only when it is close to the record the
