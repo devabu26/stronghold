@@ -8,6 +8,9 @@
 #include "CryptoManager.h"
 
 #include <QByteArray>
+#include <QHash>
+#include <QList>
+#include <QMutex>
 #include <QThreadPool>
 #include <QTcpSocket>
 #include <QString>
@@ -43,9 +46,21 @@ public:
                    quint64 generation, QTcpSocket *socket,
                    std::shared_ptr<std::atomic_bool> cancellation, SecureKey key,
                    Completion completion, int priority = 0);
+    // Mark a client obsolete and remove its not-yet-started tasks from the
+    // pools. Running authenticated reads observe the same cancellation token.
+    void cancel(const std::shared_ptr<std::atomic_bool> &cancellation);
     void waitForDone();
 
 private:
+    struct QueuedTask {
+        QRunnable *task = nullptr;
+        QThreadPool *pool = nullptr;
+    };
+    void taskStarted(const std::shared_ptr<std::atomic_bool> &cancellation,
+                     QRunnable *task);
+
+    QMutex m_taskMutex;
+    QHash<const std::atomic_bool *, QList<QueuedTask>> m_queuedTasks;
     QThreadPool m_workers;
     QThreadPool m_urgentWorkers;
 };

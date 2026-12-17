@@ -285,6 +285,7 @@ private:
     void pumpPlaybackClient(QTcpSocket *socket);
     void drainPlaybackClient(QTcpSocket *socket);
     void finishPlaybackRange(QTcpSocket *socket, quint64 generation,
+                             const std::shared_ptr<std::atomic_bool> &clientCancellation,
                              qint64 requestedOffset,
                              const std::shared_ptr<PlaybackPlaintext> &plaintext,
                              const QString &error);

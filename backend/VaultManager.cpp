@@ -1918,6 +1918,7 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             this, [this](QTcpSocket *socket) {
         const auto client = m_playbackServer->clients().constFind(socket);
         if (client != m_playbackServer->clients().constEnd()) {
+            m_playbackReader.cancel(client->cancellation);
             qInfo() << "Stronghold video: HTTP disconnect"
                     << "offset" << client->offset
                     << "remaining" << client->remaining
@@ -2781,6 +2782,7 @@ QVariantMap VaultManager::playbackDiagnostics() const
     values.insert(QStringLiteral("bufferPercent"), m_playbackBufferPercent); // legacy alias
 
     qint64 readyPlaintextBytes = 0;
+    qint64 contiguousReadyPlaintextBytes = 0;
     qint64 socketQueuedBytes = 0;
     int pendingReadRecords = 0;
     int readyReadRecords = 0;
@@ -2794,6 +2796,24 @@ QVariantMap VaultManager::playbackDiagnostics() const
                 continue;
             httpClientActive = true;
             readyPlaintextBytes += client.cachedPlaintextBytes;
+            // Only ranges contiguous with the next response byte can be
+            // drained immediately. Total cached plaintext may include
+            // out-of-order completions and is not an equivalent runway.
+            qint64 contiguousCursor =
+                client.offset - client.readyRangeBytesSent;
+            while (true) {
+                const auto ready = client.readyRanges.constFind(contiguousCursor);
+                if (ready == client.readyRanges.constEnd() || !ready.value())
+                    break;
+                const qint64 rangeBytes = ready.value()->bytes.size();
+                const qint64 alreadySent =
+                    contiguousCursor == client.offset - client.readyRangeBytesSent
+                        ? client.readyRangeBytesSent : 0;
+                if (rangeBytes <= alreadySent)
+                    break;
+                contiguousReadyPlaintextBytes += rangeBytes - alreadySent;
+                contiguousCursor += rangeBytes;
+            }
             pendingReadRecords += client.pendingReadOffsets.size();
             readyReadRecords += client.readyRanges.size();
             prefetchTargetRecords = qMax(prefetchTargetRecords,
@@ -2808,6 +2828,8 @@ QVariantMap VaultManager::playbackDiagnostics() const
                   readAheadMetricsAvailable);
     values.insert(QStringLiteral("readAheadBytes"),
                   readAheadMetricsAvailable ? readyPlaintextBytes : -1);
+    values.insert(QStringLiteral("readAheadContiguousBytes"),
+                  readAheadMetricsAvailable ? contiguousReadyPlaintextBytes : -1);
     values.insert(QStringLiteral("readAheadPendingRecords"),
                   readAheadMetricsAvailable ? pendingReadRecords : -1);
     values.insert(QStringLiteral("readAheadReadyRecords"),
@@ -4564,9 +4586,14 @@ void VaultManager::clearVideoPlayback()
     }
     m_playbackHttpRequestSeen = false;
 
-    // Stop the private endpoint and wipe all per-client cached plaintext.
-    if (m_playbackServer)
+    // Cancel queued range tasks before the server drops its client states.
+    // Running tasks observe the token and wipe any plaintext they finish with.
+    if (m_playbackServer) {
+        for (auto it = m_playbackServer->clients().cbegin();
+             it != m_playbackServer->clients().cend(); ++it)
+            m_playbackReader.cancel(it->cancellation);
         m_playbackServer->stop();
+    }
 
     if (!m_playbackToken.isEmpty())
         sodium_memzero(m_playbackToken.data(),
@@ -4801,17 +4828,20 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         it->nextReadRemaining -= chunkSize;
 
         QPointer<VaultManager> manager(this);
-        auto completion = [manager](QTcpSocket *target, quint64 jobGeneration,
+        const auto clientCancellation = it->cancellation;
+        auto completion = [manager, clientCancellation](
+                                    QTcpSocket *target, quint64 jobGeneration,
                                     qint64 offset,
                                     const std::shared_ptr<PlaybackPlaintext> &plaintext,
                                     const QString &error) {
             if (!manager)
                 return;
             QMetaObject::invokeMethod(manager.data(),
-                [manager, target, jobGeneration, offset, plaintext, error]() {
+                [manager, clientCancellation, target, jobGeneration, offset,
+                 plaintext, error]() {
                     if (manager)
-                        manager->finishPlaybackRange(target, jobGeneration, offset,
-                                                     plaintext, error);
+                        manager->finishPlaybackRange(target, jobGeneration,
+                            clientCancellation, offset, plaintext, error);
                 }, Qt::QueuedConnection);
         };
 
@@ -4903,13 +4933,17 @@ void VaultManager::drainPlaybackClient(QTcpSocket *socket)
 }
 
 void VaultManager::finishPlaybackRange(
-    QTcpSocket *socket, quint64 generation, qint64 requestedOffset,
+    QTcpSocket *socket, quint64 generation,
+    const std::shared_ptr<std::atomic_bool> &clientCancellation,
+    qint64 requestedOffset,
     const std::shared_ptr<PlaybackPlaintext> &plaintext, const QString &error)
 {
-    if (generation != m_playbackGeneration)
+    if (generation != m_playbackGeneration || !clientCancellation ||
+        clientCancellation->load(std::memory_order_acquire))
         return;
     auto it = m_playbackServer->clients().find(socket);
-    if (it == m_playbackServer->clients().end())
+    if (it == m_playbackServer->clients().end() ||
+        it->cancellation != clientCancellation)
         return;
     it->pendingReadOffsets.remove(requestedOffset);
 
