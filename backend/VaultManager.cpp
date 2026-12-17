@@ -340,12 +340,18 @@ protected:
             return 0;
         }
 
-        // SHS2 authenticates 1 MiB records independently. A media demuxer
-        // may request data spanning several records; satisfy that request
-        // in one readData() call. The current record plus at most six
-        // prefetched records are retained in plaintext at any time.
+        // SHS2 authenticates 1 MiB records independently. Never make one
+        // QIODevice read wait for multiple record decryptions: return the
+        // available bytes up to this record boundary and let the next read
+        // consume the already-running read-ahead task. Positive short reads
+        // are valid for QIODevice and avoid serial waits on large demuxer reads.
         constexpr qint64 RecordBytes = 1024 * 1024;
-        const qint64 wanted = qMin(maximumSize, m_plaintextSize - current);
+        const qint64 recordOffset = (current / RecordBytes) * RecordBytes;
+        const qint64 bytesToRecordBoundary =
+            recordOffset + RecordBytes - current;
+        const qint64 wanted = qMin(
+            qMin(maximumSize, m_plaintextSize - current),
+            bytesToRecordBoundary);
         qint64 copied = 0;
         while (copied < wanted) {
             const qint64 absoluteOffset = current + copied;
