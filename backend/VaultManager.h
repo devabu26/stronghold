@@ -290,6 +290,7 @@ private:
                             bool persistThumbnail = true);
     void cancelVideoPreviews();
     void clearVideoPlayback();
+    void createPlaybackProbe();
     void attachPlaybackPresentationDiagnostics();
     void detachPlaybackPresentationDiagnostics();
     void startPlaybackHttpFallback();
