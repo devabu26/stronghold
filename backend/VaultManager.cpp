@@ -148,6 +148,7 @@ public:
         m_requiredReadPool.waitForDone();
         m_prefetchPool.waitForDone();
         wipeCache();
+        wipeRecentRecords();
         QMutexLocker locker(&m_prefetchMutex);
         wipePrefetchedLocked();
     }
@@ -525,7 +526,8 @@ private:
 
         QMutexLocker locker(&m_prefetchMutex);
         const quint64 generation = m_prefetchGeneration;
-        if (m_prefetchedRecords.contains(offset))
+        if (m_prefetchedRecords.contains(offset) ||
+            m_recentRecords.contains(offset))
             return;
         // Keep speculative read-ahead bounded, but never reject the
         // record the media backend is actively waiting for. Promote an
@@ -718,6 +720,18 @@ private:
         }
 
         return PrefetchResult::Failed;
+    }
+
+    void wipeRecentRecords()
+    {
+        for (auto it = m_recentRecords.begin();
+             it != m_recentRecords.end(); ++it) {
+            if (!it.value().isEmpty())
+                sodium_memzero(it.value().data(),
+                               static_cast<size_t>(it.value().size()));
+        }
+        m_recentRecords.clear();
+        m_recentRecordOrder.clear();
     }
 
     void rememberCurrentCache()
