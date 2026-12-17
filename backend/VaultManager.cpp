@@ -186,8 +186,8 @@ public:
                 if (it.value())
                     readyBytes += it.value()->size();
             }
-            values.insert(QStringLiteral("readyPrefetchBytes"), readyBytes);
-            values.insert(QStringLiteral("readyPrefetchDurationMs"),
+            values.insert(QStringLiteral("aggregateReadyPrefetchBytes"), readyBytes);
+            values.insert(QStringLiteral("aggregateReadyPrefetchDurationMs"),
                 estimatedConsumptionBps > 0.0
                     ? static_cast<qint64>(readyBytes * 1000.0 /
                                           estimatedConsumptionBps) : 0);
