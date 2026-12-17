@@ -14,6 +14,7 @@
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <atomic>
 #include <memory>
 
 namespace Stronghold {
@@ -64,6 +65,9 @@ struct ClientState {
     QSet<qint64> pendingReadOffsets;
     QMap<qint64, std::shared_ptr<PlaybackPlaintext>> readyRanges;
     qint64 cachedPlaintextBytes = 0;
+    // Shared with queued/running range workers; disconnect prevents obsolete work.
+    std::shared_ptr<std::atomic_bool> cancellation =
+        std::make_shared<std::atomic_bool>(false);
     // Bytes already handed to the socket from the first ready range. This
     // lets the server drain in bounded writes without dropping a plaintext tail.
     qint64 readyRangeBytesSent = 0;
