@@ -382,21 +382,19 @@ private:
     {
         {
             QMutexLocker locker(&m_prefetchMutex);
-            // A ready record needs no promotion. A queued record may be a
-            // low-priority speculative read, however, so promote it by
-            // invalidating that generation and submitting a fresh demand.
-            if (m_prefetchedRecords.contains(offset))
+            // A ready record needs no work. More importantly, do not invalidate
+            // the whole read-ahead generation when this record is already being
+            // fetched: doing so discarded every other useful prefetched record
+            // on ordinary record-boundary cache misses.
+            if (m_prefetchedRecords.contains(offset) ||
+                (m_prefetchQueued.contains(offset) &&
+                 m_prefetchQueued.value(offset) == m_prefetchGeneration))
                 return;
-
-            // A demuxer can jump outside the speculative window. Discard
-            // obsolete queued work and let the demanded record jump ahead of
-            // any remaining speculative tasks in QThreadPool's priority queue.
-            ++m_prefetchGeneration;
-            wipePrefetchedLocked();
-            m_prefetchQueued.clear();
-            m_prefetchCondition.wakeAll();
         }
-        m_prefetchPool.clear();
+
+        // A genuinely unplanned demand is submitted at high priority. Existing
+        // speculative tasks remain valid and can still fill the following
+        // records while this request is serviced.
         schedulePrefetch(offset, 10);
     }
 
@@ -437,8 +435,13 @@ private:
             (m_prefetchQueued.contains(offset) &&
              m_prefetchQueued.value(offset) == generation))
             return;
-        if (m_prefetchedRecords.size() + m_prefetchQueued.size()
-            >= MaximumPrefetchedRecords)
+        // Keep speculative read-ahead bounded, but never reject the
+        // record the media backend is actively waiting for. One demanded
+        // record may temporarily sit alongside the four-record look-ahead
+        // window; it is consumed immediately by readData().
+        if (priority < 10 &&
+            m_prefetchedRecords.size() + m_prefetchQueued.size()
+                >= MaximumPrefetchedRecords)
             return;
 
         SecureKey workerKey;
