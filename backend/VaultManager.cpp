@@ -173,6 +173,7 @@ public:
         values.insert(QStringLiteral("estimatedConsumptionBytesPerSecond"),
                       static_cast<qint64>(m_estimatedConsumptionBps));
         values.insert(QStringLiteral("targetReadAheadMs"), m_targetReadAheadMs);
+        const double estimatedConsumptionBps = m_estimatedConsumptionBps;
         values.insert(QStringLiteral("estimatedDecryptBytesPerSecond"),
                       m_statsDecryptTotalMs > 0
                           ? (m_statsDecryptBytes * 1000 / m_statsDecryptTotalMs) : 0);
@@ -187,9 +188,9 @@ public:
             }
             values.insert(QStringLiteral("readyPrefetchBytes"), readyBytes);
             values.insert(QStringLiteral("readyPrefetchDurationMs"),
-                m_estimatedConsumptionBps > 0.0
+                estimatedConsumptionBps > 0.0
                     ? static_cast<qint64>(readyBytes * 1000.0 /
-                                          m_estimatedConsumptionBps) : 0);
+                                          estimatedConsumptionBps) : 0);
             values.insert(QStringLiteral("pendingPrefetchRecords"),
                           m_prefetchQueued.size());
             values.insert(QStringLiteral("readyPrefetchRecords"),
