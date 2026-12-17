@@ -423,6 +423,18 @@ void CryptoManagerTests::streamRoundTrip()
             rangeLength, &range, &error), qPrintable(error));
         QCOMPARE(range, original.mid(static_cast<int>(rangeOffset),
                                      static_cast<int>(rangeLength)));
+
+        // The playback-session path validates framing once, then reuses the
+        // guarded derived key while preserving per-chunk authentication.
+        const auto session = CryptoManager::createStreamRangeSession(
+            key, QByteArray("STRHFILE", 8), QByteArray("file-1"),
+            &encrypted, original.size(), &error);
+        QVERIFY2(session, qPrintable(error));
+        QByteArray sessionRange;
+        QVERIFY2(CryptoManager::decryptStreamRange(
+            *session, &encrypted, rangeOffset, rangeLength,
+            &sessionRange, &error), qPrintable(error));
+        QCOMPARE(sessionRange, range);
     }
 }
 

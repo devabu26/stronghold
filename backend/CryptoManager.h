@@ -52,11 +52,6 @@ private:
 };
 
 /**
- * Stateless cryptographic operations used by Stronghold's vault layer.
- * Password derivation and authenticated encryption are delegated to
- * libsodium; this class does not implement cryptographic primitives itself.
- */
-/**
  * Immutable authenticated SHS2 playback context. File framing is validated
  * once at open; every requested data chunk remains independently authenticated.
  */
@@ -77,6 +72,11 @@ private:
     qint64 m_encryptedSize = 0;
 };
 
+/**
+ * Stateless cryptographic operations used by Stronghold's vault layer.
+ * Password derivation and authenticated encryption are delegated to
+ * libsodium; this class does not implement cryptographic primitives itself.
+ */
 class CryptoManager final
 {
 public:
