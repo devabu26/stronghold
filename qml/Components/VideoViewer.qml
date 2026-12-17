@@ -35,7 +35,7 @@ Item {
     // This timer never pauses playback; it only removes the overlay.
     Timer {
         id: controlsAutoHideTimer
-        interval: 8000
+        interval: 4000
         repeat: false
         running: root.opened && root.controlsVisible
         onTriggered: root.controlsVisible = false
