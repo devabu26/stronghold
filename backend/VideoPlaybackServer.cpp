@@ -136,7 +136,7 @@ void VideoPlaybackServer::processRequest(
     // supports one contiguous byte interval per media request.
     if (hasRangeHeader && !invalidRange) {
         const QByteArray range = rangeHeader.trimmed();
-        if (!range.startsWith("bytes=", Qt::CaseInsensitive) ||
+        if (range.left(6).compare("bytes=", Qt::CaseInsensitive) != 0 ||
             range.contains(',')) {
             invalidRange = true;
         } else {
