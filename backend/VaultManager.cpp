@@ -4106,8 +4106,9 @@ void VaultManager::toggleVideoPlayback()
 
     const bool currentlyPlaying =
         m_playbackPlayer->state() == QMediaPlayer::PlayingState;
-    if (m_playbackSeekFallbackActive) {
-        // A user pause/resume during sequential seek recovery overrides the
+    if (m_playbackSeekPending || m_playbackSeekFallbackActive) {
+        // A user pause/resume during native-seek supervision or sequential
+        // recovery overrides the
         // state captured when recovery began.
         m_playbackSeekRestorePaused = currentlyPlaying;
         if (!currentlyPlaying)
@@ -4186,6 +4187,7 @@ void VaultManager::seekVideoPlayback(qint64 positionMs)
     if (m_playbackSeekTimer)
         m_playbackSeekTimer->stop();
     m_playbackSeekFallbackActive = false;
+    m_playbackSeekPending = false;
     m_playbackSeekTargetMs = bounded;
     m_playbackSeekRestorePaused = restorePaused;
     m_playbackSeekRestoreMuted = restoreMuted;
@@ -4197,17 +4199,20 @@ void VaultManager::seekVideoPlayback(qint64 positionMs)
         bounded <= 0)
         return;
 
+    m_playbackSeekPending = true;
     const quint64 seekGeneration = m_playbackSeekGeneration;
     const QString fileId = m_activePlaybackFileId;
 
     // Give MediaHub 2.5 seconds to complete its normal WebM seek first.
     QTimer::singleShot(2500, this, [this, seekGeneration, fileId, bounded]() {
         if (seekGeneration != m_playbackSeekGeneration ||
-            fileId != m_activePlaybackFileId || !m_playbackPlayer)
+            fileId != m_activePlaybackFileId || !m_playbackPlayer ||
+            !m_playbackSeekPending)
             return;
 
         const qint64 current = m_playbackPlayer->position();
         if (qAbs(current - bounded) <= 1000) {
+            m_playbackSeekPending = false;
             qInfo() << "Stronghold video: native WebM seek completed"
                     << current << "ms";
             return;
@@ -4222,6 +4227,7 @@ void VaultManager::seekVideoPlayback(qint64 positionMs)
         // remains encrypted at rest; no plaintext file is written to disk.
         m_playbackPlayer->stop();
         m_playbackPlayer->setPosition(0);
+        m_playbackSeekPending = false;
         m_playbackSeekFallbackActive = true;
         m_playbackSeekClock.start();
         // A paused seek still needs decoding to advance to the target. Run
@@ -4339,6 +4345,9 @@ void VaultManager::clearVideoPlayback()
 {
     ++m_playbackGeneration;
     ++m_playbackSeekGeneration;
+    if (m_playbackSeekFallbackActive && m_playbackPlayer)
+        m_playbackPlayer->setMuted(m_playbackSeekRestoreMuted);
+    m_playbackSeekPending = false;
     m_playbackSeekFallbackActive = false;
     if (m_playbackSeekTimer)
         m_playbackSeekTimer->stop();
