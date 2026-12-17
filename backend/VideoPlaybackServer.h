@@ -12,6 +12,7 @@
 #include <QHash>
 #include <QMap>
 #include <QSet>
+#include <QTimer>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <atomic>
@@ -56,6 +57,7 @@ struct ClientState {
     qint64 lastPumpMs = 0;
     bool lastQueueHigh = false;
     QElapsedTimer transferTimer;
+    QTimer *responseInactivityTimer = nullptr;
     bool headersSent = false;
     // At most four authenticated 1 MiB records may be pending or cached
     // for this client. Cached plaintext is released (and wiped by its
