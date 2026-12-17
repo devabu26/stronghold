@@ -837,6 +837,30 @@ private:
                             m_prefetchErrors.insert(offset, error.isEmpty()
                                 ? QStringLiteral("Asynchronous authenticated video read was incomplete.")
                                 : error);
+                            // Failed speculative records are metadata too:
+                            // without a bound, repeated failures while playing
+                            // forward can grow this map for the lifetime of a
+                            // large video. Keep the failure most likely to be
+                            // requested now and discard the farthest stale one.
+                            while (m_prefetchErrors.size() >
+                                   MaximumPrefetchedRecords) {
+                                auto farthestError = m_prefetchErrors.end();
+                                qint64 farthestDistance = -1;
+                                for (auto it = m_prefetchErrors.begin();
+                                     it != m_prefetchErrors.end(); ++it) {
+                                    if (it.key() == offset)
+                                        continue;
+                                    const qint64 distance =
+                                        qAbs(it.key() - offset);
+                                    if (distance > farthestDistance) {
+                                        farthestDistance = distance;
+                                        farthestError = it;
+                                    }
+                                }
+                                if (farthestError == m_prefetchErrors.end())
+                                    break;
+                                m_prefetchErrors.erase(farthestError);
+                            }
                             qWarning() << "Stronghold video: asynchronous record read failed"
                                        << "offset" << offset << error;
                         }
