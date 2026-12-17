@@ -2083,100 +2083,6 @@ VaultManager::VaultManager(const QString &dataDirectory, QObject *parent)
             message = QStringLiteral("The device media backend could not play this video.");
         setError(QStringLiteral("Video playback failed: %1").arg(message));
     });
-    // Frame probing is opt-in because observing every decoded frame can
-    // perturb MediaHub's normal presentation path on some Ubuntu Touch builds.
-    // The viewer attaches it only while the user has the diagnostic panel open.
-    m_playbackProbe = new QVideoProbe(this);
-    connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
-            this, [this](const QVideoFrame &frame) {
-        if (m_activePlaybackFileId.isEmpty() || !m_playbackDiagnosticsEnabled)
-            return;
-
-        // Start the sampling window on the first decoded frame, not when the
-        // user opens diagnostics; startup buffering must not depress FPS.
-        if (!m_playbackFrameWindow.isValid())
-            m_playbackFrameWindow.start();
-        const qint64 nowMs = m_playbackFrameWindow.elapsed();
-        ++m_playbackFrameCount;
-
-        if (m_playbackLastArrivalMs >= 0) {
-            const qint64 gapMs = nowMs - m_playbackLastArrivalMs;
-            m_playbackArrivalGapTotalMs += gapMs;
-            m_playbackArrivalGapMaxMs =
-                qMax(m_playbackArrivalGapMaxMs, gapMs);
-        }
-        m_playbackLastArrivalMs = nowMs;
-
-        // QVideoFrame timestamps are expressed in microseconds. They describe
-        // decoded media timing, not the exact moment a frame reaches the panel.
-        const qint64 ptsUs = frame.startTime();
-        m_playbackLatestDecodedPtsUs.store(ptsUs, std::memory_order_relaxed);
-        if (ptsUs >= 0) {
-            ++m_playbackPtsValidCount;
-            if (m_playbackLastPtsUs >= 0) {
-                const qint64 ptsGapUs = ptsUs - m_playbackLastPtsUs;
-                if (ptsGapUs <= 0 || ptsGapUs > 100000)
-                    ++m_playbackPtsDiscontinuities;
-                if (ptsGapUs > 0) {
-                    m_playbackPtsGapTotalUs += ptsGapUs;
-                    m_playbackPtsGapMaxUs =
-                        qMax(m_playbackPtsGapMaxUs, ptsGapUs);
-                    ++m_playbackPtsGapCount;
-                }
-            }
-            m_playbackLastPtsUs = ptsUs;
-        }
-
-        m_playbackDiagnosticFrameWidth = frame.width();
-        m_playbackDiagnosticFrameHeight = frame.height();
-        m_playbackDiagnosticFrameHandleType = static_cast<int>(frame.handleType());
-        m_playbackDiagnosticPixelFormat = static_cast<int>(frame.pixelFormat());
-
-        // Emit bounded summaries rather than logging on every frame.
-        if (nowMs >= 1000) {
-            const qint64 averageArrivalGap = m_playbackArrivalGapCount > 0
-                ? m_playbackArrivalGapTotalMs / m_playbackArrivalGapCount : 0;
-            const qint64 averagePtsGap = m_playbackPtsGapCount > 0
-                ? m_playbackPtsGapTotalUs / m_playbackPtsGapCount : 0;
-            m_playbackDiagnosticFrameRate =
-                static_cast<int>(m_playbackFrameCount * 1000 /
-                                 qMax<qint64>(1, nowMs));
-            m_playbackDiagnosticArrivalGapAverageMs = averageArrivalGap;
-            m_playbackDiagnosticArrivalGapMaximumMs = m_playbackArrivalGapMaxMs;
-            m_playbackDiagnosticPtsGapAverageUs = averagePtsGap;
-            m_playbackDiagnosticPtsGapMaximumUs = m_playbackPtsGapMaxUs;
-            m_playbackDiagnosticPtsDiscontinuities = m_playbackPtsDiscontinuities;
-            emit playbackDiagnosticsChanged();
-
-            qInfo() << "Stronghold video: decoded frames"
-                    << m_playbackFrameCount << "fps"
-                    << m_playbackDiagnosticFrameRate
-                    << "arrival gap avg/max ms"
-                    << averageArrivalGap << m_playbackArrivalGapMaxMs
-                    << "PTS gap avg/max us"
-                    << averagePtsGap << m_playbackPtsGapMaxUs
-                    << "PTS valid" << m_playbackPtsValidCount
-                    << "PTS discontinuities" << m_playbackPtsDiscontinuities
-                    << "frame" << frame.width() << "x" << frame.height()
-                    << "handle type" << static_cast<int>(frame.handleType())
-                    << "pixel format" << static_cast<int>(frame.pixelFormat());
-
-            m_playbackFrameWindow.restart();
-            m_playbackFrameCount = 0;
-            m_playbackLastArrivalMs = -1;
-            m_playbackArrivalGapTotalMs = 0;
-            m_playbackArrivalGapMaxMs = 0;
-            m_playbackArrivalGapCount = 0;
-            m_playbackPtsValidCount = 0;
-            m_playbackPtsGapTotalUs = 0;
-            m_playbackPtsGapMaxUs = 0;
-            m_playbackPtsGapCount = 0;
-            m_playbackPtsDiscontinuities = 0;
-            m_playbackLastPtsUs = -1;
-        } else if (m_playbackLastArrivalMs >= 0) {
-            ++m_playbackArrivalGapCount;
-        }
-    });
 
     connect(m_playbackPlayer, &QMediaPlayer::bufferStatusChanged,
             this, [this](int percent) {
@@ -4463,13 +4369,118 @@ void VaultManager::toggleVideoPlayback()
         m_playbackPlayer->play();
 }
 
+void VaultManager::createPlaybackProbe()
+{
+    if (m_playbackProbe)
+        return;
+
+    // Allocate the decoded-frame observer only while the information panel
+    // is requested. A detached QVideoProbe is cheap, but keeping its entire
+    // lifetime opt-in makes the normal playback path unambiguously probe-free.
+    m_playbackProbe = new QVideoProbe(this);
+    connect(m_playbackProbe, &QVideoProbe::videoFrameProbed,
+            this, [this](const QVideoFrame &frame) {
+        if (m_activePlaybackFileId.isEmpty() || !m_playbackDiagnosticsEnabled)
+            return;
+
+        // Start the sampling window on the first decoded frame, not when the
+        // user opens diagnostics; startup buffering must not depress FPS.
+        if (!m_playbackFrameWindow.isValid())
+            m_playbackFrameWindow.start();
+        const qint64 nowMs = m_playbackFrameWindow.elapsed();
+        ++m_playbackFrameCount;
+
+        if (m_playbackLastArrivalMs >= 0) {
+            const qint64 gapMs = nowMs - m_playbackLastArrivalMs;
+            m_playbackArrivalGapTotalMs += gapMs;
+            m_playbackArrivalGapMaxMs =
+                qMax(m_playbackArrivalGapMaxMs, gapMs);
+        }
+        m_playbackLastArrivalMs = nowMs;
+
+        // QVideoFrame timestamps are expressed in microseconds. They describe
+        // decoded media timing, not the exact moment a frame reaches the panel.
+        const qint64 ptsUs = frame.startTime();
+        m_playbackLatestDecodedPtsUs.store(ptsUs, std::memory_order_relaxed);
+        if (ptsUs >= 0) {
+            ++m_playbackPtsValidCount;
+            if (m_playbackLastPtsUs >= 0) {
+                const qint64 ptsGapUs = ptsUs - m_playbackLastPtsUs;
+                if (ptsGapUs <= 0 || ptsGapUs > 100000)
+                    ++m_playbackPtsDiscontinuities;
+                if (ptsGapUs > 0) {
+                    m_playbackPtsGapTotalUs += ptsGapUs;
+                    m_playbackPtsGapMaxUs =
+                        qMax(m_playbackPtsGapMaxUs, ptsGapUs);
+                    ++m_playbackPtsGapCount;
+                }
+            }
+            m_playbackLastPtsUs = ptsUs;
+        }
+
+        m_playbackDiagnosticFrameWidth = frame.width();
+        m_playbackDiagnosticFrameHeight = frame.height();
+        m_playbackDiagnosticFrameHandleType = static_cast<int>(frame.handleType());
+        m_playbackDiagnosticPixelFormat = static_cast<int>(frame.pixelFormat());
+
+        // Emit bounded summaries rather than logging on every frame.
+        if (nowMs >= 1000) {
+            const qint64 averageArrivalGap = m_playbackArrivalGapCount > 0
+                ? m_playbackArrivalGapTotalMs / m_playbackArrivalGapCount : 0;
+            const qint64 averagePtsGap = m_playbackPtsGapCount > 0
+                ? m_playbackPtsGapTotalUs / m_playbackPtsGapCount : 0;
+            m_playbackDiagnosticFrameRate =
+                static_cast<int>(m_playbackFrameCount * 1000 /
+                                 qMax<qint64>(1, nowMs));
+            m_playbackDiagnosticArrivalGapAverageMs = averageArrivalGap;
+            m_playbackDiagnosticArrivalGapMaximumMs = m_playbackArrivalGapMaxMs;
+            m_playbackDiagnosticPtsGapAverageUs = averagePtsGap;
+            m_playbackDiagnosticPtsGapMaximumUs = m_playbackPtsGapMaxUs;
+            m_playbackDiagnosticPtsDiscontinuities = m_playbackPtsDiscontinuities;
+            emit playbackDiagnosticsChanged();
+
+            qInfo() << "Stronghold video: decoded frames"
+                    << m_playbackFrameCount << "fps"
+                    << m_playbackDiagnosticFrameRate
+                    << "arrival gap avg/max ms"
+                    << averageArrivalGap << m_playbackArrivalGapMaxMs
+                    << "PTS gap avg/max us"
+                    << averagePtsGap << m_playbackPtsGapMaxUs
+                    << "PTS valid" << m_playbackPtsValidCount
+                    << "PTS discontinuities" << m_playbackPtsDiscontinuities
+                    << "frame" << frame.width() << "x" << frame.height()
+                    << "handle type" << static_cast<int>(frame.handleType())
+                    << "pixel format" << static_cast<int>(frame.pixelFormat());
+
+            m_playbackFrameWindow.restart();
+            m_playbackFrameCount = 0;
+            m_playbackLastArrivalMs = -1;
+            m_playbackArrivalGapTotalMs = 0;
+            m_playbackArrivalGapMaxMs = 0;
+            m_playbackArrivalGapCount = 0;
+            m_playbackPtsValidCount = 0;
+            m_playbackPtsGapTotalUs = 0;
+            m_playbackPtsGapMaxUs = 0;
+            m_playbackPtsGapCount = 0;
+            m_playbackPtsDiscontinuities = 0;
+            m_playbackLastPtsUs = -1;
+        } else if (m_playbackLastArrivalMs >= 0) {
+            ++m_playbackArrivalGapCount;
+        }
+    });
+
+}
+
 void VaultManager::setPlaybackDiagnosticsEnabled(bool enabled)
 {
     if (m_playbackDiagnosticsEnabled == enabled)
         return;
+
     m_playbackDiagnosticsEnabled = enabled;
-    if (m_playbackProbe && m_playbackPlayer) {
-        if (enabled && !m_activePlaybackFileId.isEmpty()) {
+    if (enabled) {
+        createPlaybackProbe();
+        if (m_playbackProbe && m_playbackPlayer &&
+                !m_activePlaybackFileId.isEmpty()) {
             m_playbackFrameCount = 0;
             m_playbackLastArrivalMs = -1;
             m_playbackArrivalGapTotalMs = 0;
@@ -4487,17 +4498,21 @@ void VaultManager::setPlaybackDiagnosticsEnabled(bool enabled)
             m_playbackDiagnosticPtsGapAverageUs = 0;
             m_playbackDiagnosticPtsGapMaximumUs = 0;
             m_playbackDiagnosticPtsDiscontinuities = 0;
+            m_playbackLatestDecodedPtsUs.store(-1, std::memory_order_relaxed);
             m_playbackFrameWindow.invalidate();
             if (m_playbackProbe->setSource(m_playbackPlayer))
                 attachPlaybackPresentationDiagnostics();
             else
                 qWarning() << "Stronghold video: could not attach decoded-frame probe";
-        } else {
-            m_playbackProbe->setSource(static_cast<QMediaObject *>(nullptr));
-            m_playbackFrameWindow.invalidate();
-            detachPlaybackPresentationDiagnostics();
         }
-    } else if (!enabled) {
+    } else {
+        if (m_playbackProbe) {
+            m_playbackProbe->setSource(static_cast<QMediaObject *>(nullptr));
+            delete m_playbackProbe;
+            m_playbackProbe = nullptr;
+        }
+        m_playbackFrameWindow.invalidate();
+        m_playbackLatestDecodedPtsUs.store(-1, std::memory_order_relaxed);
         detachPlaybackPresentationDiagnostics();
     }
     emit playbackDiagnosticsChanged();
