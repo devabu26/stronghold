@@ -90,14 +90,23 @@ void VideoPlaybackServer::processRequest(
     const QByteArray requestLine = it->request.left(it->request.indexOf("\r\n"));
     const QList<QByteArray> requestParts = requestLine.split(' ');
     QByteArray rangeHeader;
+    bool hasRangeHeader = false;
+    bool duplicateRangeHeader = false;
     const QList<QByteArray> requestHeaders =
         it->request.left(headerEnd).split('\n');
-    for (const QByteArray &rawHeader : requestHeaders) {
-        const QByteArray header = rawHeader.trimmed();
-        if (header.toLower().startsWith("range:")) {
-            rangeHeader = header.mid(header.indexOf(':') + 1).trimmed();
+    for (int headerIndex = 1; headerIndex < requestHeaders.size(); ++headerIndex) {
+        const QByteArray header = requestHeaders.at(headerIndex).trimmed();
+        const int colon = header.indexOf(':');
+        if (colon <= 0)
+            continue;
+        if (header.left(colon).trimmed().compare("range", Qt::CaseInsensitive) != 0)
+            continue;
+        if (hasRangeHeader) {
+            duplicateRangeHeader = true;
             break;
         }
+        hasRangeHeader = true;
+        rangeHeader = header.mid(colon + 1).trimmed();
     }
     qInfo() << "Stronghold video: HTTP request" << requestLine
             << "range" << (rangeHeader.isEmpty()
@@ -120,51 +129,48 @@ void VideoPlaybackServer::processRequest(
     qint64 firstByte = 0;
     qint64 lastByte = totalSize - 1;
     bool partial = false;
-    bool invalidRange = false;
-    const QList<QByteArray> headerLines =
-        it->request.left(headerEnd).split('\n');
-    for (const QByteArray &rawLine : headerLines) {
-        const QByteArray line = rawLine.trimmed();
-        if (!line.toLower().startsWith("range:"))
-            continue;
-        const QByteArray range = line.mid(line.indexOf(':') + 1).trimmed();
-        if (!range.startsWith("bytes=") || range.contains(',')) {
+    bool invalidRange = duplicateRangeHeader;
+
+    // Parse the single Range header exactly once. Multiple Range headers and
+    // multi-range requests are deliberately rejected: this endpoint only
+    // supports one contiguous byte interval per media request.
+    if (hasRangeHeader && !invalidRange) {
+        const QByteArray range = rangeHeader.trimmed();
+        if (!range.startsWith("bytes=", Qt::CaseInsensitive) ||
+            range.contains(',')) {
             invalidRange = true;
-            break;
-        }
-        const QByteArray spec = range.mid(6);
-        const int dash = spec.indexOf('-');
-        if (dash < 0) {
-            invalidRange = true;
-            break;
-        }
-        const QByteArray left = spec.left(dash).trimmed();
-        const QByteArray right = spec.mid(dash + 1).trimmed();
-        bool ok = false;
-        if (left.isEmpty()) {
-            const qint64 suffixLength = right.toLongLong(&ok);
-            if (!ok || suffixLength <= 0) {
-                invalidRange = true;
-                break;
-            }
-            firstByte = qMax<qint64>(0, totalSize - suffixLength);
         } else {
-            firstByte = left.toLongLong(&ok);
-            if (!ok || firstByte < 0 || firstByte >= totalSize) {
+            const QByteArray spec = range.mid(6);
+            const int dash = spec.indexOf('-');
+            if (dash < 0 || spec.indexOf('-', dash + 1) >= 0) {
                 invalidRange = true;
-                break;
-            }
-            if (!right.isEmpty()) {
-                lastByte = right.toLongLong(&ok);
-                if (!ok || lastByte < firstByte) {
-                    invalidRange = true;
-                    break;
+            } else {
+                const QByteArray left = spec.left(dash).trimmed();
+                const QByteArray right = spec.mid(dash + 1).trimmed();
+                bool ok = false;
+                if (left.isEmpty()) {
+                    const qint64 suffixLength = right.toLongLong(&ok);
+                    if (!ok || suffixLength <= 0) {
+                        invalidRange = true;
+                    } else {
+                        firstByte = qMax<qint64>(0, totalSize - suffixLength);
+                    }
+                } else {
+                    firstByte = left.toLongLong(&ok);
+                    if (!ok || firstByte < 0 || firstByte >= totalSize) {
+                        invalidRange = true;
+                    } else if (!right.isEmpty()) {
+                        lastByte = right.toLongLong(&ok);
+                        if (!ok || lastByte < firstByte) {
+                            invalidRange = true;
+                        } else {
+                            lastByte = qMin(lastByte, totalSize - 1);
+                        }
+                    }
                 }
+                partial = !invalidRange;
             }
-            lastByte = qMin(lastByte, totalSize - 1);
         }
-        partial = true;
-        break;
     }
 
     if (invalidRange) {
