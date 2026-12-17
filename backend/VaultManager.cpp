@@ -4106,14 +4106,24 @@ void VaultManager::toggleVideoPlayback()
 
     const bool currentlyPlaying =
         m_playbackPlayer->state() == QMediaPlayer::PlayingState;
-    if (m_playbackSeekPending || m_playbackSeekFallbackActive) {
-        // A user pause/resume during native-seek supervision or sequential
-        // recovery overrides the
-        // state captured when recovery began.
-        m_playbackSeekRestorePaused = currentlyPlaying;
-        if (!currentlyPlaying)
+
+    if (m_playbackSeekFallbackActive) {
+        // Sequential recovery must keep decoding to reach the requested
+        // timestamp. A pause request therefore silences the temporary decode
+        // and pauses at the target, rather than freezing recovery in place.
+        if (currentlyPlaying) {
+            m_playbackSeekRestorePaused = true;
+            m_playbackPlayer->setMuted(true);
+        } else {
+            m_playbackSeekRestorePaused = false;
             m_playbackPlayer->setMuted(m_playbackSeekRestoreMuted);
+            m_playbackPlayer->play();
+        }
+        return;
     }
+
+    if (m_playbackSeekPending)
+        m_playbackSeekRestorePaused = currentlyPlaying;
 
     if (currentlyPlaying)
         m_playbackPlayer->pause();
