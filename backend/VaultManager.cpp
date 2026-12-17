@@ -119,6 +119,10 @@ public:
         // first record after a 30-second idle period should not pay the cost
         // of recreating worker threads during playback.
         m_prefetchPool.setExpiryTimeout(-1);
+        // A reserved worker services the record currently blocking Qt
+        // Multimedia. Speculative decryptions can never occupy this slot.
+        m_requiredReadPool.setMaxThreadCount(1);
+        m_requiredReadPool.setExpiryTimeout(-1);
         m_streamTimer.start();
         m_rateSampleTimer.start();
         QString openError;
@@ -141,6 +145,7 @@ public:
 
     ~VaultVideoStreamDevice() override
     {
+        m_requiredReadPool.waitForDone();
         m_prefetchPool.waitForDone();
         wipeCache();
         QMutexLocker locker(&m_prefetchMutex);
@@ -208,6 +213,7 @@ public:
             // Drop obsolete queued tasks so the new seek target is not left
             // behind speculative reads from the previous playback position.
             m_prefetchPool.clear();
+            m_requiredReadPool.clear();
 
             constexpr qint64 RecordBytes = 1024 * 1024;
             qint64 seekDistance = 0;
@@ -589,7 +595,13 @@ private:
 
             });
         task->setAutoDelete(true);
-        m_prefetchPool.start(task, priority);
+        // Keep demanded reads out of the speculative queue entirely. The
+        // dedicated worker means a running read-ahead task cannot delay the
+        // record the media backend is synchronously waiting for.
+        if (priority >= 10)
+            m_requiredReadPool.start(task, priority);
+        else
+            m_prefetchPool.start(task, priority);
     }
 
     enum class PrefetchResult { Ready, Cancelled, Failed };
@@ -668,6 +680,7 @@ private:
     QString m_vaultPath;
     QByteArray m_cache;
     QThreadPool m_prefetchPool;
+    QThreadPool m_requiredReadPool;
     QMutex m_prefetchMutex;
     QWaitCondition m_prefetchCondition;
     QHash<qint64, std::shared_ptr<QByteArray>> m_prefetchedRecords;
