@@ -208,6 +208,7 @@ public:
                 ++m_prefetchGeneration;
                 wipePrefetchedLocked();
                 m_prefetchQueued.clear();
+                m_prefetchTasks.clear();
                 m_prefetchCondition.wakeAll();
             }
             // Drop obsolete queued tasks so the new seek target is not left
@@ -303,6 +304,7 @@ protected:
                 m_cacheOffset >= 0 && absoluteOffset >= m_cacheOffset &&
                 absoluteOffset < m_cacheOffset + m_cache.size();
             if (!cacheContainsOffset) {
+                rememberCurrentCache();
                 wipeCache();
                 {
                     QMutexLocker statsLocker(&m_statsMutex);
@@ -314,9 +316,17 @@ protected:
                 QString error;
                 QElapsedTimer timer;
                 timer.start();
-                scheduleRequiredRecord(m_cacheOffset);
-                const PrefetchResult result =
-                    takePrefetchedRecord(m_cacheOffset, &m_cache, &error);
+                const auto reused = m_recentRecords.find(m_cacheOffset);
+                if (reused != m_recentRecords.end()) {
+                    m_cache = std::move(reused.value());
+                    m_recentRecords.erase(reused);
+                    m_recentRecordOrder.removeAll(m_cacheOffset);
+                } else {
+                    scheduleRequiredRecord(m_cacheOffset);
+                }
+                const PrefetchResult result = m_cache.size() == length
+                    ? PrefetchResult::Ready
+                    : takePrefetchedRecord(m_cacheOffset, &m_cache, &error);
                 if (result == PrefetchResult::Cancelled) {
                     // A concurrent seek superseded this read. Do not turn a
                     // normal seek cancellation into a media-source error.
@@ -522,8 +532,26 @@ private:
         // record the media backend is actively waiting for. One demanded
         // record may temporarily sit alongside the six-record look-ahead
         // window; it is consumed immediately by readData().
+        if (priority >= 10 && m_prefetchQueued.contains(offset) &&
+            m_prefetchQueued.value(offset) == generation) {
+            auto queuedTask = m_prefetchTasks.find(offset);
+            if (queuedTask != m_prefetchTasks.end() &&
+                m_prefetchPool.tryTake(queuedTask.value())) {
+                QRunnable *promotedTask = queuedTask.value();
+                m_prefetchTasks.erase(queuedTask);
+                m_prefetchQueued.remove(offset);
+                locker.unlock();
+                delete promotedTask;
+                schedulePrefetch(offset, priority);
+                return;
+            }
+            // A failed tryTake means the speculative task is already running.
+            // Let it satisfy the demand instead of decrypting the same record twice.
+            return;
+        }
         if (priority < 10 &&
-            m_prefetchedRecords.size() + m_prefetchQueued.size()
+            m_prefetchedRecords.size() + m_prefetchQueued.size() +
+                m_recentRecords.size() + (m_cacheOffset >= 0 ? 1 : 0)
                 >= MaximumPrefetchedRecords)
             return;
 
@@ -538,6 +566,9 @@ private:
                 // authenticated read on a request that is already obsolete.
                 {
                     QMutexLocker generationLocker(&m_prefetchMutex);
+                    auto taskIt = m_prefetchTasks.find(offset);
+                    if (taskIt != m_prefetchTasks.end())
+                        m_prefetchTasks.erase(taskIt);
                     if (generation != m_prefetchGeneration) {
                         if (m_prefetchQueued.contains(offset) &&
                             m_prefetchQueued.value(offset) == generation)
@@ -615,6 +646,7 @@ private:
 
             });
         task->setAutoDelete(true);
+        m_prefetchTasks.insert(offset, task);
         // Keep demanded reads out of the speculative queue entirely. The
         // dedicated worker means a running read-ahead task cannot delay the
         // record the media backend is synchronously waiting for.
@@ -684,6 +716,32 @@ private:
         return PrefetchResult::Failed;
     }
 
+    void rememberCurrentCache()
+    {
+        if (m_cacheOffset < 0 || m_cache.isEmpty())
+            return;
+        auto existing = m_recentRecords.find(m_cacheOffset);
+        if (existing != m_recentRecords.end()) {
+            if (!existing.value().isEmpty())
+                sodium_memzero(existing.value().data(),
+                               static_cast<size_t>(existing.value().size()));
+            m_recentRecords.erase(existing);
+            m_recentRecordOrder.removeAll(m_cacheOffset);
+        }
+        m_recentRecords.insert(m_cacheOffset, m_cache);
+        m_recentRecordOrder.append(m_cacheOffset);
+        while (m_recentRecordOrder.size() > 2) {
+            const qint64 expiredOffset = m_recentRecordOrder.takeFirst();
+            auto expired = m_recentRecords.find(expiredOffset);
+            if (expired != m_recentRecords.end()) {
+                if (!expired.value().isEmpty())
+                    sodium_memzero(expired.value().data(),
+                                   static_cast<size_t>(expired.value().size()));
+                m_recentRecords.erase(expired);
+            }
+        }
+    }
+
     void wipeCache()
     {
         if (!m_cache.isEmpty())
@@ -705,6 +763,9 @@ private:
     QWaitCondition m_prefetchCondition;
     QHash<qint64, std::shared_ptr<QByteArray>> m_prefetchedRecords;
     QHash<qint64, quint64> m_prefetchQueued;
+    QHash<qint64, QRunnable *> m_prefetchTasks;
+    QHash<qint64, QByteArray> m_recentRecords;
+    QList<qint64> m_recentRecordOrder;
     QHash<qint64, QString> m_prefetchErrors;
     quint64 m_prefetchGeneration = 0;
     qint64 m_cacheOffset = -1;
