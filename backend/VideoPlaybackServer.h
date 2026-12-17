@@ -22,8 +22,8 @@ struct ClientState {
     QByteArray request;
     qint64 offset = 0;
     qint64 remaining = 0;
-    qint64 bytesWritten = 0;
-    qint64 lastReportedBytes = 0;
+    qint64 socketBytesDrained = 0;
+    qint64 lastReportedSocketBytesDrained = 0;
     qint64 lastReportMs = 0;
     // Observe Qt's socket-drain notifications independently of storage reads.
     qint64 bytesWrittenSignalCount = 0;
@@ -77,7 +77,7 @@ struct ClientState {
     // these totals remain monotonic for scheduler measurements.
     qint64 totalDecryptTimeMs = 0;
     qint64 lastRateSampleMs = 0;
-    qint64 lastRateSampleBytesWritten = 0;
+    qint64 lastRateSampleSocketBytesDrained = 0;
     qint64 lastRateSampleDecryptBytes = 0;
     qint64 lastRateSampleDecryptTimeMs = 0;
 };
