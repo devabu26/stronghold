@@ -4533,8 +4533,15 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
             0, it->decryptBytes - it->lastRateSampleDecryptBytes);
         const qint64 decryptElapsedMs = qMax<qint64>(
             0, it->totalDecryptTimeMs - it->lastRateSampleDecryptTimeMs);
-        socketDrainBps = static_cast<double>(socketDrainedBytes) * 1000.0 /
-                         static_cast<double>(sampleElapsedMs);
+        const double socketDrainSampleBps =
+            static_cast<double>(socketDrainedBytes) * 1000.0 /
+            static_cast<double>(sampleElapsedMs);
+        it->estimatedSocketDrainBps =
+            it->estimatedSocketDrainBps <= 0.0
+                ? socketDrainSampleBps
+                : (it->estimatedSocketDrainBps * 0.70 +
+                   socketDrainSampleBps * 0.30);
+        socketDrainBps = it->estimatedSocketDrainBps;
         decryptBps = decryptElapsedMs > 0
             ? static_cast<double>(decryptedBytes) * 1000.0 /
                   static_cast<double>(decryptElapsedMs)
@@ -4546,19 +4553,23 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
     }
 
     if (pumpStartedMs - it->lastPrefetchAdjustmentMs >= 250) {
-        double horizonSeconds = 1.5;
+        // Express the HTTP read-ahead target as a media-time runway. Socket
+        // drain is only a transport proxy, so queued-byte watermarks remain
+        // the independent back-pressure guard.
+        qint64 targetBufferMs = 1500;
         if (decryptBps > 0.0 && socketDrainBps > 0.0 &&
             decryptBps < socketDrainBps * 1.5)
-            horizonSeconds = 2.5;
+            targetBufferMs = 2500;
+        it->targetBufferMs = targetBufferMs;
         const int predictedRecords = socketDrainBps > 0.0
-            ? static_cast<int>(std::ceil(socketDrainBps * horizonSeconds /
-                                         static_cast<double>(RecordBytes))) + 1
+            ? static_cast<int>(std::ceil(
+                  socketDrainBps * static_cast<double>(targetBufferMs) /
+                  (1000.0 * static_cast<double>(RecordBytes)))) + 1
             : 2;
 
         // Measure contiguous authenticated data at the next response byte,
-        // not just total ready ranges (which may be out of order). Compare it
-        // with recent socket-drain throughput as a transport-runway estimate;
-        // this is not a measurement of MediaHub's application-level consumption.
+        // not just total ready ranges (which may be out of order). Convert it
+        // into seconds of transport runway using the smoothed drain estimate.
         qint64 contiguousReadyBytes = 0;
         qint64 cursor = it->offset - it->readyRangeBytesSent;
         while (true) {
@@ -4579,7 +4590,8 @@ void VaultManager::pumpPlaybackClient(QTcpSocket *socket)
         const double contiguousSeconds = socketDrainBps > 0.0
             ? static_cast<double>(contiguousReadyBytes) / socketDrainBps : 0.0;
         const bool approachingStarvation = it->remaining > 0 &&
-            queuedAtPump < LowWaterBytes && contiguousSeconds < 0.75 &&
+            queuedAtPump < LowWaterBytes &&
+            (socketDrainBps <= 0.0 || contiguousSeconds < 0.75) &&
             inFlightRecords < MaximumPrefetchRecords;
         const int starvationTarget = approachingStarvation
             ? static_cast<int>(qMin<qint64>(MaximumPrefetchRecords,
